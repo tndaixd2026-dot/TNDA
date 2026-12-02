@@ -320,3 +320,53 @@ describe('瀏覽器連不到 Discord', () => {
     expect(out.deliveries['b-homework'].attempts).toBe(0);
   });
 });
+
+describe('發送卡住的處理', () => {
+  it('瀏覽器交還給排程器後，寫回時不會卡在「發送中」', async () => {
+    const { deliverClaimed, claim, mergeDeliveries, isDue } = await import('../src/core/delivery.ts');
+    const { channelMap } = await import('../src/core/engine.ts');
+    const p = post('p1', new Date(T0.getTime() - 1000));
+    const claimed = claim(p, 'browser:abc', T0.getTime())!;
+    const out = await deliverClaimed(claimed, 'browser:abc', {
+      channels: channelMap(channels()),
+      send: async () => ({ ok: false, error: '無法連線', retryable: true, networkError: true }),
+    });
+    const saved = mergeDeliveries(claimed, out, 'browser:abc');
+    expect(saved.status).toBe('scheduled');
+    expect(saved.deliveries['b-homework'].status).toBe('pending');
+    expect(isDue(saved, T0.getTime())).toBe(true);
+  });
+
+  it('Discord 太久沒回應 → 中止並標為狀態不明，不自動重試', async () => {
+    const hang: typeof fetch = (_u, init) =>
+      new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+    const r = await executeWebhook(webhook(1), { content: 'hi' }, hang, undefined, 20);
+    expect(r.ok).toBe(false);
+    expect(r.timedOut).toBe(true);
+    expect(r.networkError).toBeFalsy();
+    expect(r.retryable).toBe(false);
+    expect(r.error).toMatch(/狀態不明/);
+  });
+
+  it('舊的發送結果不會蓋掉之後重新認領的頻道', async () => {
+    const { claim, mergeDeliveries, recoverStale } = await import('../src/core/delivery.ts');
+    const p = post('p1', new Date(T0.getTime() - 1000));
+    const old = claim(p, 'browser:a', T0.getTime())!;
+    const unknown = recoverStale(old, T0.getTime() + 6 * 60000, 5 * 60000)!;
+    expect(unknown.status).toBe('failed');
+    const retry = { ...unknown, status: 'scheduled' as const, deliveries: Object.fromEntries(Object.entries(unknown.deliveries).map(([k, d]) => [k, { ...d, status: 'pending' as const }])) };
+    const reclaimed = claim(retry, 'browser:b', T0.getTime() + 7 * 60000)!;
+    const late = { ...old, deliveries: Object.fromEntries(Object.entries(old.deliveries).map(([k, d]) => [k, { ...d, status: 'sent' as const }])) };
+    const merged = mergeDeliveries(reclaimed, late, 'browser:a');
+    expect(merged.deliveries['b-homework'].claimedBy).toBe('browser:b');
+    expect(merged.deliveries['b-homework'].status).toBe('sending');
+  });
+
+  it('只處理指定發送端認領的頻道', async () => {
+    const { claim, recoverStale } = await import('../src/core/delivery.ts');
+    const p = post('p1', new Date(T0.getTime() - 1000));
+    const c = claim(p, 'browser:a', T0.getTime())!;
+    expect(recoverStale(c, T0.getTime(), 0, 'browser:b')).toBeNull();
+    expect(recoverStale(c, T0.getTime(), 0, 'browser:a')?.status).toBe('failed');
+  });
+});

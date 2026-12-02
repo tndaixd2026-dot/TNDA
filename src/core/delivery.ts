@@ -10,6 +10,11 @@ export const MAX_ATTEMPTS = 3;
 export const STALE_CLAIM_MS = 15 * 60 * 1000;
 /** 失敗後重試的間隔 */
 export const RETRY_DELAY_MS = 4 * 60 * 1000;
+/** 「發送中」超過這個時間，畫面上就提示可能卡住，讓使用者可以手動標為狀態不明 */
+export const STUCK_CLAIM_MS = 5 * 60 * 1000;
+/** 讀取附檔的上限（還沒發到 Discord，逾時可以安全地稍後重試） */
+export const LOAD_FILES_TIMEOUT_MS = 2 * 60 * 1000;
+const UNKNOWN_ERROR = '發送狀態不明（發送端中斷）。請到 Discord 確認是否已送出，必要時手動重送。';
 
 export interface DeliverContext {
   channels: Map<string, Channel>;
@@ -66,17 +71,31 @@ export function isDue(post: Post, nowMs: number, lookaheadMs = 0): boolean {
   return pendingChannels(post, nowMs).length > 0;
 }
 
-/** 把卡在「發送中」太久的頻道標成狀態不明；回傳 null 代表不需要變更。 */
-export function recoverStale(post: Post, nowMs: number): Post | null {
+/** 「發送中」的頻道已經等了多久（沒有就回傳 0） */
+export function sendingAgeMs(post: Post, nowMs: number): number {
+  let oldest = 0;
+  for (const ch of post.channels) {
+    const d = deliveryOf(post, ch);
+    if (d.status === 'sending' && d.claimedAt) oldest = Math.max(oldest, nowMs - Date.parse(d.claimedAt));
+  }
+  return oldest;
+}
+
+/**
+ * 把卡在「發送中」太久的頻道標成狀態不明；回傳 null 代表不需要變更。
+ * staleMs 預設 15 分鐘（排程器自動處理）；使用者手動處理時可以傳較短的值，onlyActor 則只處理某個發送端認領的頻道。
+ */
+export function recoverStale(post: Post, nowMs: number, staleMs = STALE_CLAIM_MS, onlyActor?: string): Post | null {
   let changed = false;
   const deliveries = { ...post.deliveries };
   for (const [ch, d] of Object.entries(deliveries)) {
-    if (d.status === 'sending' && d.claimedAt && nowMs - Date.parse(d.claimedAt) > STALE_CLAIM_MS) {
+    if (onlyActor && d.claimedBy !== onlyActor) continue;
+    if (d.status === 'sending' && d.claimedAt && nowMs - Date.parse(d.claimedAt) >= staleMs) {
       deliveries[ch] = {
         ...d,
         status: 'failed',
         retryable: false,
-        error: '發送狀態不明（發送端中斷）。請到 Discord 確認是否已送出，必要時手動重送。',
+        error: UNKNOWN_ERROR,
       };
       changed = true;
     }
@@ -129,7 +148,16 @@ export async function deliverClaimed(post: Post, actor: string, ctx: DeliverCont
   if (post.attachments?.length) {
     try {
       if (!ctx.loadFiles) throw new Error('這個發送端無法讀取附檔');
-      files = await ctx.loadFiles(post.attachments);
+      const load = ctx.loadFiles(post.attachments);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('下載附檔太久沒有完成')), LOAD_FILES_TIMEOUT_MS);
+      });
+      try {
+        files = await Promise.race([load, timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
     } catch (err) {
       fileError = `附檔讀取失敗：${(err as Error).message}`;
     }
@@ -174,7 +202,8 @@ export async function deliverClaimed(post: Post, actor: string, ctx: DeliverCont
       ctx.log?.(`  ✓ ${ch}`);
     } else if (result.networkError && actor.startsWith('browser:')) {
       // 這台裝置連不到 Discord（訊息沒有送出），直接交還給排程器，下一輪就會發送
-      deliveries[ch] = { ...d, status: 'pending', claimedAt: undefined, claimedBy: undefined, error: '這台裝置無法連到 Discord，已交給排程器發送。' };
+      // 保留 claimedBy／claimedAt，寫回時才認得這是自己認領的頻道（否則會被略過，貼文一直卡在「發送中」）
+      deliveries[ch] = { ...d, status: 'pending', error: '這台裝置無法連到 Discord，已交給排程器發送。' };
       ctx.log?.(`  → ${ch}：交給排程器`);
     } else {
       deliveries[ch] = {
@@ -199,7 +228,11 @@ export async function deliverClaimed(post: Post, actor: string, ctx: DeliverCont
 export function mergeDeliveries(latest: Post, mine: Post, actor: string): Post {
   const deliveries = { ...latest.deliveries };
   for (const [ch, d] of Object.entries(mine.deliveries)) {
-    if (d.claimedBy === actor) deliveries[ch] = d;
+    if (d.claimedBy !== actor) continue;
+    // 這段期間若已被標為狀態不明並重新認領（例如使用者手動重送），就不能用舊結果蓋掉新的認領
+    const cur = latest.deliveries[ch];
+    if (cur && (cur.claimedBy !== actor || cur.claimedAt !== d.claimedAt)) continue;
+    deliveries[ch] = d;
   }
   const next: Post = { ...latest, deliveries, updatedAt: mine.updatedAt };
   const anySent = Object.values(deliveries).some((d) => d.status === 'sent');

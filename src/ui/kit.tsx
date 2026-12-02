@@ -4,7 +4,7 @@ import type { ComponentChildren, JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Channel, Post, PostStatus, PostType } from '../core/types.ts';
 import { TYPE_META } from '../format/composer.ts';
-import { deliveryOf } from '../core/delivery.ts';
+import { deliveryOf, sendingAgeMs, STUCK_CLAIM_MS } from '../core/delivery.ts';
 import { Icon, type IconName } from './icons.tsx';
 
 type BtnProps = JSX.HTMLAttributes<HTMLButtonElement> & {
@@ -41,8 +41,21 @@ export function isRetrying(post: Post): boolean {
   return post.status === 'scheduled' && post.channels.some((c) => deliveryOf(post, c).status === 'failed');
 }
 
+/** 「發送中」已經超過 5 分鐘，可能是發送端被中斷 */
+export function isStuck(post: Post, nowMs = Date.now()): boolean {
+  return post.status === 'sending' && sendingAgeMs(post, nowMs) >= STUCK_CLAIM_MS;
+}
+
 export function StatusPill({ post }: { post: Post }) {
   const s = post.status;
+  if (isStuck(post)) {
+    return (
+      <span class="pill pill-warn">
+        <span class="dot" />
+        可能卡住
+      </span>
+    );
+  }
   if (isRetrying(post)) {
     return (
       <span class="pill pill-warn">
