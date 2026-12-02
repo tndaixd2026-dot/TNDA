@@ -7,7 +7,7 @@ import type { WorkflowRun } from '../core/github.ts';
 import { GitHubClient, GitHubError } from '../core/github.ts';
 import { DEFAULT_DATA_BRANCH, KeyMismatchError, NotInitializedError } from '../core/repo.ts';
 import { WrongPasswordError, openVault } from '../core/vault.ts';
-import { computeStatus, isDue, deliveryOf } from '../core/delivery.ts';
+import { computeStatus, isDue, deliveryOf, recoverStale, STUCK_CLAIM_MS } from '../core/delivery.ts';
 import { channelMap, sendPost } from '../core/engine.ts';
 import { randomId } from '../core/crypto.ts';
 import { composePayload, TYPE_META } from '../format/composer.ts';
@@ -311,6 +311,7 @@ export async function connectGitHub() {
     });
     startLoops();
     void refreshScheduler();
+    void recoverInterrupted();
   } catch (err) {
     backend = null;
     setState({ phase: 'error', error: describeBootError(err) });
@@ -370,6 +371,7 @@ export async function refresh(silent = false) {
   try {
     const snap = await backend.load();
     setState({ channels: snap.channels, settings: snap.settings, posts: snap.posts, skipped: snap.skipped, sync: { state: 'idle', at: Date.now() } });
+    void recoverInterrupted();
   } catch (err) {
     setState((s) => ({ sync: { ...s.sync, state: 'error', error: (err as Error).message } }));
     if (!silent) toast('error', `同步失敗：${(err as Error).message}`);
@@ -434,8 +436,63 @@ function stopLoops() {
 
 // ───────────────────────── 發送 ─────────────────────────
 
+/** 每個分頁各自的代號（重新整理後不變），用來認出「這個分頁之前認領、但被中斷」的發送 */
+let tabId = '';
+function getTabId(): string {
+  if (tabId) return tabId;
+  try {
+    tabId = sessionStorage.getItem('tnda-tab') ?? '';
+    if (!tabId) {
+      tabId = Math.random().toString(36).slice(2, 8);
+      sessionStorage.setItem('tnda-tab', tabId);
+    }
+  } catch {
+    tabId = Math.random().toString(36).slice(2, 8);
+  }
+  return tabId;
+}
+
 function actor() {
-  return `browser:${state.config.deviceId}`;
+  return `browser:${state.config.deviceId}:${getTabId()}`;
+}
+
+/** 發送途中關閉或重新整理分頁時提醒（關掉會讓貼文卡在「發送中」） */
+function warnOnLeave(e: BeforeUnloadEvent) {
+  if (Object.keys(state.sending).length === 0) return;
+  e.preventDefault();
+  e.returnValue = '';
+}
+if (typeof window !== 'undefined') window.addEventListener('beforeunload', warnOnLeave);
+
+/**
+ * 這個分頁先前認領、但發送被中斷（重新整理、關閉分頁）的頻道：直接標為狀態不明，
+ * 不必等排程器 15 分鐘後才處理。不會自動重發，避免訊息其實已送出而重複。
+ */
+async function recoverInterrupted() {
+  if (!backend) return;
+  const me = actor();
+  const now = Date.now();
+  const mine = state.posts.filter((p) => !state.sending[p.id] && recoverStale(p, now, 0, me));
+  for (const p of mine) {
+    try {
+      const next = await backend.updatePost(p.id, (latest) => (state.sending[p.id] ? null : recoverStale(latest, Date.now(), 0, me)));
+      if (next) {
+        upsertLocal([next]);
+        toast('error', `「${next.title}」上次發送被中斷，請到 Discord 確認是否已送出`, { label: '查看', run: () => openDetail(next.id) });
+      }
+    } catch (err) {
+      console.warn('無法更新中斷的發送', err);
+    }
+  }
+}
+
+/** 卡在「發送中」太久：使用者確認後手動標為狀態不明，之後就能重送或標記已送出 */
+export function markStuckUnknown(id: string) {
+  if (state.sending[id]) {
+    toast('info', '這個分頁還在發送這則貼文，請稍候。');
+    return Promise.resolve(null);
+  }
+  return mutate(id, (p) => recoverStale(p, Date.now(), STUCK_CLAIM_MS), '已標為狀態不明，請到 Discord 確認後再決定是否重送');
 }
 
 function deliverContext() {

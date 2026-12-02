@@ -1,8 +1,8 @@
 import { useState } from 'preact/hooks';
 import type { Post } from '../core/types.ts';
-import { cancelPost, clearHighlight, deletePost, navigate, promoteDraft, restorePost, sendNow, useApp, useNow } from '../data/store.ts';
+import { cancelPost, clearHighlight, deletePost, markStuckUnknown, navigate, openDetail, promoteDraft, restorePost, sendNow, useApp, useNow } from '../data/store.ts';
 import { DAY_MS, dayKey, fmtDate, sameTpDay, startOfTpDay } from '../core/time.ts';
-import { Btn, Empty, Seg, askConfirm } from '../ui/kit.tsx';
+import { Btn, Empty, Seg, askConfirm, isStuck } from '../ui/kit.tsx';
 import { PostRow } from '../ui/PostRow.tsx';
 import { Icon } from '../ui/icons.tsx';
 import { useEffect } from 'preact/hooks';
@@ -115,7 +115,7 @@ export function Queue() {
                   channels={channels}
                   now={now}
                   highlight={highlight.includes(p.id)}
-                  actions={<RowActions post={p} busy={!!sending[p.id]} />}
+                  actions={<RowActions post={p} busy={!!sending[p.id]} now={now} />}
                 />
               ))}
             </section>
@@ -126,7 +126,28 @@ export function Queue() {
   );
 }
 
-function RowActions({ post, busy }: { post: Post; busy: boolean }) {
+export const STUCK_CONFIRM = {
+  title: '這則貼文好像卡住了',
+  body: '發送端可能被中斷（例如分頁被關掉或網路斷線）。標為「狀態不明」後，請先到 Discord 確認：已經出現就按「已確認送出」，沒有出現再按「重送失敗的頻道」。',
+  confirmLabel: '標為狀態不明',
+};
+
+function RowActions({ post, busy, now }: { post: Post; busy: boolean; now: number }) {
+  if (!busy && isStuck(post, now)) {
+    return (
+      <Btn
+        size="sm"
+        icon="alert"
+        onClick={async () => {
+          if (!(await askConfirm(STUCK_CONFIRM))) return;
+          const next = await markStuckUnknown(post.id);
+          if (next) openDetail(post.id);
+        }}
+      >
+        處理卡住
+      </Btn>
+    );
+  }
   if (post.status === 'canceled') {
     return (
       <>

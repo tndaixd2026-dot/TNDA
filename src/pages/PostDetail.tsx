@@ -4,6 +4,7 @@ import {
   cancelPost,
   deletePost,
   markDelivered,
+  markStuckUnknown,
   navigate,
   openDetail,
   promoteDraft,
@@ -15,7 +16,8 @@ import {
 } from '../data/store.ts';
 import { deliveryOf } from '../core/delivery.ts';
 import { fmtDateTime, fmtLong, fmtRelative } from '../core/time.ts';
-import { Btn, Drawer, StatusPill, TypeTag, askConfirm, copyText } from '../ui/kit.tsx';
+import { Btn, Drawer, StatusPill, TypeTag, askConfirm, copyText, isStuck } from '../ui/kit.tsx';
+import { STUCK_CONFIRM } from './Queue.tsx';
 import { Icon } from '../ui/icons.tsx';
 import { DiscordPreview } from '../ui/DiscordPreview.tsx';
 import { useState } from 'preact/hooks';
@@ -57,6 +59,18 @@ export function PostDetail({ id }: { id: string }) {
 
   const foot = (
     <>
+      {!busy && isStuck(post) ? (
+        <Btn
+          variant="primary"
+          icon="alert"
+          busy={working}
+          onClick={async () => {
+            if (await askConfirm(STUCK_CONFIRM)) void run(() => markStuckUnknown(post.id));
+          }}
+        >
+          標為狀態不明
+        </Btn>
+      ) : null}
       {post.status === 'scheduled' ? (
         <>
           <Btn
@@ -183,7 +197,7 @@ export function PostDetail({ id }: { id: string }) {
                         : d.status === 'sent'
                           ? `${fmtDateTime(d.sentAt ?? post.sentAt ?? post.sendAt)} 送達${d.editedAt ? `，${fmtDateTime(d.editedAt)} 已編輯` : ''}`
                           : d.status === 'sending'
-                            ? '發送中…'
+                            ? `發送中…（${fmtDateTime(d.claimedAt ?? post.updatedAt)} 開始）`
                             : d.status === 'failed'
                               ? `嘗試 ${d.attempts} 次${d.retryable && d.attempts < 3 ? '，稍後會自動重試' : ''}`
                               : post.status === 'canceled'

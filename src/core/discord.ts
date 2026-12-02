@@ -115,7 +115,17 @@ export interface SendResult {
   retryAfterMs?: number;
   /** 請求根本沒有送到 Discord（網路中斷、瀏覽器阻擋） */
   networkError?: boolean;
+  /** 等太久沒有回應而中止：Discord 可能已經收到，也可能沒有 */
+  timedOut?: boolean;
 }
+
+/** 等 Discord 回應的上限：基本 45 秒，附檔每 50 KB 再多給 1 秒（10 MB 約 4 分鐘） */
+export function sendTimeoutMs(files?: SendFile[]): number {
+  const bytes = (files ?? []).reduce((n, f) => n + f.bytes.length, 0);
+  return 45_000 + Math.ceil(bytes / 50);
+}
+
+export const TIMEOUT_ERROR = 'Discord 太久沒有回應，發送狀態不明。請到 Discord 確認是否已送出，必要時再重送。';
 
 type FetchLike = typeof fetch;
 
@@ -140,20 +150,39 @@ export function webhookBody(payload: DiscordPayload, files?: SendFile[]): { body
   return { body: form, headers: {} };
 }
 
-export async function executeWebhook(url: string, payload: DiscordPayload, fetchImpl: FetchLike = fetch, files?: SendFile[]): Promise<SendResult> {
+export async function executeWebhook(
+  url: string,
+  payload: DiscordPayload,
+  fetchImpl: FetchLike = fetch,
+  files?: SendFile[],
+  timeoutMs = sendTimeoutMs(files),
+): Promise<SendResult> {
   if (!parseWebhook(url)) return { ok: false, error: 'Webhook 網址格式不正確', retryable: false };
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, timeoutMs);
   let res: Response;
-  try {
-    const { body, headers } = webhookBody(payload, files);
-    res = await fetchImpl(`${url.replace(/\/$/, '')}?wait=true`, { method: 'POST', headers, body });
-  } catch (err) {
-    return { ok: false, error: `無法連線到 Discord：${(err as Error).message}`, retryable: true, networkError: true };
-  }
   let body: { id?: string; message?: string; code?: number; retry_after?: number } | null = null;
   try {
-    body = await res.json();
-  } catch {
-    body = null;
+    try {
+      const { body: reqBody, headers } = webhookBody(payload, files);
+      res = await fetchImpl(`${url.replace(/\/$/, '')}?wait=true`, { method: 'POST', headers, body: reqBody, signal: ctrl.signal });
+    } catch (err) {
+      // 逾時中止時，請求可能已經送到 Discord：不能當成「沒送出」交給別人重發
+      if (timedOut) return { ok: false, error: TIMEOUT_ERROR, retryable: false, timedOut: true };
+      return { ok: false, error: `無法連線到 Discord：${(err as Error).message}`, retryable: true, networkError: true };
+    }
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+      // 已收到狀態碼但讀內容時逾時：成功就算成功（只是拿不到訊息 ID）
+    }
+  } finally {
+    clearTimeout(timer);
   }
   if (res.ok) return { ok: true, status: res.status, messageId: body?.id };
   const retryAfter = body?.retry_after ?? Number(res.headers.get('retry-after') ?? NaN);
