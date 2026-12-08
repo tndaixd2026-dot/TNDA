@@ -362,8 +362,8 @@ begin
     v_old := 0;
   end if;
   if v_new > v_old then
-    -- 只有學生的錢吃時段加權；業師、老師、來賓一律 ×1
-    v_elapsed := case when invest.role_of(v_key) = 'student' then invest.present_elapsed(v_course, v_grp) end;
+    -- 不分身份（學生、業師、老師、來賓）都吃時段加權（2026-12-08 調整）
+    v_elapsed := invest.present_elapsed(v_course, v_grp);
     insert into invest.lot (course, name_key, grp, amount, weight, delay_ms)
     values (v_course, v_key, v_grp, v_new - v_old, invest.stage_weight(v_elapsed),
             case when v_elapsed is null or v_elapsed < 0 then 960000 else least(v_elapsed, 960000) end);

@@ -1210,7 +1210,9 @@ small {
    大螢幕（65 吋橫式，以 1920px 寬為基準等比縮放）：黑底（theme-game）
    ===================================================================== */
 html.screen-mode {
-  font-size: min(calc(100vw / 120), calc(100vh / 67.5));
+  /* 依螢幕比例自動調整：16:9 以 120×67.5 為畫布；比 16:9 高的螢幕（16:10、3:2、4:3）
+     畫布最窄縮到 100 寬，字跟著放大、不留上下空白；比 16:9 寬的螢幕以高度為準 */
+  font-size: min(calc(100vw / 100), calc(100vh / 67.5));
   color-scheme: dark;
   --page: var(--tnda-black);
   --surface: var(--ink-800);
@@ -4425,4 +4427,52 @@ html.screen-mode body {
 .screen-pending .pending-info .payout-screen .payout-formula {
   margin-top: 0.7rem;
   font-size: clamp(1.05rem, 1.7vh, 1.3rem);
+}
+
+/* ===== 依螢幕比例自動調整（16:10、3:2、4:3、21:9）===== */
+/* 未開盤：LIVE MARKET 不超過左欄寬度（畫面越窄字越小），QR 跟著縮 */
+.screen-pending .pending-title .display {
+  font-size: min(clamp(6.4rem, 10.5vh, 8rem), calc((100vw - 38rem) / 9.8));
+}
+.screen-pending .join-big .qr {
+  width: min(24rem, 21vw);
+  height: min(24rem, 21vw);
+}
+@media (max-aspect-ratio: 16 / 10) {
+  /* 比 16:10 高的螢幕（3:2、4:3）：規則與倍率表一樣寬，規則字小一點、不換行 */
+  .screen-pending .pending-info {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 1.6rem;
+  }
+  .screen-pending .pending-info .pending-rules {
+    font-size: clamp(1.4rem, 2.2vh, 1.6rem);
+  }
+  .screen-pending .pending-rules .rule-num {
+    min-width: 2.8rem;
+  }
+  .screen-pending .join-big {
+    --pad-x: 1.4rem;
+    padding-left: 1.4rem;
+    padding-right: 1.4rem;
+  }
+}
+/* 暗盤／等待頒獎：作品輪播的寬度同時受高度限制，21:9 超寬螢幕也不會壓到標題列與跑馬燈 */
+.screen-dark .carousel {
+  width: min(100%, calc((100vh - 27rem) * 16 / 9));
+  justify-self: center;
+}
+/* 「NOW · 報告中」在窄欄位也不要直排 */
+.screen .presenting-kicker {
+  white-space: nowrap;
+}
+/* 暗盤左欄在比 16:9 高的螢幕比較窄：「報告中」組別與時段分成上下兩行，不互相重疊 */
+@media (max-aspect-ratio: 17 / 10) {
+  .screen-dark .presenting-screen {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .screen-dark .presenting-screen .presenting-stage {
+    justify-content: flex-start;
+    align-items: baseline;
+    text-align: left;
+  }
 }
