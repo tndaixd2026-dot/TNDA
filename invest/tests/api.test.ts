@@ -527,16 +527,16 @@ describe('報告時段加權', () => {
     expect(byName.丙.delayMs).toBe(16 * MIN);
   });
 
-  it('只有學生的錢吃時段加權；業師、老師、來賓一律 ×1（仍算進總額）', async () => {
+  it('不分身份都吃時段加權：業師、老師、來賓投的錢也 ×1.4（仍算進總額）', async () => {
     await call('invest_admin_account_save', { pw: PW, entries: [{ name: '測試業師', role: 'mentor' }], apply: true });
     const mentor = await call<{ token: string }>('invest_login', { name: '測試業師', password: 'TNDA' });
     await phase('wed', 'open');
     await present('wed', '第2組');
     await call('invest_invest', { token: mentor.token, course: 'wed', grp: '第2組', amount: 50 * W });
     await invest('甲', '第2組', 50 * W);
-    expect((await totals())['第2組']).toBe(50 * W + 70 * W);
+    expect((await totals())['第2組']).toBe(70 * W + 70 * W);
     const m = await call<MeState>('invest_me', { token: mentor.token });
-    expect(m.courses.wed?.weighted).toEqual({ 第2組: 50 * W });
+    expect(m.courses.wed?.weighted).toEqual({ 第2組: 70 * W });
   });
 
   it('開始報告需要管理員密碼；不存在的組、已封盤都擋下；重置會清除', async () => {

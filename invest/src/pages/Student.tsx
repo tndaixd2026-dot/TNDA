@@ -372,7 +372,7 @@ function CourseMarket(p: CourseMarketProps) {
         </div>
       </Card>
 
-      <PresentingBar pc={pc} now={now} nonStudent={p.role !== 'student'} />
+      <PresentingBar pc={pc} now={now} />
       {pc.phase === 'pending' && <div class="banner banner-info">等待開盤</div>}
       {pc.phase === 'dark' && (
         <div class="banner banner-dark">
@@ -405,8 +405,8 @@ function CourseMarket(p: CourseMarketProps) {
           const cur = alloc[g.id] ?? 0;
           const short = splitGroupLabel(g.id).short;
           const result = pc.results?.groups.find((r) => r.group === g.id);
-          // 只有學生的錢吃時段加權；業師、老師、來賓一律 ×1
-          const boost = isOwn || p.role !== 'student' ? 1 : weightNow(live, g.id);
+          // 不分身份都吃時段加權（自己那組不能投）
+          const boost = isOwn ? 1 : weightNow(live, g.id);
           // 加權後金額（伺服器算好的；送出中還沒回來時先不顯示）
           const weighted = (mine.alloc[g.id] ?? 0) === cur ? (mine.weighted?.[g.id] ?? cur) : null;
           return (

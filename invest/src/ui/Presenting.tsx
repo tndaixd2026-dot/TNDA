@@ -26,13 +26,10 @@ export function PresentingBar({
   pc,
   now,
   size = 'phone',
-  nonStudent = false,
 }: {
   pc: PublicCourse;
   now: number;
   size?: 'phone' | 'screen';
-  /** 業師、老師、來賓：自己的錢一律 ×1，只顯示學生的加權 */
-  nonStudent?: boolean;
 }) {
   const p = presentingNow(pc, now);
   if (!p) return null;
@@ -53,8 +50,7 @@ export function PresentingBar({
       <div class="presenting-stage">
         <span class="presenting-stage-name">{p.stage ? p.stage.label : '講評結束'}</span>
         <span class="presenting-weight">
-          {nonStudent ? '學生投' : '現在投'} <strong>×{p.weight}</strong>
-          {nonStudent && <small>（你 ×1）</small>}
+          現在投 <strong>×{p.weight}</strong>
         </span>
         {p.stage && (
           <span class="presenting-left">
