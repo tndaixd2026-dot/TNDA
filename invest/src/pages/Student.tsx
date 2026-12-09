@@ -89,13 +89,9 @@ function Login({ onLogin, notice }: { onLogin: (token: string) => void; notice: 
       <header class="login-head">
         <Logo tone="white" size={48} />
         <ThemeTag />
-        <Eyebrow>Next D · 期末提報即時投資</Eyebrow>
+        <Eyebrow>Next D · 期末提報 PitchMarket</Eyebrow>
         <h1 class="login-title">
-          <span class="display">Live Market</span>
-          <span class="login-title-zh">
-            即時投資
-            <Cursor />
-          </span>
+          <span class="display">PitchMarket</span>
         </h1>
         <p class="login-lead">用 100 萬，投你看好的組</p>
       </header>
@@ -248,7 +244,7 @@ function Market({ token, onLogout }: { token: string; onLogout: (msg?: string) =
         </div>
         <div class="topbar-row topbar-sub">
           <div>
-            <div class="topbar-title">Live Market · 即時投資</div>
+            <div class="topbar-title">PitchMarket</div>
             <div class="topbar-course">{courseLabel(course)}</div>
           </div>
         </div>

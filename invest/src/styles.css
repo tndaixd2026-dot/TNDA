@@ -1,5 +1,5 @@
 /* =====================================================================
-   期末提報「即時投資」— 套用 TNDA Design System
+   期末提報「PitchMarket」— 套用 TNDA Design System
    （來源：TNDA Design System artifact 的 tokens/colors.css、typography.css、spacing.css）
    主色只有 TNDA 橘 #FF4F2C、黑、白；方角、粗框線、沒有漸層、沒有柔和陰影、不用 emoji。
    標題用 Michroma（代替 Microgramma）全大寫；介面用 Archivo；中文用 Noto Sans TC（代替 vivo Sans TC）。
@@ -4221,7 +4221,7 @@ html.screen-mode body {
   font-size: clamp(2rem, 13vw, 3rem);
 }
 
-/* 未開盤大螢幕：組別小卡在左上；QR code 上緣對齊 LIVE MARKET、下緣對齊倍率表 */
+/* 未開盤大螢幕：組別小卡在左上；QR code 上緣對齊 PitchMarket、下緣對齊倍率表 */
 .screen-pending {
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: minmax(0, 1fr) auto auto auto;
@@ -4298,13 +4298,13 @@ html.screen-mode body {
   margin-top: 1rem;
 }
 
-/* QR code 上緣對齊 LIVE MARKET 字的上緣（字框上方有一點行距） */
+/* QR code 上緣對齊 PitchMarket 字的上緣（字框上方有一點行距） */
 .screen-pending .join-big {
   margin-top: 1.05rem;
 }
 
 /* 未開盤大螢幕：拿掉上方空白列，內容撐滿整個版面
-   - 主題標籤緊貼頂部，LIVE MARKET 字依螢幕高度放大
+   - 主題標籤緊貼頂部，PitchMarket 字依螢幕高度放大
    - 規則＋倍率表那一列吃掉剩下的高度（螢幕比 16:9 高時也不會留白）
    - QR code 視窗從頂部一路延伸到底部 */
 .screen-pending {
@@ -4468,7 +4468,7 @@ html.screen-mode body {
 }
 
 /* ===== 依螢幕比例自動調整（16:10、3:2、4:3、21:9）===== */
-/* 未開盤：LIVE MARKET 不超過左欄寬度（畫面越窄字越小），QR 跟著縮 */
+/* 未開盤：PitchMarket 不超過左欄寬度（畫面越窄字越小），QR 跟著縮 */
 .screen-pending .pending-title .display {
   font-size: min(clamp(6.4rem, 10.5vh, 8rem), calc((100vw - 38rem) / 9.8));
 }
