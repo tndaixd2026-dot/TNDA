@@ -41,7 +41,7 @@ const db = await openDb({
     ? {
         seed: seedRoster(),
         seedAttendance: seedAttendance(),
-        // 本機版假名單：學生密碼 1234；業師「測試業師」與來賓 TNDA1～TNDA5 密碼 TNDA
+        // 本機版假名單：學生密碼 1234；業師「測試業師」密碼 TNDA；來賓任意姓名＋TNDA
         seedPassword: '1234',
         seedMentors: ['測試業師'],
         seedSlogans: seedSlogans(),

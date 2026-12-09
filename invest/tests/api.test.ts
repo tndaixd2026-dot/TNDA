@@ -52,7 +52,7 @@ afterAll(async () => {
 async function reset(opts: { darkMs?: number; roster?: RosterEntry[] } = {}) {
   await db.pg.exec(`
     truncate invest.alloc, invest.lot, invest.presence, invest.history, invest.roster, invest.attendance, invest.session, invest.admin_guard restart identity;
-    delete from invest.account a where a.role <> 'guest';
+    delete from invest.account;
     truncate invest.group_info;
     truncate invest.slide restart identity;
     insert into invest.slide (pos, kind, title, subtitle, body) values
@@ -921,6 +921,38 @@ describe('帳號與密碼', () => {
     expect((await call<Err>('invest_admin_account_save', { pw: 'x', entries: [], apply: true })).error).toBe('unauthorized');
   });
 
+  it('來賓：任意姓名＋TNDA 自動建立來賓帳號；不會搶走學生或業師的帳號', async () => {
+    type Login = { token?: string; me?: MeState } & Err;
+    const login = (name: string, password: string) => call<Login>('invest_login', { name, password });
+    await call('invest_admin_account_save', { pw: PW, entries: [{ name: '王業師', role: 'mentor' }], apply: true });
+
+    // 不認識的姓名＋TNDA（大小寫、前後空白不拘）→ 來賓
+    const g = await login('  陳 來賓 ', 'tnda');
+    expect(g.token).toBeTruthy();
+    expect(g.me?.role).toBe('guest');
+    expect(g.me?.name).toBe('陳 來賓');
+    expect(Object.keys(g.me?.courses ?? {}).sort()).toEqual(['thu', 'wed']);
+    // 再登入一次是同一個帳號，舊的登入不會被登出
+    const again = await login('陳 來賓', 'TNDA');
+    expect(again.me?.role).toBe('guest');
+    expect((await call<MeState & Err>('invest_me', { token: g.token })).error).toBeUndefined();
+    const overview = await call<{ accounts: { name: string; role: string }[] }>('invest_admin_overview', { pw: PW });
+    expect(overview.accounts.filter((a) => a.role === 'guest').map((a) => a.name)).toEqual(['陳 來賓']);
+
+    // 業師名單上的姓名＋TNDA → 還是業師
+    expect((await login('王業師', 'TNDA')).me?.role).toBe('mentor');
+    // 學生名單上的姓名＋TNDA → 密碼錯誤，不會變成來賓
+    expect((await login('甲', 'TNDA')).error).toBe('bad_password');
+    // 不認識的姓名＋其他密碼 → 查無此人（不建立帳號）
+    const miss = await login('路人', '0403');
+    expect(miss.error).toBe('not_in_roster');
+    expect(miss.message).toContain('TNDA');
+    expect((await login('路人', 'TNDA')).me?.role).toBe('guest');
+    // 姓名空白或太長 → 不建立
+    expect((await login('   ', 'TNDA')).error).toBe('bad_login');
+    expect((await login('名'.repeat(41), 'TNDA')).error).toBe('bad_login');
+  });
+
   it('業師、老師、來賓：密碼預設 TNDA（大小寫不拘）；兩場都能投、每場 100 萬；算進各組總額但不倒扣、不參加股神獎', async () => {
     const add = await call<{ ok: boolean; created: number }>('invest_admin_account_save', {
       pw: PW, entries: [{ name: '王業師', role: 'mentor' }], apply: true });
@@ -932,8 +964,8 @@ describe('帳號與密碼', () => {
     expect(mentor.me.role).toBe('mentor');
     expect(Object.keys(mentor.me.courses).sort()).toEqual(['thu', 'wed']);
     expect(mentor.me.courses.wed?.group).toBeNull();
-    // 預設的 5 個來賓帳號
-    const guest = await call<{ token: string; me: MeState }>('invest_login', { name: 'TNDA3', password: 'TNDA' });
+    // 來賓：自己的姓名＋TNDA，第一次登入自動建立帳號
+    const guest = await call<{ token: string; me: MeState }>('invest_login', { name: '林來賓', password: 'TNDA' });
     expect(guest.me.role).toBe('guest');
 
     await phase('wed', 'open');
@@ -956,7 +988,7 @@ describe('帳號與密碼', () => {
     // 股神只比學生
     expect(r.investors.map((i) => i.name)).toEqual(['甲']);
     expect(r.stockGods).toEqual(['甲']);
-    expect(r.others?.map((o) => o.name).sort()).toEqual(['TNDA3', '王業師'].sort());
+    expect(r.others?.map((o) => o.name).sort()).toEqual(['林來賓', '王業師'].sort());
     await reveal('wed');
     const m = await call<MeState>('invest_me', { token: mentor.token });
     expect(m.courses.wed?.result).toMatchObject({ rank: null, of: null });

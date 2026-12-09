@@ -419,7 +419,7 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
         <Eyebrow>Accounts · 帳號密碼</Eyebrow>
       </h2>
       <p class="muted">
-        學生：生日四碼｜業師、來賓：TNDA｜錯 5 次鎖 1 分鐘
+        學生：生日四碼｜業師、來賓：TNDA（來賓用自己的姓名＋TNDA 登入就會自動建立帳號，不用先加）｜錯 5 次鎖 1 分鐘
       </p>
       <div class="stat-row">
         <div class="stat">

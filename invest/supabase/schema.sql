@@ -1107,6 +1107,8 @@ end
 $$;
 
 -- 登入：姓名＋密碼（學生＝生日後四碼；業師、老師、訪客預設 TNDA）→ 發給手機一個憑證 token
+-- 來賓（2026-12-09 調整，取代固定帳號 TNDA1～TNDA5）：輸入自己的姓名＋TNDA 即可登入。
+-- 姓名不在帳號裡（不是學生、也不是管理員加的業師／老師）而密碼是 TNDA → 自動建立來賓帳號
 -- 舊版用姓名直接登入的函式移除（參數名稱改了，要先 drop）
 drop function if exists public.invest_me(text);
 drop function if exists public.invest_invest(text, text, text, numeric);
@@ -1120,13 +1122,29 @@ declare
   acc invest.account;
   v_token text;
   v_active text;
+  v_name text;
+  v_salt text;
 begin
   if length(coalesce(v_input, '')) > 100 or length(coalesce(v_pw, '')) > 100 then
     return invest.err('bad_login', '姓名或密碼太長');
   end if;
   select * into acc from invest.account a where a.name_key = v_key for update;
+  -- 來賓：沒有這個帳號、也不在學生名單上，密碼是 TNDA（大小寫不拘）→ 用這個姓名建立來賓帳號
+  if not found and upper(invest.norm_name(v_pw)) = 'TNDA'
+     and not exists (select 1 from invest.roster r where r.name_key = v_key) then
+    v_name := invest.norm_name(v_input);
+    if v_name = '' or length(v_name) > 40 then
+      return invest.err('bad_login', '請輸入姓名（40 字以內）');
+    end if;
+    v_salt := replace(gen_random_uuid()::text, '-', '');
+    insert into invest.account (name_key, name, role, salt, pw_hash)
+    values (v_key, v_name, 'guest', v_salt, invest.pw_hash(v_salt, 'TNDA'))
+    on conflict (name_key) do nothing;
+    perform invest.bump();
+    select * into acc from invest.account a where a.name_key = v_key for update;
+  end if;
   if not found or (acc.role = 'student' and not exists (select 1 from invest.roster r where r.name_key = v_key)) then
-    return invest.err('not_in_roster', format('查無「%s」，請確認姓名', left(invest.norm_name(v_input), 40)));
+    return invest.err('not_in_roster', format('查無「%s」，請確認姓名（來賓請用密碼 TNDA）', left(invest.norm_name(v_input), 40)));
   end if;
   if acc.pw_hash is null then
     return invest.err('no_password', '尚未設定密碼，請洽助教');
@@ -1878,11 +1896,16 @@ $$;
 
 -- ---------- 預設資料 ----------
 select invest.ensure_student_accounts();
--- 5 個訪客帳號 TNDA1～TNDA5（密碼 TNDA）
-insert into invest.account (name_key, name, role)
-select lower('TNDA' || n), 'TNDA' || n, 'guest' from generate_series(1, 5) n
-on conflict (name_key) do nothing;
-select invest.set_password(a.name_key, 'TNDA') from invest.account a where a.role = 'guest' and a.pw_hash is null;
+-- 來賓改成「自己的姓名＋TNDA」登入時自動建立（2026-12-09），不再預設 TNDA1～TNDA5。
+-- 之前建好的 TNDA1～TNDA5 若從沒投過資就移除，免得混進管理員頁的來賓名單
+with old_guest as (
+  delete from invest.account a
+   where a.role = 'guest' and a.name_key in (select 'tnda' || n from generate_series(1, 5) n)
+     and not exists (select 1 from invest.alloc x where x.name_key = a.name_key)
+     and not exists (select 1 from invest.lot l where l.name_key = a.name_key)
+  returning a.name_key
+)
+delete from invest.session s where s.name_key in (select name_key from old_guest);
 -- 業師總結的預設投影片（之後在管理員頁修改）
 insert into invest.slide (pos, kind, title, subtitle, body)
 select v.pos, v.kind, v.title, v.subtitle, v.body
