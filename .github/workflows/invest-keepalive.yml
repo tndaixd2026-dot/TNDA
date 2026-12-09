@@ -1,6 +1,6 @@
-# 期末提報「即時投資」：Supabase 免費方案 7 天沒有使用會自動暫停。
+# 期末提報「PitchMarket」：Supabase 免費方案 7 天沒有使用會自動暫停。
 # 每 3 天呼叫一次 invest_state，讓專案保持喚醒（invest/deploy.config.json 還沒設定時自動略過）。
-name: 即時投資：保持 Supabase 喚醒
+name: PitchMarket：保持 Supabase 喚醒
 
 on:
   schedule:

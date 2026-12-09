@@ -2,7 +2,7 @@
   "name": "tnda-invest",
   "private": true,
   "version": "1.0.0",
-  "description": "期末提報「即時投資」互動系統：學生端、現場大螢幕、管理員後台（Supabase + GitHub Pages；本機版備援）。",
+  "description": "期末提報「PitchMarket」互動系統：學生端、現場大螢幕、管理員後台（Supabase + GitHub Pages；本機版備援）。",
   "type": "module",
   "engines": {
     "node": ">=22.18"

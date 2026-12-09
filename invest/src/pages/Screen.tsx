@@ -82,7 +82,7 @@ export function Screen() {
           <Logo tone={pc.phase === 'pending' ? 'black' : 'white'} size={56} />
           <span class="screen-title-text">
             <span class="screen-kicker">
-              期末提報「{THEME}」 · Live Market 即時投資
+              期末提報「{THEME}」 · PitchMarket
             </span>
             <span class="screen-course">{courseLabel(course)}</span>
           </span>
@@ -135,7 +135,7 @@ function ScreenTicker({ pc }: { pc: PublicCourse }) {
   } else if (pc.phase === 'dark') {
     items = ['Dark Mode', '暗盤中', '金額隱藏', '倒數結束自動封盤', '快投完', ...PAYOUT_TICKER];
   } else {
-    items = ['Live Market', '掃碼加入', '每人 100 萬', '只能投別組', '可以 all in', ...PAYOUT_TICKER, '等待開盤'];
+    items = ['PitchMarket', '掃碼加入', '每人 100 萬', '只能投別組', '可以 all in', ...PAYOUT_TICKER, '等待開盤'];
   }
   return <Ticker items={items} class={`screen-ticker ticker-${pc.phase}`} />;
 }
@@ -167,7 +167,7 @@ function PendingView({ pc, joinUrl, darkMs }: { pc: PublicCourse; joinUrl: strin
         <div class="pending-kicker">Standby · 等待開盤</div>
       </div>
       <h1 class="pending-title">
-        <span class="display">Live Market</span>
+        <span class="display">PitchMarket</span>
         <span class="pending-title-zh">用 100 萬，投你看好的組</span>
       </h1>
       <div class="pending-info">

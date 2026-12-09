@@ -1,5 +1,5 @@
 -- =====================================================================
--- 期末提報「即時投資」— 資料庫（Supabase Postgres；本機備援版用 PGlite 跑同一份）
+-- 期末提報「PitchMarket」— 資料庫（Supabase Postgres；本機備援版用 PGlite 跑同一份）
 --
 -- 所有規則都在這裡驗證與結算。網頁只能呼叫 public.invest_* 這幾個 RPC 函式
 -- （SECURITY DEFINER），資料表放在不對外公開的 invest schema。
