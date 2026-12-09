@@ -348,6 +348,12 @@ describe('金額格式（最小單位 1 元）', () => {
     expect(wan(14.5)).toBe('0.00145');
     expect(wan(-120_000)).toBe('−12');
     expect(wan(0)).toBe('0');
+    // 30303 元 × 業師講評 1.1 × 第 3 名 1.5 = 49999.95 元：不能進位成「4.」
+    expect(wan(49_999.95)).toBe('4.999995');
+    expect(wan(9_999.5)).toBe('0.99995');
+    // 浮點誤差（3.3 × 1.5 = 4.9499…）要顯示成 4.95 元
+    expect(wan(Math.round(3.3 * 1.5 * 100) / 100)).toBe('0.000495');
+    expect(wan(-0.001)).toBe('0');
   });
 
   it('解析學生輸入的萬元金額', () => {
@@ -360,5 +366,8 @@ describe('金額格式（最小單位 1 元）', () => {
     expect(parseWanInput('-1')).toBeNull();
     expect(parseWanInput('abc')).toBeNull();
     expect(parseWanInput('')).toBeNull();
+    // 小數點是逗號的手機語系
+    expect(parseWanInput('1,5')).toBe(15_000);
+    expect(parseWanInput('12,3456')).toBe(123_456);
   });
 });

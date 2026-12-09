@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { resultsCsv } from '../shared/csv.ts';
 import {
   groupNumber,
   nameKey,
@@ -82,5 +83,32 @@ describe('組別', () => {
     expect(splitGroupLabel('第2組：看到太陽就知道完蛋了')).toEqual({ short: '第2組', nick: '看到太陽就知道完蛋了' });
     expect(splitGroupLabel('第五組')).toEqual({ short: '第五組', nick: '' });
     expect(splitGroupLabel('3')).toEqual({ short: '第3組', nick: '' });
+  });
+});
+
+describe('組別名稱正規化（2026-12-08）', () => {
+  it('全形數字、半形冒號統一；同一組號寫成兩種名稱會報錯', () => {
+    const ok = parseRosterCsv('甲,週三,第１組 : 殼\n乙,週三,第1組：殼\n丙,週三,第2組');
+    expect(ok.errors).toEqual([]);
+    expect(ok.entries.map((e) => e.group)).toEqual(['第1組：殼', '第1組：殼', '第2組']);
+    const bad = parseRosterCsv('甲,週三,第1組\n乙,週三,第1組：殼\n丙,週三,第2組');
+    expect(bad.errors.join()).toContain('寫法不一致');
+    // 不同場次各自檢查
+    expect(parseRosterCsv('甲,週三,第1組\n乙,週四,第1組：殼').errors).toEqual([]);
+  });
+});
+
+describe('結果 CSV', () => {
+  it('開頭是 = + - @ 的文字當成純文字，不會被 Excel 執行；業師、來賓也列出', () => {
+    const csv = resultsCsv('wed', {
+      groups: [{ group: '=HYPERLINK("x")', raw: 1, penalty: 0, final: 1, rank: 1, multiplier: 3, deductions: [] }],
+      investors: [{ name: '+甲', group: '第1組', invested: 1, unspent: 0, payout: 3, rank: 1, delayMs: 0 }],
+      others: [{ name: '業師', invested: 5, payout: 5 }],
+      rocket: ['第1組'],
+      stockGods: ['+甲'],
+    } as never);
+    expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
+    expect(csv).toContain(`'+甲`);
+    expect(csv).toContain('業師,5,5');
   });
 });

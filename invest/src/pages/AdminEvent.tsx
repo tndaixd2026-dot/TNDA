@@ -1,5 +1,5 @@
 // 管理員：大螢幕舞台控制（頒獎、業師總結）、各組作品、帳號、總結投影片
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import { clockTime, countdown } from '../../shared/format.ts';
 import { COURSE_IDS, courseLabel, type AdminOverview, type AdminSlide, type CourseId, type PublicCourse, type Role } from '../../shared/types.ts';
@@ -9,7 +9,7 @@ import { imageToDataUrl } from '../ui/image.ts';
 import { PresentingBar, presentingNow } from '../ui/Presenting.tsx';
 import { Cover } from '../ui/Showcase.tsx';
 
-type Act = (fn: string, args: Record<string, unknown>, done?: string) => Promise<void>;
+type Act = (fn: string, args: Record<string, unknown>, done?: string) => Promise<boolean>;
 type Notify = (text: string, tone?: 'info' | 'error') => void;
 
 const ROLE_LABEL: Record<Role, string> = { student: '學生', mentor: '業師／老師', guest: '來賓' };
@@ -130,19 +130,34 @@ export function StageCard({ ov, act, busy }: { ov: AdminOverview; act: Act; busy
   const labels = st.mode === 'awards' ? st.awardLabels : st.mode === 'summary' ? st.slideLabels : [];
   const closed = COURSE_IDS.filter((c) => ov.courses[c].phase === 'closed');
 
+  // 換頁一律送「跳到第幾步」（不是「下一步」）：簡報筆連按、按鍵自動重複、或上一個請求還沒回來時多按一次，
+  // 都只會走到同一步，不會跳過「一飛沖天獎」的 3、2、1 揭曉
+  const sending = useRef(false);
+  const latest = useRef({ step: st.step, total: st.total, busy });
+  latest.current = { step: st.step, total: st.total, busy };
+  async function go(step: number) {
+    const cur = latest.current;
+    if (sending.current || cur.busy || step < 0 || step >= cur.total || step === cur.step) return;
+    sending.current = true;
+    try {
+      await act('invest_admin_stage', { action: 'goto', step });
+    } finally {
+      sending.current = false;
+    }
+  }
+
   // 簡報筆／鍵盤：→、PageDown、空白鍵＝下一步；←、PageUp＝上一步
   useEffect(() => {
     if (st.mode === 'market') return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
-        e.preventDefault();
-        void act('invest_admin_stage', { action: 'next' });
-      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-        e.preventDefault();
-        void act('invest_admin_stage', { action: 'prev' });
-      }
+      const fwd = e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ';
+      const back = e.key === 'ArrowLeft' || e.key === 'PageUp';
+      if (!fwd && !back) return;
+      e.preventDefault();
+      if (e.repeat) return;
+      void go(latest.current.step + (fwd ? 1 : -1));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -179,7 +194,12 @@ export function StageCard({ ov, act, busy }: { ov: AdminOverview; act: Act; busy
           class={`btn ${st.mode === 'summary' ? 'btn-solid' : ''}`}
           disabled={busy}
           onClick={() => {
-            if (confirm('切到業師總結？')) void act('invest_admin_stage', { action: 'summary' }, '大螢幕：業師總結');
+            // 業師總結會一次公開所有已封盤場次的結果（含天使投資獎），還沒頒到的要特別提醒
+            const unrevealed = COURSE_IDS.filter((c) => ov.courses[c].phase === 'closed' && !ov.courses[c].revealed);
+            const warn = unrevealed.length
+              ? `⚠ ${unrevealed.map(courseLabel).join('、')}的結果還沒在頒獎揭曉，切過去會立刻公開到所有手機（不能收回）。\n`
+              : '';
+            if (confirm(`${warn}切到業師總結？`)) void act('invest_admin_stage', { action: 'summary' }, '大螢幕：業師總結');
           }}
         >
           {st.mode === 'summary' ? '總結從第一頁開始' : '業師總結'}
@@ -188,10 +208,10 @@ export function StageCard({ ov, act, busy }: { ov: AdminOverview; act: Act; busy
       {st.mode !== 'market' && (
         <>
           <div class="stage-nav">
-            <button class="btn btn-lg" disabled={busy || st.step === 0} onClick={() => act('invest_admin_stage', { action: 'prev' })}>
+            <button class="btn btn-lg" disabled={busy || st.step === 0} onClick={() => void go(st.step - 1)}>
               ← 上一步
             </button>
-            <button class="btn btn-lg btn-accent stage-next" disabled={busy || st.step >= st.total - 1} onClick={() => act('invest_admin_stage', { action: 'next' })}>
+            <button class="btn btn-lg btn-accent stage-next" disabled={busy || st.step >= st.total - 1} onClick={() => void go(st.step + 1)}>
               下一步 →<small>{labels[st.step + 1] ?? '（已是最後）'}</small>
             </button>
           </div>
@@ -199,7 +219,7 @@ export function StageCard({ ov, act, busy }: { ov: AdminOverview; act: Act; busy
           <ol class="stage-steps">
             {labels.map((l, i) => (
               <li key={i} class={i === st.step ? 'on' : i < st.step ? 'done' : ''}>
-                <button class="stage-step-btn" disabled={busy} onClick={() => act('invest_admin_stage', { action: 'goto', step: i })}>
+                <button class="stage-step-btn" disabled={busy} onClick={() => void go(i)}>
                   <span class="rule-num">{pad2(i + 1)}</span>
                   {l}
                 </button>
@@ -363,8 +383,10 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
   async function importPasswords() {
     const entries: { name: string; role: Role; password: string }[] = [];
     for (const line of pwCsv.split(/\r?\n/)) {
-      const [name, password] = line.split(/[\t,，]/).map((s) => s?.trim() ?? '');
-      if (!name || !password || name === '姓名') continue;
+      const [name, raw] = line.split(/[\t,，]/).map((s) => s?.trim() ?? '');
+      if (!name || !raw || name === '姓名') continue;
+      // 從試算表貼上時，生日四碼常被當成數字吃掉開頭的 0（0403 → 403）：補回 4 碼
+      const password = /^\d{1,3}$/.test(raw) ? raw.padStart(4, '0') : raw;
       entries.push({ name, role: 'student', password });
     }
     if (entries.length === 0) return notify('沒有讀到「姓名, 密碼」', 'error');
@@ -518,8 +540,8 @@ export function SlidesCard({ ov, act, busy, notify }: { ov: AdminOverview; act: 
   }
   async function saveAll() {
     const slides = draft.map(({ key: _k, preview: _p, imageVer: _v, ...s }) => s);
-    await act('invest_admin_slides', { slides }, '總結投影片已儲存');
-    setDirty(false);
+    // 儲存失敗（網路、圖片太大…）要保留「未儲存」，不然重新整理就不見了
+    if (await act('invest_admin_slides', { slides }, '總結投影片已儲存')) setDirty(false);
   }
 
   return (

@@ -51,7 +51,7 @@ afterAll(async () => {
 /** 每個測試從乾淨的資料開始 */
 async function reset(opts: { darkMs?: number; roster?: RosterEntry[] } = {}) {
   await db.pg.exec(`
-    truncate invest.alloc, invest.lot, invest.presence, invest.history, invest.roster, invest.attendance, invest.session restart identity;
+    truncate invest.alloc, invest.lot, invest.presence, invest.history, invest.roster, invest.attendance, invest.session, invest.admin_guard restart identity;
     delete from invest.account a where a.role <> 'guest';
     truncate invest.group_info;
     truncate invest.slide restart identity;
@@ -1126,5 +1126,132 @@ describe('頒獎與業師總結（大螢幕舞台）', () => {
     const kept = await call<AdminOverview>('invest_admin_slides', {
       pw: PW, slides: saved.slides.map(({ imageVer: _v, ...x }) => x) });
     expect(kept.slides[1].imageVer).toBe(1);
+  });
+});
+
+describe('全面檢查（2026-12-08）', () => {
+  const stageAct = (action: string, step?: number) =>
+    call<AdminOverview & Err>('invest_admin_stage', { pw: PW, action, step });
+
+  it('頒獎中途另一場封盤或取消封盤讓步驟移位時，停在還沒揭曉的那一步不會露出結果', async () => {
+    await phase('wed', 'open');
+    await invest('乙', '第1組', 50 * W);
+    await phase('wed', 'close');
+    await call('invest_admin_set_active', { pw: PW, course: 'thu' });
+    await phase('thu', 'open');
+    await invest('丁', '第2組', 60 * W, 'thu');
+    await phase('thu', 'close');
+    // 只揭曉週三：走到週三股神獎
+    const ov = await stageAct('awards');
+    await stageAct('goto', ov.stage.awardLabels.indexOf('上半場・週三：股神獎'));
+    expect((await state()).courses.wed.revealed).toBe(true);
+    expect((await state()).courses.thu.revealed).toBe(false);
+    // 週三取消封盤：週四的步驟往前移，現在這一步變成週四的某一步
+    await phase('wed', 'reopen');
+    const s = await state();
+    expect(s.courses.thu.revealed).toBe(false);
+    const scene = s.stage.scene as { kind: string; course?: string; hidden?: boolean; groups?: unknown[]; winners?: unknown[] };
+    expect(scene.course).toBe('thu');
+    if (scene.kind === 'rocket' || scene.kind === 'stockgod') {
+      expect(scene.hidden).toBe(true);
+      expect(scene.groups ?? []).toEqual([]);
+      expect(scene.winners ?? []).toEqual([]);
+    }
+    // 走到週四每一步都檢查：還沒揭曉前任何一步都沒有得獎組或股神
+    const labels = (await stageAct('goto', 0)).stage.awardLabels;
+    for (let i = 0; i < labels.length; i++) {
+      const raw = JSON.stringify((await call<PublicState>('invest_state', {})).stage.scene);
+      if (!(await state()).courses.thu.revealed) expect(raw).not.toContain('丁');
+      await stageAct('goto', i + 1);
+    }
+    expect((await state()).courses.thu.revealed).toBe(true);
+  });
+
+  it('業師帳號後來出現在學生名單上 → 改成學生：不能投自己組、沒投完要倒扣', async () => {
+    await call('invest_admin_account_save', { pw: PW, entries: [{ name: '乙', role: 'mentor' }], apply: true });
+    // 乙本來就在名單上：不能改成業師
+    expect((await call<{ ok: boolean }>('invest_admin_account_save', { pw: PW, entries: [{ name: '乙', role: 'mentor' }] })).ok).toBe(false);
+    // 先建業師、再匯入有他的名單
+    await call('invest_admin_account_save', { pw: PW, entries: [{ name: '庚', role: 'mentor' }], apply: true });
+    const r = await call<{ applied: boolean }>('invest_admin_roster', {
+      pw: PW, apply: true, entries: [...ROSTER, { name: '庚', course: 'wed', group: '第2組' }] });
+    expect(r.applied).toBe(true);
+    const l = await call<{ token: string; me: MeState }>('invest_login', { name: '庚', password: 'TNDA' });
+    expect(l.me.role).toBe('student');
+    expect(l.me.courses.wed?.group).toBe('第2組');
+    await phase('wed', 'open');
+    const own = await call<Err>('invest_invest', { token: l.token, course: 'wed', grp: '第2組', amount: 10 * W });
+    expect(own.error).toBe('own_group');
+  });
+
+  it('重新匯入名單不會清掉業師、來賓的投資', async () => {
+    await call('invest_admin_account_save', { pw: PW, entries: [{ name: '測試業師', role: 'mentor' }], apply: true });
+    const m = await call<{ token: string }>('invest_login', { name: '測試業師', password: 'TNDA' });
+    await phase('wed', 'open');
+    await call('invest_invest', { token: m.token, course: 'wed', grp: '第1組', amount: 30 * W });
+    const preview = await call<{ dropped: { name: string }[] }>('invest_admin_roster', { pw: PW, entries: ROSTER });
+    expect(preview.dropped.map((d) => d.name)).not.toContain('測試業師');
+    await call('invest_admin_roster', { pw: PW, entries: ROSTER, apply: true });
+    const after = await call<MeState>('invest_me', { token: m.token });
+    expect(after.courses.wed?.invested).toBe(30 * W);
+  });
+
+  it('名單重新匯入改了英文大小寫，學生仍看得到自己的結果與倒扣', async () => {
+    const roster = [
+      { name: 'amy', course: 'wed' as const, group: '第1組' },
+      { name: '乙', course: 'wed' as const, group: '第2組' },
+      { name: '丙', course: 'wed' as const, group: '第3組' },
+    ];
+    await reset({ roster });
+    await phase('wed', 'open');
+    await invest('amy', '第2組', 40 * W);
+    // 封盤前把名單上的寫法改成 Amy（同一個人）
+    await call('invest_admin_roster', { pw: PW, apply: true, entries: roster.map((e) => (e.name === 'amy' ? { ...e, name: 'Amy' } : e)) });
+    await phase('wed', 'close');
+    await reveal('wed');
+    const mine = (await me('amy')).courses.wed;
+    expect(mine?.result?.payout).toBeGreaterThan(0);
+    expect(mine?.deducted).toBe(60 * W);
+  });
+
+  it('管理員密碼連續錯 10 次鎖 1 分鐘（鎖住時正確密碼也不行），之後恢復', async () => {
+    for (let i = 0; i < 9; i++) expect((await call<Err>('invest_admin_check', { pw: 'wrong' })).error).toBe('unauthorized');
+    // 第 10 次錯：鎖住，並告知要等 1 分鐘
+    expect((await call<Err>('invest_admin_check', { pw: 'wrong' })).error).toBe('locked');
+    expect((await call<Err>('invest_admin_check', { pw: PW })).error).toBe('locked');
+    expect((await call<Err>('invest_admin_overview', { pw: PW })).error).toBe('locked');
+    await db.pg.exec(`update invest.admin_guard set locked_until = now() - interval '1 second'`);
+    expect((await call<{ ok?: boolean }>('invest_admin_check', { pw: PW })).ok).toBe(true);
+    // 成功後計數歸零
+    expect((await db.pg.query('select count(*)::int as n from invest.admin_guard')).rows[0]).toEqual({ n: 0 });
+  });
+
+  it('取消封盤後，正在報告的組接著計時（封盤期間不算）；暗盤自動封盤的走勢點落在倒數結束那一刻', async () => {
+    await phase('wed', 'open');
+    await present('wed', '第2組');
+    // 假裝已經報告 2 分鐘、封盤了 5 分鐘
+    await db.pg.exec(`update invest.course set presenting_at = now() - interval '2 minutes' where course = 'wed'`);
+    await phase('wed', 'close');
+    await db.pg.exec(`update invest.course set closed_at = now() - interval '5 minutes',
+                        presenting_at = presenting_at - interval '5 minutes' where course = 'wed'`);
+    await phase('wed', 'reopen');
+    const s = await state();
+    const elapsed = s.now - (s.courses.wed.presenting?.startedAt ?? 0);
+    expect(elapsed).toBeGreaterThan(110_000);
+    expect(elapsed).toBeLessThan(140_000);
+    // 還在簡報時段（2 分鐘 < 3 分鐘）：×1.4
+    expect((await invest('丙', '第2組', 10 * W)).courses.wed?.weighted['第2組']).toBe(14 * W);
+
+    await reset({ darkMs: 300 });
+    await phase('wed', 'open');
+    await phase('wed', 'dark');
+    await sleep(900);
+    const st = await state();
+    expect(st.courses.wed.phase).toBe('closed');
+    // 揭曉前封盤點不公開，直接查資料庫
+    const last = (await db.pg.query<{ mark: string; t: number }>(
+      `select h.mark, invest.ms(h.t) as t from invest.history h where h.course = 'wed' order by h.id desc limit 1`)).rows[0];
+    expect(last.mark).toBe('close');
+    expect(Number(last.t)).toBe(st.courses.wed.closedAt);
   });
 });

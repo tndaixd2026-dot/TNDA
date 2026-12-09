@@ -106,17 +106,22 @@ export function useFlip(container: MutableRef<HTMLElement | null>, ms = 650) {
   });
 }
 
-/** 平滑時鐘：每一個畫面更新一次（最多約 30 次／秒），走勢圖往右延伸不會一格一格跳。 */
-export function useSmoothNow(offset: number, enabled: boolean, fallback: number): number {
+/**
+ * 平滑時鐘：最多約 30 次／秒更新，走勢圖往右延伸不會一格一格跳。
+ * minStepMs：至少隔多久才更新（走勢圖用「線往右移 1 像素要多久」：時間軸拉長後不必每個畫面都重畫整張圖）
+ */
+export function useSmoothNow(offset: number, enabled: boolean, fallback: number, minStepMs = 0): number {
   const [now, setNow] = useState(() => Date.now() + offset);
   const off = useRef(offset);
   off.current = offset;
+  const minStep = useRef(minStepMs);
+  minStep.current = minStepMs;
   useEffect(() => {
     if (!enabled || reducedMotion()) return;
     let raf = 0;
     let last = 0;
     const tick = (t: number) => {
-      if (t - last >= 33) {
+      if (t - last >= Math.max(33, minStep.current)) {
         last = t;
         setNow(Date.now() + off.current);
       }

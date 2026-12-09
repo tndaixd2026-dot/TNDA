@@ -265,13 +265,56 @@ language sql volatile set search_path = '' as $$
   update invest.config set version = version + 1 where id = 1
 $$;
 
-create or replace function invest.check_admin(pw text) returns boolean
+-- 管理員密碼連續錯 10 次（同一個來源 IP）鎖 1 分鐘，防止猜密碼
+create table if not exists invest.admin_guard (
+  ip text primary key,
+  fails int not null default 0,
+  locked_until timestamptz
+);
+alter table invest.admin_guard enable row level security;
+
+-- 呼叫者的 IP（Supabase 經 PostgREST 帶 x-forwarded-for；本機版沒有就共用一個 '-'）
+create or replace function invest.client_ip() returns text
 language sql stable set search_path = '' as $$
-  select coalesce(
-    (select cfg.admin_hash is not null
-        and cfg.admin_hash = encode(sha256(convert_to(invest.norm_name(pw), 'UTF8')), 'hex')
-     from invest.config cfg where cfg.id = 1),
-    false)
+  select coalesce(nullif(btrim(split_part(
+           coalesce(nullif(current_setting('request.headers', true), '')::json ->> 'x-forwarded-for', ''), ',', 1)), ''), '-')
+$$;
+
+create or replace function invest.admin_locked() returns boolean
+language sql stable set search_path = '' as $$
+  select exists (select 1 from invest.admin_guard ag where ag.ip = invest.client_ip() and ag.locked_until > now())
+$$;
+
+create or replace function invest.check_admin(pw text) returns boolean
+language plpgsql volatile set search_path = '' as $$
+declare
+  v_ip text := invest.client_ip();
+  v_fails int;
+  v_ok boolean;
+begin
+  select ag.fails into v_fails from invest.admin_guard ag where ag.ip = v_ip;
+  if invest.admin_locked() then return false; end if;
+  select cfg.admin_hash is not null
+         and cfg.admin_hash = encode(sha256(convert_to(invest.norm_name(pw), 'UTF8')), 'hex')
+    into v_ok from invest.config cfg where cfg.id = 1;
+  v_ok := coalesce(v_ok, false);
+  if v_ok then
+    if v_fails is not null then delete from invest.admin_guard ag where ag.ip = v_ip; end if;
+  else
+    insert into invest.admin_guard as ag (ip, fails) values (v_ip, 1)
+    on conflict (ip) do update
+      set fails = case when ag.fails + 1 >= 10 then 0 else ag.fails + 1 end,
+          locked_until = case when ag.fails + 1 >= 10 then now() + interval '1 minute' end;
+  end if;
+  return v_ok;
+end
+$$;
+
+-- 管理員驗證失敗時回傳的錯誤（鎖住中另外說明）
+create or replace function invest.admin_denied() returns jsonb
+language sql stable set search_path = '' as $$
+  select case when invest.admin_locked() then invest.err('locked', '管理員密碼錯太多次，1 分鐘後再試')
+              else invest.err('unauthorized', '管理員密碼錯誤') end
 $$;
 
 -- 設定管理員密碼（只能從 SQL Editor／管理工具執行，不對外公開）
@@ -301,11 +344,12 @@ end
 $$;
 
 -- 名單上的學生都要有帳號（還沒設密碼的不能登入）
+-- 名單優先：先建成業師／訪客的人後來出現在學生名單上 → 改成學生（不然能投自己組、也不會被倒扣）
 create or replace function invest.ensure_student_accounts() returns void
 language sql volatile set search_path = '' as $$
   insert into invest.account (name_key, name, role)
   select distinct on (r.name_key) r.name_key, r.name, 'student' from invest.roster r
-  on conflict (name_key) do nothing
+  on conflict (name_key) do update set role = 'student' where invest.account.role <> 'student'
 $$;
 
 create or replace function invest.session_key(p_token text) returns text
@@ -570,6 +614,9 @@ begin
          closed_at = p_at
    where course = c;
   perform invest.record_point(c, 'close');
+  -- 暗盤時間到、晚一點才有人查詢而封盤時，封盤點也要畫在倒數結束的那一刻
+  update invest.history h set t = p_at
+   where h.id = (select max(h2.id) from invest.history h2 where h2.course = c) and h.mark = 'close';
   perform invest.bump();
 end
 $$;
@@ -699,6 +746,14 @@ declare
   v jsonb := st;
 begin
   if c is not null then select * into cs from invest.course co where co.course = c; end if;
+  -- 頒獎中途有場次封盤或取消封盤時，步驟會前後移動；停在還沒揭曉的那一步也不能先露出結果
+  -- （管理員按下一步／上一步時 apply_reveal 才揭曉）
+  if st ->> 'kind' in ('podium', 'rocket', 'stockgod', 'ranking') and not coalesce(cs.revealed, false) then
+    return v || jsonb_build_object('hidden', true, 'groups', '[]'::jsonb, 'winners', '[]'::jsonb, 'investors', 0);
+  end if;
+  if st ->> 'kind' = 'angel' and not coalesce(cs.angel_revealed, false) then
+    return v || jsonb_build_object('groups', '[]'::jsonb);
+  end if;
   if st ->> 'kind' = 'intro' then
     v := v || jsonb_build_object(
       'groups', jsonb_array_length(cs.results -> 'groups'),
@@ -875,7 +930,8 @@ begin
     -- 頒獎揭曉該場第一名之後才公開
     if cs.phase = 'closed' and cs.results is not null and cs.revealed then
       if v_role = 'student' then
-        select i into inv from jsonb_array_elements(cs.results -> 'investors') i where i ->> 'name' = v_name;
+        -- 用 name_key 比對：名單重新匯入改了大小寫、或帳號名與名單名寫法不同時也找得到
+        select i into inv from jsonb_array_elements(cs.results -> 'investors') i where invest.name_key(i ->> 'name') = k;
         if inv is not null then
           v_result := jsonb_build_object('payout', inv -> 'payout', 'rank', inv -> 'rank',
                                          'of', jsonb_array_length(cs.results -> 'investors'));
@@ -883,9 +939,9 @@ begin
         select coalesce((
           select (d ->> 'unspent')::numeric
           from jsonb_array_elements(cs.results -> 'groups') g, jsonb_array_elements(g -> 'deductions') d
-          where g ->> 'group' = v_own and d ->> 'name' = v_name), 0) into v_ded;
+          where g ->> 'group' = v_own and invest.name_key(d ->> 'name') = k), 0) into v_ded;
       else
-        select i into inv from jsonb_array_elements(cs.results -> 'others') i where i ->> 'name' = v_name;
+        select i into inv from jsonb_array_elements(cs.results -> 'others') i where invest.name_key(i ->> 'name') = k;
         if inv is not null then
           v_result := jsonb_build_object('payout', inv -> 'payout', 'rank', null, 'of', null);
         end if;
@@ -918,6 +974,7 @@ language sql stable set search_path = '' as $$
     'phase', cs.phase,
     'groups', to_jsonb(invest.groups(c)),
     'angel', cs.angel,
+    'revealed', cs.revealed,
     'students', coalesce((
       select jsonb_agg(jsonb_build_object(
                'name', s.name, 'group', s.grp, 'invested', s.inv, 'remaining', 1000000 - s.inv,
@@ -1180,15 +1237,17 @@ $$;
 -- ---------- 管理員（每次都驗證密碼） ----------
 
 create or replace function public.invest_admin_check(pw text) returns jsonb
-language sql stable security definer set search_path = '' as $$
-  select case when invest.check_admin(pw) then jsonb_build_object('ok', true)
-              else invest.err('unauthorized', '管理員密碼錯誤') end
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
+  return jsonb_build_object('ok', true);
+end
 $$;
 
 create or replace function public.invest_admin_overview(pw text) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   perform invest.expire_due('wed');
   perform invest.expire_due('thu');
   return invest.admin_overview();
@@ -1200,7 +1259,7 @@ language plpgsql volatile security definer set search_path = '' as $$
 declare
   v_course text := course;
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   if v_course is null or v_course not in ('wed', 'thu') then return invest.err('bad_course', '場次錯誤'); end if;
   update invest.config set active = v_course where id = 1;
   perform invest.bump();
@@ -1218,7 +1277,7 @@ declare
   v_dark_ms int;
   v_last record;
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   if v_course is null or v_course not in ('wed', 'thu') then return invest.err('bad_course', '場次錯誤'); end if;
   perform invest.expire_due(v_course);
   select * into cs from invest.course co where co.course = v_course for update;
@@ -1257,13 +1316,16 @@ begin
          set phase = 'dark',
              dark_ends_at = now() + make_interval(secs => cs.dark_left_ms / 1000.0),
              results = null, closed_at = null, closed_from = null, dark_left_ms = null, revealed = false,
-             angel_revealed = false
+             angel_revealed = false,
+             -- 封盤期間不算報告時間：正在報告的組從取消封盤這一刻接著計時
+             presenting_at = cs.presenting_at + (now() - cs.closed_at)
        where invest.course.course = v_course;
     else
       update invest.course
          set phase = 'open', dark_at = null, dark_ends_at = null, dark_history_id = null,
              results = null, closed_at = null, closed_from = null, dark_left_ms = null, revealed = false,
-             angel_revealed = false
+             angel_revealed = false,
+             presenting_at = cs.presenting_at + (now() - cs.closed_at)
        where invest.course.course = v_course;
     end if;
 
@@ -1284,7 +1346,7 @@ declare
   v_grp text := nullif(btrim(coalesce(grp, '')), '');
   cs invest.course;
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   if v_course is null or v_course not in ('wed', 'thu') then return invest.err('bad_course', '場次錯誤'); end if;
   perform invest.expire_due(v_course);
   select * into cs from invest.course co where co.course = v_course for update;
@@ -1314,7 +1376,7 @@ declare
   g text;
   v_clean jsonb := '[]'::jsonb;
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   if v_course is null or v_course not in ('wed', 'thu') then return invest.err('bad_course', '場次錯誤'); end if;
   if jsonb_typeof(v_groups) <> 'array' then return invest.err('bad_groups', '組別格式錯誤'); end if;
   for g in select jsonb_array_elements_text(v_groups) loop
@@ -1339,7 +1401,7 @@ language plpgsql volatile security definer set search_path = '' as $$
 declare
   v_course text := course;
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   if v_course is null or v_course not in ('wed', 'thu') then return invest.err('bad_course', '場次錯誤'); end if;
   perform 1 from invest.course co where co.course = v_course for update;
   delete from invest.alloc a where a.course = v_course;
@@ -1378,8 +1440,10 @@ declare
   c text;
   cs invest.course;
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   if v_entries is null or jsonb_typeof(v_entries) <> 'array' then return invest.err('bad_roster', '名單格式錯誤'); end if;
+  -- 寫入時先鎖住兩場：匯入途中不會有人下單（下單也是先鎖場次），也不會剛好被封盤
+  if v_apply then perform 1 from invest.course co order by co.course for update; end if;
 
   for e in select x from jsonb_array_elements(v_entries) x loop
     i := i + 1;
@@ -1438,6 +1502,9 @@ begin
         from (select distinct a.name_key from invest.alloc a where a.course = c) s
         left join invest.roster ro on ro.course = c and ro.name_key = s.name_key
         where not exists (select 1 from jsonb_array_elements(v_clean) x where x ->> 'course' = c and x ->> 'key' = s.name_key)
+          -- 業師、老師、訪客本來就不在名單上，投資保留（除非這次被加進學生名單）
+          and not (exists (select 1 from invest.account ac where ac.name_key = s.name_key and ac.role <> 'student')
+                   and not exists (select 1 from jsonb_array_elements(v_clean) x where x ->> 'key' = s.name_key))
         union all
         select jsonb_build_object('name', x ->> 'name', 'course', c, 'reason', format('改到「%s」，原本投給這組的錢會退回', x ->> 'group')), 2
         from jsonb_array_elements(v_clean) x
@@ -1460,7 +1527,8 @@ begin
       v_groups := invest.groups(c);
       delete from invest.alloc a
        where a.course = c
-         and (not exists (select 1 from invest.roster ro where ro.course = c and ro.name_key = a.name_key)
+         and ((not exists (select 1 from invest.roster ro where ro.course = c and ro.name_key = a.name_key)
+               and invest.role_of(a.name_key) = 'student')
               or exists (select 1 from invest.roster ro where ro.course = c and ro.name_key = a.name_key and ro.grp = a.grp)
               or not (a.grp = any (v_groups)));
       delete from invest.presence p
@@ -1510,7 +1578,7 @@ declare
   v_status text;
   v_raw text;
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   if entries is null or jsonb_typeof(entries) <> 'array' then return invest.err('bad_attendance', '出席資料格式錯誤'); end if;
 
   for e in select x from jsonb_array_elements(entries) x loop
@@ -1567,7 +1635,7 @@ $$;
 create or replace function public.invest_admin_board(pw text, visible boolean) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   update invest.config set board_visible = coalesce(visible, true) where id = 1;
   return jsonb_build_object('visible', coalesce(visible, true));
 end
@@ -1580,7 +1648,7 @@ declare
   v_course text := course;
   v_results jsonb;
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   if v_course is null or v_course not in ('wed', 'thu') then return invest.err('bad_course', '場次錯誤'); end if;
   perform invest.expire_due(v_course);
   select co.results into v_results from invest.course co where co.course = v_course;
@@ -1611,7 +1679,7 @@ declare
   cfg invest.config;
   n int;
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   perform invest.expire_due('wed');
   perform invest.expire_due('thu');
   select * into cfg from invest.config c where c.id = 1 for update;
@@ -1648,7 +1716,7 @@ declare
   v_slogan text := slogan;
   v_cover text := cover;
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   if v_course is null or v_course not in ('wed', 'thu') then return invest.err('bad_course', '場次錯誤'); end if;
   if v_grp is null or not (v_grp = any (invest.groups(v_course))) then return invest.err('unknown_group', '沒有這個組別'); end if;
   if v_slogan is not null and length(v_slogan) > 200 then return invest.err('too_long', 'slogan 最多 200 字'); end if;
@@ -1677,7 +1745,7 @@ declare
   v_id bigint;
   v_keep bigint[] := '{}';
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   if v_slides is null or jsonb_typeof(v_slides) <> 'array' or jsonb_array_length(v_slides) > 60 then
     return invest.err('bad_slides', '投影片格式錯誤（最多 60 頁）');
   end if;
@@ -1729,7 +1797,7 @@ declare
   v_created int := 0;
   v_updated int := 0;
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   if entries is null or jsonb_typeof(entries) <> 'array' then return invest.err('bad_accounts', '帳號格式錯誤'); end if;
   perform invest.ensure_student_accounts();
   for e in select x from jsonb_array_elements(entries) x loop
@@ -1785,7 +1853,7 @@ declare
   v_key text := invest.name_key(name);
   c text;
 begin
-  if not invest.check_admin(pw) then return invest.err('unauthorized', '管理員密碼錯誤'); end if;
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
   if not exists (select 1 from invest.account a where a.name_key = v_key and a.role <> 'student') then
     return invest.err('not_found', '找不到這個業師／訪客帳號');
   end if;

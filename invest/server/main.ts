@@ -30,16 +30,23 @@ if (darkSeconds !== undefined && (!Number.isFinite(darkSeconds) || darkSeconds <
   process.exit(1);
 }
 
+// 假名單只在開發／彩排時放：正式環境（NODE_ENV=production）預設不放，免得假帳號（密碼 1234、測試業師）
+// 混進真正的活動；真的要放就設 SEED=1。SEED=0 則開發時也不放
+const seed = env.SEED ? env.SEED === '1' : !production;
 const db = await openDb({
   dataDir: join(dataDir, 'pgdata'),
   adminPassword,
   darkMs: darkSeconds ? darkSeconds * 1000 : undefined,
-  seed: seedRoster(),
-  seedAttendance: seedAttendance(),
-  // 本機版假名單：學生密碼 1234；業師「測試業師」與來賓 TNDA1～TNDA5 密碼 TNDA
-  seedPassword: '1234',
-  seedMentors: ['測試業師'],
-  seedSlogans: seedSlogans(),
+  ...(seed
+    ? {
+        seed: seedRoster(),
+        seedAttendance: seedAttendance(),
+        // 本機版假名單：學生密碼 1234；業師「測試業師」與來賓 TNDA1～TNDA5 密碼 TNDA
+        seedPassword: '1234',
+        seedMentors: ['測試業師'],
+        seedSlogans: seedSlogans(),
+      }
+    : {}),
 });
 const server = createApp(db, { staticDir: join(root, 'dist') });
 

@@ -8,17 +8,22 @@ const WAN = 10_000;
  * 個人報酬可能有 0.5 元（×1.5），也會精確顯示。
  */
 export function wan(amount: number): string {
-  const abs = Math.abs(amount);
-  const whole = Math.floor(abs / WAN);
-  const rest = abs - whole * WAN;
+  // 先換成整數「分」（0.01 元）再組字串：報酬最小到 0.05 元（加權 1 位小數 × 倍率 0.5），
+  // 用浮點 toFixed 會在 9999.995 元這類邊界進位成「4.」之類的錯字
+  const cents = Math.round(Math.abs(amount) * 100);
+  const perWan = WAN * 100;
+  const whole = Math.floor(cents / perWan);
+  const rest = cents % perWan;
   let text = String(whole);
-  if (rest > 0) text += '.' + (rest / WAN).toFixed(5).slice(2).replace(/0+$/, '');
-  return amount < 0 ? `−${text}` : text;
+  if (rest > 0) text += '.' + String(rest).padStart(6, '0').replace(/0+$/, '');
+  return amount < 0 && cents > 0 ? `−${text}` : text;
 }
 
 /** 學生輸入的「萬」金額 → 整數元。小數最多 4 位（= 1 元）；格式不對回傳 null。 */
 export function parseWanInput(input: string): number | null {
-  const s = input.normalize('NFKC').trim().replace(/,/g, '');
+  let s = input.normalize('NFKC').trim();
+  // 有些手機語系的小數點是逗號：「1,5」當成 1.5 萬（金額最多 100 萬，不會有千分位）
+  s = /^\d+,\d{1,4}$/.test(s) ? s.replace(',', '.') : s.replace(/,/g, '');
   const m = /^(\d+)(?:\.(\d{0,4}))?$/.exec(s);
   if (!m) return null;
   const frac = (m[2] ?? '').padEnd(4, '0');

@@ -1502,6 +1502,22 @@ html.screen-mode body {
 .board-total {
   text-align: right;
 }
+.board-total-long {
+  font-size: 1.55rem;
+}
+.board-name > * {
+  flex-shrink: 0;
+}
+.board-name {
+  overflow: hidden;
+}
+/* 位數多時先縮「報告中」標籤，組名一定要看得到 */
+.board-name .board-live {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
 .board-total small {
   font-family: var(--font-cjk);
   font-size: 0.55em;
@@ -1888,6 +1904,28 @@ html.screen-mode body {
 .final-table td.num {
   font-family: var(--font-display);
   font-synthesis: none;
+}
+/* 數字欄照內容寬、不換行；組別欄吃剩下的寬度，太長就省略（4:3 螢幕、7 組、多位小數時倍率欄才不會被切掉） */
+.final-table td.num,
+.final-table th.num {
+  white-space: nowrap;
+}
+.final-table td:nth-child(2) {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-aspect-ratio: 16/10) {
+  .final-table {
+    font-size: 1.15rem;
+  }
+  .final-table th,
+  .final-table td {
+    padding-left: 0.35rem;
+    padding-right: 0.35rem;
+  }
 }
 .final-table .group-nick {
   font-size: 0.95rem;

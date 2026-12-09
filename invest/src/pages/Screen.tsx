@@ -251,15 +251,18 @@ function LiveView({
           {ranked.map((g) => {
             const delta = (g.total ?? 0) - (before[g.id] ?? 0);
             const name = splitGroupLabel(g.id);
+            const long = wan(g.total ?? 0).length > 6;
             return (
               <li key={g.id} data-key={g.id} class={`board-row${g.rank === 1 ? ' board-top' : ''}`}>
                 <span class="board-rank">{pad2(g.rank ?? 0)}</span>
                 <span class="board-name">
                   <Swatch index={idx.get(g.id) ?? 0} />
                   <span class="group-short">{name.short}</span>
-                  {live?.group === g.id && live.weight > 1 && <span class="board-live">報告中 ×{live.weight}</span>}
+                  {/* 金額位數多、放不下時不放標籤（上方「報告中」橫條已經寫了組別與倍率） */}
+                  {live?.group === g.id && live.weight > 1 && !long && <span class="board-live">報告中 ×{live.weight}</span>}
                 </span>
-                <span class="board-total">
+                {/* 時段加權會出現小數（如 71.70464 萬），位數多時字縮小，不壓到組名 */}
+                <span class={`board-total${long ? ' board-total-long' : ''}`}>
                   <Wan value={g.total ?? 0} ms={350} />
                   <small>萬</small>
                 </span>
