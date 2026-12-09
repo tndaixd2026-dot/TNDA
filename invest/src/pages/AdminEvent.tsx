@@ -1,12 +1,10 @@
-// 管理員：大螢幕舞台控制（頒獎、業師總結）、各組作品、帳號、總結投影片
-import { useEffect, useRef, useState } from 'preact/hooks';
+// 管理員：天使投資獎（結算輸出）、各組作品、帳號、總結投影片（事前準備）
+import { useEffect, useState } from 'preact/hooks';
 import { splitGroupLabel } from '../../shared/roster.ts';
-import { clockTime, countdown } from '../../shared/format.ts';
-import { COURSE_IDS, courseLabel, type AdminOverview, type AdminSlide, type CourseId, type PublicCourse, type Role } from '../../shared/types.ts';
+import { COURSE_IDS, courseLabel, type AdminOverview, type AdminSlide, type CourseId, type Role } from '../../shared/types.ts';
 import { rpc } from '../api.ts';
-import { Card, Eyebrow, GroupName, groupIndexMap, pad2 } from '../ui/common.tsx';
+import { Card, Eyebrow, pad2 } from '../ui/common.tsx';
 import { imageToDataUrl } from '../ui/image.ts';
-import { PresentingBar, presentingNow } from '../ui/Presenting.tsx';
 import { Cover } from '../ui/Showcase.tsx';
 
 type Act = (fn: string, args: Record<string, unknown>, done?: string) => Promise<boolean>;
@@ -29,7 +27,7 @@ export function AngelCard({ ov, act, busy }: { ov: AdminOverview; act: Act; busy
   }
   return (
     <Card class="angel-card">
-      <Eyebrow>Angel Award · 業師評分</Eyebrow>
+      <Eyebrow>業師評分 · 可以在頒獎前修改</Eyebrow>
       <h2 class="card-title">TNDA 天使投資獎</h2>
       <p class="muted">點選得獎組（可並列），頒獎時才揭曉</p>
       {COURSE_IDS.map((c) => {
@@ -60,193 +58,15 @@ export function AngelCard({ ov, act, busy }: { ov: AdminOverview; act: Act; busy
   );
 }
 
-// ---------- 報告順序（時段加權） ----------
-
-/** 每組上台時按「開始報告」：簡報 3 分 ×1.4 → Demo 7 分 ×1.2 → 業師講評 6 分 ×1.1 自動計時 */
-export function PresentCard({ pc, now, act, busy }: { pc: PublicCourse; now: number; act: Act; busy: boolean }) {
-  const idx = groupIndexMap(pc);
-  const live = presentingNow(pc, now);
-  const ids = pc.groups.map((g) => g.id);
-  const cur = live ? ids.indexOf(live.group) : -1;
-  // 下一組：目前那組的下一組；沒有在報告時，是第一個還沒報告過的組
-  const next = cur >= 0 ? (ids[cur + 1] ?? null) : (ids.find((g) => !pc.presented[g]) ?? null);
-  const closed = pc.phase === 'closed';
-
-  function start(g: string) {
-    const label = splitGroupLabel(g).short;
-    if (live && live.stage && live.group !== g) {
-      const curLabel = splitGroupLabel(live.group).short;
-      if (!confirm(`${curLabel}還在${live.stage.label}（剩 ${countdown(live.leftMs)}），換${label}上台？`)) return;
-    } else if (pc.presented[g] && !confirm(`${label}重新計時？`)) {
-      return;
-    }
-    void act('invest_admin_present', { course: pc.course, grp: g }, `${label}開始報告：簡報 ×1.4`);
-  }
-
-  return (
-    <Card class="present-card">
-      <Eyebrow>Presenting · 報告順序</Eyebrow>
-      <h2 class="card-title">每組上台按「開始報告」</h2>
-      <p class="muted">
-        簡報 3 分 ×1.4 → Demo 7 分 ×1.2 → 講評 6 分 ×1.1，自動計時
-      </p>
-      {live && <PresentingBar pc={pc} now={now} />}
-      <div class="control-buttons">
-        <button class="btn btn-accent btn-lg" disabled={busy || closed || !next} onClick={() => next && start(next)}>
-          {next ? `▶ 下一組上台：${splitGroupLabel(next).short}` : '全部報告完畢'}
-        </button>
-        <button
-          class="btn btn-outline btn-lg"
-          disabled={busy || !live}
-          onClick={() => void act('invest_admin_present', { course: pc.course, grp: null }, '已停止計時')}
-        >
-          停止計時
-        </button>
-      </div>
-      <ol class="present-list">
-        {pc.groups.map((g, i) => {
-          const on = live?.group === g.id;
-          const at = pc.presented[g.id];
-          return (
-            <li key={g.id} class={on ? 'on' : at ? 'done' : ''}>
-              <span class="present-num">{pad2(i + 1)}</span>
-              <GroupName id={g.id} index={idx.get(g.id) ?? 0} />
-              <span class="present-status">{on ? `報告中 · ${live?.stage?.label ?? '時段結束'}` : at ? `${clockTime(at)} 已報告` : '還沒報告'}</span>
-              <button class="btn btn-sm" disabled={busy || closed} onClick={() => start(g.id)}>
-                {at ? '重新開始' : '開始報告'}
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-    </Card>
-  );
-}
-
-// ---------- 舞台控制 ----------
-
-export function StageCard({ ov, act, busy }: { ov: AdminOverview; act: Act; busy: boolean }) {
-  const st = ov.stage;
-  const labels = st.mode === 'awards' ? st.awardLabels : st.mode === 'summary' ? st.slideLabels : [];
-  const closed = COURSE_IDS.filter((c) => ov.courses[c].phase === 'closed');
-
-  // 換頁一律送「跳到第幾步」（不是「下一步」）：簡報筆連按、按鍵自動重複、或上一個請求還沒回來時多按一次，
-  // 都只會走到同一步，不會跳過「一飛沖天獎」的 3、2、1 揭曉
-  const sending = useRef(false);
-  const latest = useRef({ step: st.step, total: st.total, busy });
-  latest.current = { step: st.step, total: st.total, busy };
-  async function go(step: number) {
-    const cur = latest.current;
-    if (sending.current || cur.busy || step < 0 || step >= cur.total || step === cur.step) return;
-    sending.current = true;
-    try {
-      await act('invest_admin_stage', { action: 'goto', step });
-    } finally {
-      sending.current = false;
-    }
-  }
-
-  // 簡報筆／鍵盤：→、PageDown、空白鍵＝下一步；←、PageUp＝上一步
-  useEffect(() => {
-    if (st.mode === 'market') return;
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-      const fwd = e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ';
-      const back = e.key === 'ArrowLeft' || e.key === 'PageUp';
-      if (!fwd && !back) return;
-      e.preventDefault();
-      if (e.repeat) return;
-      void go(latest.current.step + (fwd ? 1 : -1));
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [st.mode]);
-
-  function startAwards() {
-    const open = COURSE_IDS.filter((c) => ov.courses[c].phase !== 'closed');
-    const warn = open.length
-      ? `${open.map(courseLabel).join('、')}還沒封盤，不會頒到。\n`
-      : '';
-    if (!confirm(`${warn}開始頒獎？`)) return;
-    void act('invest_admin_stage', { action: 'awards' }, '大螢幕：頒獎典禮');
-  }
-
-  return (
-    <Card class="stage-card">
-      <Eyebrow>Stage · 大螢幕舞台</Eyebrow>
-      <h2 class="card-title">
-        大螢幕：{st.mode === 'market' ? '盤況畫面' : st.mode === 'awards' ? '頒獎典禮' : '業師總結'}
-        {st.mode !== 'market' && (
-          <span class="stage-now">
-            {pad2(st.step + 1)} / {pad2(st.total)}　{labels[st.step]}
-          </span>
-        )}
-      </h2>
-      <div class="btn-row">
-        <button class={`btn ${st.mode === 'market' ? 'btn-solid' : ''}`} disabled={busy} onClick={() => act('invest_admin_stage', { action: 'market' }, '大螢幕：盤況畫面')}>
-          盤況畫面
-        </button>
-        <button class={`btn ${st.mode === 'awards' ? 'btn-solid' : 'btn-accent'}`} disabled={busy} onClick={startAwards}>
-          {st.mode === 'awards' ? '從頭開始頒獎' : '開始頒獎'}
-        </button>
-        <button
-          class={`btn ${st.mode === 'summary' ? 'btn-solid' : ''}`}
-          disabled={busy}
-          onClick={() => {
-            // 業師總結會一次公開所有已封盤場次的結果（含天使投資獎），還沒頒到的要特別提醒
-            const unrevealed = COURSE_IDS.filter((c) => ov.courses[c].phase === 'closed' && !ov.courses[c].revealed);
-            const warn = unrevealed.length
-              ? `⚠ ${unrevealed.map(courseLabel).join('、')}的結果還沒在頒獎揭曉，切過去會立刻公開到所有手機（不能收回）。\n`
-              : '';
-            if (confirm(`${warn}切到業師總結？`)) void act('invest_admin_stage', { action: 'summary' }, '大螢幕：業師總結');
-          }}
-        >
-          {st.mode === 'summary' ? '總結從第一頁開始' : '業師總結'}
-        </button>
-      </div>
-      {st.mode !== 'market' && (
-        <>
-          <div class="stage-nav">
-            <button class="btn btn-lg" disabled={busy || st.step === 0} onClick={() => void go(st.step - 1)}>
-              ← 上一步
-            </button>
-            <button class="btn btn-lg btn-accent stage-next" disabled={busy || st.step >= st.total - 1} onClick={() => void go(st.step + 1)}>
-              下一步 →<small>{labels[st.step + 1] ?? '（已是最後）'}</small>
-            </button>
-          </div>
-          <p class="muted">簡報筆或鍵盤 ← → 也能切換</p>
-          <ol class="stage-steps">
-            {labels.map((l, i) => (
-              <li key={i} class={i === st.step ? 'on' : i < st.step ? 'done' : ''}>
-                <button class="stage-step-btn" disabled={busy} onClick={() => void go(i)}>
-                  <span class="rule-num">{pad2(i + 1)}</span>
-                  {l}
-                </button>
-              </li>
-            ))}
-          </ol>
-        </>
-      )}
-      {st.mode === 'market' && (
-        <p class="muted">
-          封盤後結果先不公開，揭曉第 1 名時才同步到手機。
-          {closed.length > 0 && ` 已封盤：${closed.map(courseLabel).join('、')}。`}
-        </p>
-      )}
-    </Card>
-  );
-}
-
 // ---------- 各組作品：封面與 slogan ----------
 
 export function GroupsCard({ ov, act, busy, notify }: { ov: AdminOverview; act: Act; busy: boolean; notify: Notify }) {
   const [course, setCourse] = useState<CourseId>(ov.active);
   const list = ov.groupInfo[course];
   return (
-    <Card>
+    <Card id="prep-groups">
       <h2 class="card-title">
-        <Eyebrow>Showcase · 各組作品</Eyebrow>
+        <Eyebrow>04 · 各組作品</Eyebrow>
       </h2>
       <p class="muted">暗盤輪播、頒獎時顯示。照片建議 16:9</p>
       <div class="btn-row">
@@ -414,12 +234,12 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
   }
 
   return (
-    <Card>
+    <Card id="prep-accounts">
       <h2 class="card-title">
-        <Eyebrow>Accounts · 帳號密碼</Eyebrow>
+        <Eyebrow>02 · 帳號密碼</Eyebrow>
       </h2>
       <p class="muted">
-        學生：生日四碼｜業師、來賓：TNDA｜錯 5 次鎖 1 分鐘
+        學生：生日四碼｜業師：TNDA｜現場來賓：自己輸入姓名＋TNDA 就會自動建立｜錯 5 次鎖 1 分鐘
       </p>
       <div class="stat-row">
         <div class="stat">
@@ -440,7 +260,7 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
         <p class="form-error">未設密碼：{noPw.map((a) => a.name).join('、')}</p>
       )}
 
-      <h3 class="sub-title">業師、老師、來賓</h3>
+      <h3 class="sub-title">業師、老師、現場來賓</h3>
       <ul class="account-list">
         {others.map((a) => (
           <li key={a.name}>
@@ -456,7 +276,7 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
           </li>
         ))}
       </ul>
-      <label class="field-label">新增帳號（一行一個姓名）</label>
+      <label class="field-label">事先新增業師、老師帳號（一行一個姓名；來賓不用新增）</label>
       <textarea class="text-area" rows={3} value={names} placeholder={'王老師\n陳業師'} onInput={(e) => setNames((e.target as HTMLTextAreaElement).value)} />
       <div class="btn-row">
         <button class={`seg${role === 'mentor' ? ' seg-on' : ''}`} onClick={() => setRole('mentor')}>
@@ -545,9 +365,9 @@ export function SlidesCard({ ov, act, busy, notify }: { ov: AdminOverview; act: 
   }
 
   return (
-    <Card>
+    <Card id="prep-slides">
       <h2 class="card-title">
-        <Eyebrow>Summary · 業師總結投影片</Eyebrow>
+        <Eyebrow>06 · 業師總結投影片</Eyebrow>
       </h2>
       <p class="muted">頒獎後按「業師總結」播放；數字回顧自動帶入</p>
       <ol class="slide-admin-list">

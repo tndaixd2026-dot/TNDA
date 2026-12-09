@@ -148,7 +148,7 @@ function JoinBox({ joinUrl, big }: { joinUrl: string; big?: boolean }) {
       <div class="join-text">
         <div class="join-title">手機掃碼加入</div>
         <div class="join-url">{joinUrl.replace(/^https?:\/\//, '').replace(/\/$/, '')}</div>
-        <div class="join-hint">姓名＋生日四碼</div>
+        <div class="join-hint">姓名＋生日四碼（來賓：TNDA）</div>
       </div>
     </div>
   );

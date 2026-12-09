@@ -41,6 +41,11 @@ async function rpcJson(fn: string, args: Record<string, unknown>) {
   return res.json();
 }
 
+async function publicState() {
+  const res = await fetch(`${base}/rest/v1/rpc/invest_state`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  return res.json();
+}
+
 async function admin(fn: string, args: Record<string, unknown>) {
   const res = await fetch(`${base}/rest/v1/rpc/${fn}`, {
     method: 'POST',
@@ -157,17 +162,38 @@ describe('npm start 啟動後三個頁面都能開', () => {
     await page.context().close();
   });
 
-  it('管理員頁：密碼登入後看到盤況控制', async () => {
-    const page = await openScreen();
+  it('管理員頁：登入後進「當天現場」，大按鈕「開盤」要按兩次才執行；三個分頁都能切換', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 780 } });
+    const page = await ctx.newPage();
     const res = await page.goto(base + '/admin');
     // /admin 會導到 /admin/（和 GitHub Pages 一樣）
     expect(page.url()).toBe(`${base}/admin/`);
     expect(res?.status()).toBe(200);
     await page.getByPlaceholder('管理員密碼').fill(ADMIN);
     await page.getByRole('button', { name: '登入' }).click();
-    await page.getByText('盤況控制：上半場・週三').waitFor();
-    await expect(page.getByRole('button', { name: '開盤', exact: true }).isEnabled()).resolves.toBe(true);
-    await page.context().close();
+    await page.getByText('等待開盤').waitFor();
+    const main = page.locator('.main-action');
+    await expect(main.innerText()).resolves.toContain('開盤');
+    // 第一下只會變成「再按一次確認」，還沒開盤
+    await main.click();
+    await expect(main.innerText()).resolves.toContain('再按一次確認');
+    expect((await publicState()).courses.wed.phase).toBe('pending');
+    // 3 秒內沒再按就自動取消
+    await page.waitForTimeout(3300);
+    await expect(main.innerText()).resolves.not.toContain('再按一次確認');
+    await main.click();
+    await main.click();
+    await page.getByText('開盤中', { exact: true }).waitFor({ timeout: 3000 });
+    expect((await publicState()).courses.wed.phase).toBe('open');
+    // 主按鈕接著變成第一組上台（照發表順序；沒設定時照組號）
+    await expect(main.innerText()).resolves.toContain('第1組上台');
+    // 事前準備：檢查清單；結算輸出：還沒封盤
+    await page.getByRole('button', { name: /事前準備/ }).click();
+    await page.getByText('準備檢查').waitFor();
+    await page.getByRole('button', { name: /結算輸出/ }).click();
+    await page.getByText('封盤後才有結果').first().waitFor();
+    await admin('invest_admin_reset', { course: 'wed' });
+    await ctx.close();
   });
 });
 
@@ -307,7 +333,11 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     await adminPage.goto(base + '/admin/');
     await adminPage.getByPlaceholder('管理員密碼').fill(ADMIN);
     await adminPage.getByRole('button', { name: '登入' }).click();
-    await adminPage.getByRole('button', { name: '開始頒獎' }).click();
+    // 上半場封盤後主按鈕是「切到下半場」；頒獎從「備用操作」開始，要在確認框按確認
+    await adminPage.locator('.main-action', { hasText: '切到下半場' }).waitFor();
+    await adminPage.getByText('備用操作').click();
+    await adminPage.getByRole('button', { name: '頒獎典禮', exact: true }).click();
+    await adminPage.getByRole('button', { name: '開始頒獎', exact: true }).click();
     await screen.getByText('頒獎典禮', { exact: true }).waitFor({ timeout: 3000 });
     await adminPage.keyboard.press('ArrowRight');
     await screen.getByText('結果揭曉', { exact: false }).waitFor({ timeout: 3000 });
@@ -328,15 +358,17 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     await screen.getByText('股神獎', { exact: true }).waitFor({ timeout: 3000 });
 
     // 回到盤況畫面：已揭曉，顯示完整排行；排行榜只列各組金額，不列學生姓名
-    await adminPage.getByRole('button', { name: '盤況畫面' }).click();
+    await adminPage.getByRole('button', { name: '盤況畫面', exact: true }).click();
+    await adminPage.getByRole('button', { name: '切回盤況畫面', exact: true }).click();
     await screen.locator('.final-table').waitFor({ timeout: 3000 });
     const table = await screen.locator('.final-table').innerText();
     expect(table).toContain('−45');
     expect(table).not.toContain('王小明');
 
     // 管理員按「取消封盤」：倒數已結束，所以回到開盤中；大螢幕回到走勢與排行，學生又能下單
-    await adminPage.getByRole('button', { name: '取消封盤' }).click();
-    await screen.getByText('目前排行').waitFor({ timeout: 2000 });
+    await adminPage.getByRole('button', { name: '取消封盤', exact: true }).click();
+    await adminPage.locator('.modal').getByRole('button', { name: '取消封盤', exact: true }).click();
+    await screen.getByText('目前排行').waitFor({ timeout: 3000 });
     await expect(boardTotal(screen, '第2組')).resolves.toBe('50萬');
     await phone.locator('.btn-plus').first().waitFor({ timeout: 4000 });
     await expect(phone.locator('.btn-plus').first().isEnabled()).resolves.toBe(true);

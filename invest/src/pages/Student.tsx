@@ -127,7 +127,7 @@ function Login({ onLogin, notice }: { onLogin: (token: string) => void; notice: 
           autocomplete="current-password"
           maxLength={40}
         />
-        <p class="login-hint">學生：生日四碼｜業師、來賓：TNDA</p>
+        <p class="login-hint">學生：生日四碼｜業師、來賓：自己的姓名＋TNDA</p>
         {error && (
           <p class="form-error" role="alert">
             {error}
