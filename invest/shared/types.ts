@@ -166,8 +166,9 @@ export interface PublicState {
 export type AwardScene =
   | { kind: 'title'; label: string }
   | { kind: 'intro'; label: string; course: CourseId; groups: number; investors: number; students: number }
-  | { kind: 'podium' | 'rocket'; label: string; course: CourseId; rank: number; groups: (PublicGroupResult & GroupShowcase)[] }
-  | { kind: 'stockgod'; label: string; course: CourseId; winners: { name: string; group: string; payout: number }[]; investors: number }
+  /** hidden：這一場還沒揭曉（頒獎中途有場次封盤／取消封盤讓步驟移位時），groups 為空 */
+  | { kind: 'podium' | 'rocket'; label: string; course: CourseId; rank: number; hidden?: boolean; groups: (PublicGroupResult & GroupShowcase)[] }
+  | { kind: 'stockgod'; label: string; course: CourseId; hidden?: boolean; winners: { name: string; group: string; payout: number }[]; investors: number }
   /** TNDA 天使投資獎（業師評分）：groups 為空＝管理員還沒選得獎組別 */
   | { kind: 'angel'; label: string; course: CourseId; groups: (Partial<PublicGroupResult> & GroupShowcase & { group: string })[] }
   | { kind: 'ranking'; label: string; course: CourseId; results: PublicResults }
@@ -252,6 +253,8 @@ export interface AdminCourse {
   groups: string[];
   /** TNDA 天使投資獎得獎組別（管理員選的；未揭曉也看得到） */
   angel: string[];
+  /** 這一場的結果已在頒獎揭曉（公開到手機） */
+  revealed: boolean;
   students: AdminStudent[];
   /** 取消封盤後會回到哪個狀態（只有已封盤時有值） */
   reopenTo: 'open' | 'dark' | null;

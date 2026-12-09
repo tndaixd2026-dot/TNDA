@@ -43,6 +43,16 @@ export function parseCourse(input: string): CourseId | null {
 
 export const COURSE_CSV_LABEL: Record<CourseId, string> = { wed: '週三', thu: '週四' };
 
+/** 組別名稱：全形半形統一（「第１組」＝「第1組」）、冒號統一成全形「：」、多餘空白去掉 */
+export function normalizeGroup(input: string): string {
+  return input
+    .normalize('NFKC')
+    .replace(/[​-‍﻿]/g, '')
+    .replace(/\s*:\s*/g, '：')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** 解析一行 CSV（支援雙引號欄位）。 */
 function splitCsvLine(line: string, delimiter: string): string[] {
   const cells: string[] = [];
@@ -112,7 +122,7 @@ export function parseRosterCsv(text: string): ParsedRoster {
     }
     const name = normalizeName(cells[0]);
     const course = parseCourse(cells[1]);
-    const group = cells[2].replace(/\s+/g, ' ').trim();
+    const group = normalizeGroup(cells[2]);
     if (!name) {
       errors.push(`第 ${lineNo} 行：姓名是空的`);
       return;
@@ -142,6 +152,24 @@ export function parseRosterCsv(text: string): ParsedRoster {
     seen.set(key, lineNo);
     entries.push({ name, course, group });
   });
+
+  // 同一個組號寫成兩種名稱（「第1組」和「第1組：殼」）會被當成兩組：組員可以投自己組的另一個寫法、排名也會分裂
+  for (const course of ['wed', 'thu'] as const) {
+    const byNum = new Map<number, Set<string>>();
+    for (const e of entries) {
+      if (e.course !== course) continue;
+      const n = groupNumber(e.group);
+      if (n === null) continue;
+      const set = byNum.get(n) ?? new Set<string>();
+      set.add(e.group);
+      byNum.set(n, set);
+    }
+    for (const labels of byNum.values()) {
+      if (labels.size > 1) {
+        errors.push(`${COURSE_CSV_LABEL[course]}的組別寫法不一致：${[...labels].map((l) => `「${l}」`).join('、')}，請統一成同一個名稱`);
+      }
+    }
+  }
 
   if (entries.length === 0 && errors.length === 0) errors.push('沒有讀到任何名單資料');
   return { entries, errors };

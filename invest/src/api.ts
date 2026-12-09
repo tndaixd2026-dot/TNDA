@@ -1,6 +1,6 @@
 // 前端與資料庫溝通：呼叫 Supabase（或本機版）的 RPC 函式，並用定時查詢保持同步。
 // 不用 WebSocket：現場網路不穩時，每次查詢都是獨立的請求，斷線後下一次查詢就自動補上最新狀態。
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { CourseId, HistoryPoint, MeState, PublicState } from '../shared/types.ts';
 
 /** 建置時決定：有設定就連 Supabase；空字串表示同一台主機（本機版） */
@@ -17,8 +17,28 @@ export class ApiError extends Error {
   }
 }
 
-export async function rpc<T>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
+/** 上傳圖片、匯入名單這類大請求可以等久一點；其他請求逾時就放棄，避免卡住後面的下單與查詢 */
+const SLOW_RPC = new Set([
+  'invest_admin_group',
+  'invest_admin_slides',
+  'invest_admin_roster',
+  'invest_admin_attendance',
+  'invest_admin_account_save',
+  'invest_group_cover',
+  'invest_slide_image',
+]);
+const TIMEOUT_MS = 10_000;
+/** 定時查詢（0.7～2 秒一次）：卡住就早點放棄，下一次查詢會補上 */
+const POLL_TIMEOUT_MS = 5_000;
+const SLOW_TIMEOUT_MS = 60_000;
+
+export async function rpc<T>(fn: string, args: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
+  // 手機網路卡住時，瀏覽器可能一分鐘以上才放棄；自己設逾時，讓畫面顯示「連線失敗」並繼續下一次查詢
+  const ctrl = typeof AbortController === 'undefined' ? null : new AbortController();
+  const ms = timeoutMs ?? (SLOW_RPC.has(fn) ? SLOW_TIMEOUT_MS : TIMEOUT_MS);
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
   let res: Response;
+  let data: Record<string, unknown> | null;
   try {
     res = await fetch(`${BASE}/rest/v1/rpc/${fn}`, {
       method: 'POST',
@@ -30,11 +50,14 @@ export async function rpc<T>(fn: string, args: Record<string, unknown> = {}): Pr
       },
       body: JSON.stringify(args),
       cache: 'no-store',
+      signal: ctrl?.signal,
     });
+    data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   } catch {
     throw new ApiError(0, 'network', '連線失敗，請再試一次');
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (!res.ok) {
     throw new ApiError(res.status, 'server', typeof data?.message === 'string' ? data.message : `伺服器錯誤（${res.status}）`);
   }
@@ -95,6 +118,10 @@ export function useLive(opts: { token?: string | null; history?: boolean; interv
   const [offset, setOffset] = useState(0);
   const [connected, setConnected] = useState(true);
   const failures = useRef(0);
+  // 每次取得或寫入「我的投資」都編號；比最後一次採用的結果還早送出的回應直接丟掉，
+  // 避免下單前送出的 invest_me 晚到，把剛下單的結果蓋回舊的
+  const meSeq = useRef(0);
+  const meApplied = useRef(0);
   const interval = opts.intervalMs ?? 2000;
 
   useEffect(() => {
@@ -104,16 +131,24 @@ export function useLive(opts: { token?: string | null; history?: boolean; interv
     let lastKey = '';
     let hist: HistoryMap | null = null;
     let polling = false;
+    let needFull = false;
 
-    const noteTime = (serverNow: number) => {
-      const next = serverNow - Date.now();
+    // 伺服器時間 − 本機時間：扣掉一半的來回時間；網路慢時（來回 > 1 秒）的樣本不準，不用來校正
+    const noteTime = (serverNow: number, sentAt: number) => {
+      const rtt = Date.now() - sentAt;
+      if (rtt > 1000) return;
+      const next = serverNow + rtt / 2 - Date.now();
       setOffset((prev) => (Math.abs(prev - next) > 500 ? next : prev));
     };
 
     async function refreshMe() {
       if (!opts.token) return;
+      const id = ++meSeq.current;
       try {
-        setMe(await rpc<MeState>('invest_me', { token: opts.token }));
+        const fresh = await rpc<MeState>('invest_me', { token: opts.token });
+        if (id < meApplied.current) return;
+        meApplied.current = id;
+        setMe(fresh);
         setMeError(null);
       } catch (err) {
         if (err instanceof ApiError && (err.code === 'bad_session' || err.code === 'not_in_roster')) setMeError(err);
@@ -122,7 +157,7 @@ export function useLive(opts: { token?: string | null; history?: boolean; interv
 
     async function loadHistory(full: boolean) {
       const lastId = (c: CourseId) => (full || !hist ? 0 : (hist[c][hist[c].length - 1]?.id ?? 0));
-      const fresh = await rpc<HistoryMap>('invest_history', { after_wed: lastId('wed'), after_thu: lastId('thu') });
+      const fresh = await rpc<HistoryMap>('invest_history', { after_wed: lastId('wed'), after_thu: lastId('thu') }, POLL_TIMEOUT_MS);
       hist = full || !hist ? fresh : { wed: mergePoints(hist.wed, fresh.wed), thu: mergePoints(hist.thu, fresh.thu) };
       setHistory(hist);
     }
@@ -132,18 +167,26 @@ export function useLive(opts: { token?: string | null; history?: boolean; interv
       polling = true;
       if (timer) clearTimeout(timer);
       try {
-        const s = await rpc<PublicState | Unchanged>('invest_state', { since: version });
+        const sentAt = Date.now();
+        const s = await rpc<PublicState | Unchanged>('invest_state', { since: version }, POLL_TIMEOUT_MS);
         failures.current = 0;
         setConnected(true);
-        noteTime(s.now);
+        noteTime(s.now, sentAt);
         if (!('unchanged' in s)) {
           const key = phaseKey(s);
           const changed = key !== lastKey;
-          lastKey = key;
-          version = s.version;
           setPub(s);
           if (changed) void refreshMe();
-          if (opts.history) await loadHistory(changed || !hist);
+          // 走勢抓成功才記下版本：失敗的話下一次查詢不會是「沒變」，會再抓一次（換場、揭曉時要整份重抓）
+          if (opts.history) await loadHistory(changed || needFull || !hist).then(
+            () => (needFull = false),
+            (err) => {
+              if (changed) needFull = true;
+              throw err;
+            },
+          );
+          lastKey = key;
+          version = s.version;
         }
       } catch {
         failures.current++;
@@ -175,7 +218,12 @@ export function useLive(opts: { token?: string | null; history?: boolean; interv
     };
   }, [opts.token, opts.history, interval]);
 
-  return { pub, me, meError, history, offset, connected, setMe };
+  // 外部寫入（下單的回應）一律最新：之前送出、還沒回來的 invest_me 都作廢
+  const applyMe = useCallback((next: MeState) => {
+    meApplied.current = ++meSeq.current;
+    setMe(next);
+  }, []);
+  return { pub, me, meError, history, offset, connected, setMe: applyMe };
 }
 
 /** 以伺服器時間為準、每 intervalMs 更新一次的「現在」。 */

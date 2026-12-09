@@ -20,13 +20,38 @@ import { Card, ConnectionDot, Eyebrow, Logo, PhaseBadge, THEME, useToast } from 
 
 const PW_KEY = 'invest.admin';
 
+/** 管理員密碼只存在這個分頁（sessionStorage）：關掉分頁就要重新登入，現場電腦不會一直留著密碼 */
+function pwGet(): string | null {
+  try {
+    return sessionStorage.getItem(PW_KEY);
+  } catch {
+    return null;
+  }
+}
+function pwSet(value: string | null) {
+  try {
+    if (value === null) sessionStorage.removeItem(PW_KEY);
+    else sessionStorage.setItem(PW_KEY, value);
+  } catch {
+    // 私密瀏覽等情況無法存，忽略（重新整理後要再登入）
+  }
+}
+
 export function Admin() {
-  const [pw, setPw] = useState<string | null>(() => storageGet(PW_KEY));
+  const [pw, setPw] = useState<string | null>(() => {
+    // 舊版存在 localStorage（明碼、不會過期）：搬到這個分頁後刪掉
+    const old = storageGet(PW_KEY);
+    if (old !== null) {
+      storageSet(PW_KEY, null);
+      pwSet(old);
+    }
+    return pwGet();
+  });
   if (!pw) {
     return (
       <AdminLogin
         onOk={(p) => {
-          storageSet(PW_KEY, p);
+          pwSet(p);
           setPw(p);
         }}
       />
@@ -36,7 +61,7 @@ export function Admin() {
     <AdminPanel
       pw={pw}
       onLogout={() => {
-        storageSet(PW_KEY, null);
+        pwSet(null);
         setPw(null);
       }}
     />
@@ -98,15 +123,29 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
   const toast = useToast();
   const [ov, setOv] = useState<AdminOverview | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 上一次抓管理員資料失敗：下面的計時器會一直重試，直到成功（不用等公開狀態變動）
+  const stale = useRef(true);
 
   async function refresh() {
     try {
       setOv(await rpc<AdminOverview>('invest_admin_overview', { pw }));
+      stale.current = false;
+      setLoadError(null);
     } catch (err) {
+      stale.current = true;
       if (err instanceof ApiError && err.code === 'unauthorized') onLogout();
+      else setLoadError((err as Error).message);
     }
   }
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (stale.current && !refreshTimer.current) void refresh();
+    }, 3000);
+    return () => clearInterval(id);
+  }, [pw]);
 
   // 公開狀態一變就（節流後）重新抓管理員資料
   useEffect(() => {
@@ -120,14 +159,17 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
     if (refreshTimer.current) clearTimeout(refreshTimer.current);
   }, []);
 
-  async function act(fn: string, args: Record<string, unknown>, done?: string) {
+  /** 成功回傳 true；失敗時顯示錯誤並回傳 false（呼叫的人據此決定要不要清掉「未儲存」） */
+  async function act(fn: string, args: Record<string, unknown>, done?: string): Promise<boolean> {
     setBusy(true);
     try {
       setOv(await rpc<AdminOverview>(fn, { pw, ...args }));
       if (done) toast.show(done);
+      return true;
     } catch (err) {
       toast.show((err as Error).message, 'error');
       if (err instanceof ApiError && err.code === 'unauthorized') onLogout();
+      return false;
     } finally {
       setBusy(false);
     }
@@ -136,7 +178,7 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
   if (!live.pub || !ov) {
     return (
       <div class="admin">
-        <div class="loading">載入中…</div>
+        <div class="loading">{loadError ? `${loadError}（自動重試中…）` : '載入中…'}</div>
       </div>
     );
   }
@@ -372,7 +414,10 @@ function RosterCard({
   const [busy, setBusy] = useState(false);
 
   async function loadFile(e: Event) {
-    const file = (e.target as HTMLInputElement).files?.[0];
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    // 清掉選取，同一個檔案改完再選一次也會重新讀
+    input.value = '';
     if (!file) return;
     setCsv(await file.text());
     setPreview(null);
@@ -548,7 +593,10 @@ function BoardCard({
   }
 
   async function loadFile(e: Event) {
-    const file = (e.target as HTMLInputElement).files?.[0];
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    // 清掉選取，同一個檔案改完再選一次也會重新讀
+    input.value = '';
     if (!file) return;
     setCsv(await file.text());
     setPreview(null);

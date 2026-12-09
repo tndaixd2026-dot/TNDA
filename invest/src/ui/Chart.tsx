@@ -28,6 +28,20 @@ function niceStep(range: number, count: number): number {
   return step * mag;
 }
 
+/** 根字級（rem 的像素）：只在視窗大小改變時重新讀，不要每次重畫都呼叫 getComputedStyle */
+function readRem(): number {
+  return typeof document === 'undefined' ? 16 : parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+}
+function useRem(): number {
+  const [rem, setRem] = useState(readRem);
+  useEffect(() => {
+    const onResize = () => setRem(readRem());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  return rem;
+}
+
 function useSize<T extends HTMLElement>() {
   const ref = useRef<T>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -46,8 +60,11 @@ function useSize<T extends HTMLElement>() {
 
 export function Chart({ groups, points, now: coarseNow, offset = 0, live, shadeFrom, shadeTo, label }: ChartProps) {
   const { ref, size } = useSize<HTMLDivElement>();
-  const rem = typeof document === 'undefined' ? 16 : parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  const now = useSmoothNow(offset, live, coarseNow);
+  const rem = useRem();
+  // 線往右移 1 像素需要的時間：開盤 2 小時、圖寬 1500px 時約 5 秒才需要重畫一次
+  const plotW = Math.max(10, size.w - rem * 16.6);
+  const spanMs = points.length ? Math.max(15_000, Math.max(coarseNow, points[points.length - 1].t) - points[0].t) : 15_000;
+  const now = useSmoothNow(offset, live, coarseNow, spanMs / plotW);
 
   // 最新一個點的金額用補間：有人下單時，線是「長上去」而不是瞬間跳
   const lastTotals: Record<string, number> = {};
@@ -107,13 +124,38 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, shadeF
   const lastIdx = points.length - 1;
   const series = groups.map((g, i) => {
     // 階梯線：金額在兩次交易之間維持不變，交易當下才跳動（封盤倒扣也是瞬間跳下）
-    let d = '';
-    points.forEach((p, k) => {
-      const px = x(p.t).toFixed(1);
+    // 同一個像素欄裡的多個點合併成一段垂直線（保留最高、最低與最後的值）：點再多，路徑長度也只跟圖寬有關
+    const parts: string[] = [];
+    let col = Number.NaN;
+    let first = 0;
+    let min = 0;
+    let max = 0;
+    let end = 0;
+    const flush = () => {
+      if (Number.isNaN(col)) return;
+      const ys = [first, min, max, end].map((v) => y(v).toFixed(1));
+      let seg = parts.length ? `H${col}V${ys[0]}` : `M${col},${ys[0]}`;
+      if (min !== first) seg += `V${ys[1]}`;
+      if (max !== min) seg += `V${ys[2]}`;
+      if (end !== max) seg += `V${ys[3]}`;
+      parts.push(seg);
+    };
+    for (let k = 0; k < points.length; k++) {
+      const p = points[k];
+      const c = Math.round(x(p.t));
       const v = k === lastIdx ? (smoothLast[g] ?? p.totals[g] ?? 0) : (p.totals[g] ?? 0);
-      const py = y(v).toFixed(1);
-      d += k ? `H${px}V${py}` : `M${px},${py}`;
-    });
+      if (c !== col) {
+        flush();
+        col = c;
+        first = min = max = end = v;
+      } else {
+        if (v < min) min = v;
+        if (v > max) max = v;
+        end = v;
+      }
+    }
+    flush();
+    let d = parts.join('');
     const endValue = smoothLast[g] ?? last.totals[g] ?? 0;
     const endT = live ? t1 : last.t;
     if (live) d += `H${x(endT).toFixed(1)}`;

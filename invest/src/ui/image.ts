@@ -18,9 +18,13 @@ export async function imageToDataUrl(file: File, maxW = 1600, maxH = 1200, quali
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
+    // 細節多的照片 base64 可能超過 1 MB：逐步降低品質，壓到 900 KB 以下（大螢幕上看不出差別）
     let out = canvas.toDataURL('image/jpeg', quality);
-    // 太大就再壓一次
-    if (out.length > 2_500_000) out = canvas.toDataURL('image/jpeg', 0.65);
+    for (const q of [0.72, 0.62, 0.52, 0.42]) {
+      if (out.length <= 900_000) break;
+      out = canvas.toDataURL('image/jpeg', q);
+    }
+    if (out.length > 2_500_000) throw new Error('圖片太大，請換一張或先裁小');
     return out;
   } finally {
     URL.revokeObjectURL(url);

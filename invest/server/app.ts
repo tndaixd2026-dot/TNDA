@@ -22,7 +22,8 @@ const MIME: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-const MAX_BODY = 1024 * 1024;
+// 封面、投影片圖片（每張最多約 2.5 MB 的 data URL，投影片一次送多張）也要能上傳，和 Supabase 一樣
+const MAX_BODY = 16 * 1024 * 1024;
 
 function sendJson(res: ServerResponse, status: number, body: unknown) {
   const data = JSON.stringify(body);
@@ -75,7 +76,8 @@ export function createApp(db: Db, opts: AppOptions): Server {
     if (stat?.isDirectory()) {
       // /screen → /screen/（和 GitHub Pages 一樣）
       if (!pathname.endsWith('/')) {
-        res.writeHead(301, { location: `${pathname}/` });
+        // 開頭多個斜線（//evil.com）會被瀏覽器當成別的網站：只留一個
+        res.writeHead(301, { location: `/${pathname.replace(/^[/\\]+/, '')}/` });
         res.end();
         return;
       }

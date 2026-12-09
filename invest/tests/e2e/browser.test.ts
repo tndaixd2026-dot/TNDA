@@ -64,6 +64,8 @@ beforeAll(async () => {
     env: {
       ...process.env,
       NODE_ENV: 'production',
+      // 正式模式預設不放假名單；這裡的測試要用假名單
+      SEED: '1',
       PORT: String(port),
       HOST: '127.0.0.1',
       ADMIN_PASSWORD: ADMIN,

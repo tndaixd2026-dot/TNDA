@@ -103,8 +103,10 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
       );
     case 'podium':
     case 'rocket':
+      if (scene.hidden) return <AwaitReveal course={scene.course} title="一飛沖天獎" />;
       return <PodiumView scene={scene} pub={pub} />;
     case 'stockgod':
+      if (scene.hidden) return <AwaitReveal course={scene.course} title="股神獎" />;
       return (
         <main class="stage stage-god">
           <Burst />
@@ -129,7 +131,8 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
         </main>
       );
     case 'angel':
-      return <AngelView scene={scene} pub={pub} />;
+      // 停在這一步時才選得獎組別：換 key 重新掛載，3、2、1 倒數才會照常播放
+      return <AngelView key={scene.groups.length > 0 ? 'set' : 'wait'} scene={scene} pub={pub} />;
     case 'finale':
       return (
         <main class="stage stage-finale">
@@ -165,6 +168,17 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
     default:
       return null;
   }
+}
+
+/** 這一場還沒揭曉（頒獎中途有場次封盤或取消封盤）：不露出結果，等管理員按下一步 */
+function AwaitReveal({ course, title }: { course: CourseId; title: string }) {
+  return (
+    <main class="stage stage-angel stage-angel-wait">
+      <div class="stage-kicker">{courseLabel(course)} · Coming Up</div>
+      <h1 class="stage-award-title">{title}</h1>
+      <p class="stage-lead">即將揭曉…</p>
+    </main>
+  );
 }
 
 function PodiumView({ scene, pub }: { scene: Extract<AwardScene, { kind: 'podium' | 'rocket' }>; pub: PublicState }) {
@@ -248,21 +262,41 @@ function AngelView({ scene, pub }: { scene: Extract<AwardScene, { kind: 'angel' 
 // ---------- 業師總結投影片 ----------
 
 const slideImages = new Map<string, Promise<string | null>>();
+function loadSlideImage(id: number, key: string): Promise<string | null> {
+  let p = slideImages.get(key);
+  if (!p) {
+    p = rpc<{ image: string | null }>('invest_slide_image', { id })
+      .then((r) => r.image)
+      .catch((err) => {
+        // 網路失敗不要永遠記住，之後重抓
+        slideImages.delete(key);
+        throw err;
+      });
+    slideImages.set(key, p);
+  }
+  return p;
+}
+
 function useSlideImage(id: number, ver: number | null): string | null {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     setSrc(null);
     if (ver === null) return;
     const key = `${id}|${ver}`;
-    let p = slideImages.get(key);
-    if (!p) {
-      p = rpc<{ image: string | null }>('invest_slide_image', { id }).then((r) => r.image).catch(() => null);
-      slideImages.set(key, p);
-    }
     let alive = true;
-    void p.then((s) => alive && setSrc(s));
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    const attempt = () => {
+      loadSlideImage(id, key).then(
+        (s) => alive && setSrc(s),
+        () => {
+          if (alive) retry = setTimeout(attempt, 3000);
+        },
+      );
+    };
+    attempt();
     return () => {
       alive = false;
+      if (retry) clearTimeout(retry);
     };
   }, [id, ver]);
   return src;

@@ -14,7 +14,7 @@ import {
   type Role,
   type PublicCourse,
 } from '../../shared/types.ts';
-import { rpc, storageGet, storageSet, useLive, useNow } from '../api.ts';
+import { ApiError, rpc, storageGet, storageSet, useLive, useNow } from '../api.ts';
 import { Card, ConnectionDot, Eyebrow, GroupName, Logo, PhaseBadge, ThemeTag, groupIndexMap, pad2, useToast } from '../ui/common.tsx';
 import { Intro, shouldPlayIntro } from '../ui/Intro.tsx';
 import { PayoutTable } from '../ui/Payout.tsx';
@@ -164,7 +164,8 @@ function Market({ token, onLogout }: { token: string; onLogout: (msg?: string) =
     const saved = Number(storageGet(STEP_KEY));
     return STEPS.includes(saved) ? saved : 100_000;
   });
-  const [overlay, setOverlay] = useState<Allocation>({});
+  // 送出中、還沒收到回應的金額（依場次分開：兩場的組名可能一樣）
+  const [overlay, setOverlay] = useState<{ course: CourseId | null; alloc: Allocation }>({ course: null, alloc: {} });
   const [editing, setEditing] = useState<string | null>(null);
   const chain = useRef<Promise<void>>(Promise.resolve());
   const inflight = useRef(0);
@@ -195,33 +196,46 @@ function Market({ token, onLogout }: { token: string; onLogout: (msg?: string) =
   const other = COURSE_IDS.find((c) => c !== course)!;
 
   function submit(course: CourseId, group: string, amount: number) {
-    setOverlay((o) => ({ ...o, [group]: amount }));
+    setOverlay((o) => ({ course, alloc: { ...(o.course === course ? o.alloc : {}), [group]: amount } }));
     inflight.current++;
     chain.current = chain.current.then(async () => {
       try {
         lastGood.current = await rpc<MeState>('invest_invest', { token, course, grp: group, amount });
       } catch (err) {
         failed.current = true;
+        // 密碼被重設、帳號被刪：直接回登入頁，不要讓之後每一下都失敗
+        if (err instanceof ApiError && (err.code === 'bad_session' || err.code === 'not_in_roster')) {
+          onLogout(err.message);
+          return;
+        }
         toast.show((err as Error).message, 'error');
       } finally {
         inflight.current--;
-        if (inflight.current === 0) {
-          if (failed.current) {
-            failed.current = false;
-            try {
-              setMe(await rpc<MeState>('invest_me', { token }));
-            } catch {
-              // 推播會補上最新狀態
-            }
-          } else if (lastGood.current) {
-            setMe(lastGood.current);
-          }
-          lastGood.current = null;
-          setOverlay({});
-        }
       }
+      if (inflight.current > 0) return;
+      if (failed.current) {
+        failed.current = false;
+        lastGood.current = null;
+        let fresh: MeState | null = null;
+        try {
+          fresh = await rpc<MeState>('invest_me', { token });
+        } catch {
+          // 定時查詢會補上最新狀態
+        }
+        // 等待期間又按了別的：交給那一筆收尾，不要把它送出中的金額清掉
+        if (inflight.current > 0) return;
+        if (fresh) setMe(fresh);
+      } else if (lastGood.current) {
+        setMe(lastGood.current);
+        lastGood.current = null;
+      }
+      setOverlay({ course: null, alloc: {} });
     });
   }
+
+  // 這一場沒有你的名單，但另一場已經封盤：顯示另一場的結果（例如只修週三的同學，頒獎時目前場次是週四）
+  const otherMine = me.courses[other];
+  const otherPc = pub.courses[other];
 
   return (
     <div class="student">
@@ -257,7 +271,7 @@ function Market({ token, onLogout }: { token: string; onLogout: (msg?: string) =
           course={course}
           pc={pc}
           mine={mine}
-          overlay={overlay}
+          overlay={overlay.course === course ? overlay.alloc : {}}
           now={now}
           step={step}
           setStep={setStep}
@@ -266,16 +280,37 @@ function Market({ token, onLogout }: { token: string; onLogout: (msg?: string) =
           submit={submit}
           notify={toast.show}
         />
+      ) : otherMine && otherPc.phase === 'closed' ? (
+        <>
+          <Card class="notice-card">
+            <p>
+              <strong>{courseLabel(other)}</strong>已封盤
+            </p>
+          </Card>
+          {otherPc.revealed ? (
+            <MyResult pc={otherPc} mine={otherMine} name={me.name} role={me.role} />
+          ) : (
+            <Card class="awaiting-card">
+              <WinBar title="WAITING.EXE" tone="orange" />
+              <Eyebrow>Closed · 已封盤</Eyebrow>
+              <p class="awaiting-text">
+                等待頒獎揭曉
+                <Cursor />
+              </p>
+              <p class="muted">頒獎時公布結果</p>
+            </Card>
+          )}
+        </>
       ) : (
         <Card class="notice-card">
           <p>
             <strong>{courseLabel(course)}</strong>沒有你的名單
           </p>
-          {me.courses[other] && <p class="muted">你在{courseLabel(other)}，輪到時自動切換</p>}
+          {otherMine && <p class="muted">你在{courseLabel(other)}，輪到時自動切換</p>}
         </Card>
       )}
 
-      {mine && me.courses[other]?.result && <OtherResult course={other} mine={me.courses[other]!} />}
+      {mine && otherMine?.result && <OtherResult course={other} mine={otherMine} />}
       {toast.node}
     </div>
   );
@@ -617,7 +652,10 @@ function MyResult({ pc, mine, name, role }: { pc: PublicCourse; mine: MyCourse; 
                     )}
                   </td>
                   <td class="num">×{g.multiplier}</td>
-                  <td class="num">{wan((mine.weighted?.[g.group] ?? mine.alloc[g.group] ?? 0) * g.multiplier)}</td>
+                  <td class="num">
+                    {/* 加權（1 位小數）× 倍率（0.5 為單位）最小到 0.05 元；先四捨五入到 0.01 元，避免浮點誤差 */}
+                    {wan(Math.round((mine.weighted?.[g.group] ?? mine.alloc[g.group] ?? 0) * g.multiplier * 100) / 100)}
+                  </td>
                 </tr>
               ))}
             </tbody>
