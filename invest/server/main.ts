@@ -44,7 +44,7 @@ const db = await openDb({
 const server = createApp(db, { staticDir: join(root, 'dist') });
 
 server.listen(port, host, () => {
-  console.log(`\n期末提報 即時投資（本機版）已啟動${darkSeconds ? `（暗盤 ${darkSeconds} 秒）` : ''}，資料存在 ${dataDir}`);
+  console.log(`\n期末提報 PitchMarket（本機版）已啟動${darkSeconds ? `（暗盤 ${darkSeconds} 秒）` : ''}，資料存在 ${dataDir}`);
   const urls = [`http://localhost:${port}`];
   for (const list of Object.values(networkInterfaces())) {
     for (const ni of list ?? []) {

@@ -1,6 +1,6 @@
 // 學生登入頁的進場動畫：「出席率行情看板」。
 // 像證券交易所的報價看板一樣，每位學生是一檔股票，價格是到那一週為止的累計出席率；
-// 從第一週快轉到最近一週，數字一路跳動（漲＝橘、跌＝綠、平盤＝白），最後收在「LIVE MARKET 即時投資」。
+// 從第一週快轉到最近一週，數字一路跳動（漲＝橘、跌＝綠、平盤＝白），最後收在「PitchMarket」。
 //
 // 資料：invest_intro_board()（目前場次；管理員可在後台關閉）。沒有資料或連不上時，只播很短的標題。
 // 體驗與安全：
@@ -226,8 +226,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
             <div class="intro-title">
               <Sparkle size={44} color="var(--tnda-orange)" class="pop" />
               <span class="intro-theme">期末提報「{THEME}」</span>
-              <span class="display">Live Market</span>
-              <span class="intro-title-zh">即時投資</span>
+              <span class="display">PitchMarket</span>
             </div>
           )}
         </div>
