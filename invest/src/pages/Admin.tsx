@@ -1,6 +1,6 @@
 // 管理員：① 事前準備 → ② 當天現場 → ③ 結算輸出（照現場流程分成三個分頁）。
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { AdminOverview } from '../../shared/types.ts';
+import { COURSE_IDS, type AdminOverview } from '../../shared/types.ts';
 import { AccountsCard, GroupsCard, SlidesCard } from './AdminEvent.tsx';
 import { LiveTab, useWakeLock, type AdminCtx } from './AdminLive.tsx';
 import { BoardCard, Checklist, OrderCard, ResetCard, RosterCard } from './AdminPrep.tsx';
@@ -105,12 +105,23 @@ const TABS: { id: Tab; num: string; label: string }[] = [
 ];
 const TAB_KEY = 'invest.admin.tab';
 
+/** 資料庫還沒更新到有「發表順序」的版本時（網站先部署、schema.sql 還沒重跑），照組號順序，畫面不會壞掉 */
+function normalize(ov: AdminOverview): AdminOverview {
+  for (const c of COURSE_IDS) {
+    const co = ov.courses[c];
+    if (!Array.isArray(co.order)) co.order = co.groups.slice();
+    if (typeof co.orderSet !== 'boolean') co.orderSet = false;
+  }
+  return ov;
+}
+
 function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
   const live = useLive({ intervalMs: 2000 });
   const now = useNow(live.offset, 250);
   const toast = useToast();
   const confirm = useConfirm();
-  const [ov, setOv] = useState<AdminOverview | null>(null);
+  const [ov, setOvRaw] = useState<AdminOverview | null>(null);
+  const setOv = (next: AdminOverview) => setOvRaw(normalize(next));
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   // 記住上次停在哪個分頁；預設「當天現場」
