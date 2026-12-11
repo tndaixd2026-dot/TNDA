@@ -552,6 +552,36 @@ describe('報告時段加權', () => {
     expect(pub.presenting).toBeNull();
     expect(pub.presented).toEqual({});
   });
+
+  it('跳時段：直接跳到 Demo／業師講評（也能跳回簡報），之後下單用新時段加權；已下的單不變', async () => {
+    const jump = (stage: string, course = 'wed') => call<AdminOverview & Err>('invest_admin_present_jump', { pw: PW, course, stage });
+    const elapsed = async () => {
+      const s = await state();
+      return s.now - (s.courses.wed.presenting?.startedAt ?? 0);
+    };
+    expect((await jump('demo')).error).toBe('not_presenting');
+    await phase('wed', 'open');
+    await present('wed', '第2組');
+    await invest('甲', '第2組', 10 * W); // 簡報 ×1.4
+    expect((await jump('demo')).error).toBeUndefined();
+    expect(await elapsed()).toBeGreaterThanOrEqual(3 * MIN);
+    expect(await elapsed()).toBeLessThan(3 * MIN + 5000);
+    await invest('甲', '第2組', 20 * W); // +10 萬 ×1.2
+    await jump('review');
+    expect(await elapsed()).toBeGreaterThanOrEqual(10 * MIN);
+    expect(await elapsed()).toBeLessThan(10 * MIN + 5000);
+    await invest('甲', '第2組', 30 * W); // +10 萬 ×1.1
+    await jump('pitch');
+    expect(await elapsed()).toBeLessThan(5000);
+    expect((await state()).courses.wed.presenting?.group).toBe('第2組');
+    expect((await totals())['第2組']).toBe((14 + 12 + 11) * W);
+    // 權限與輸入檢查
+    expect((await call<Err>('invest_admin_present_jump', { pw: 'x', course: 'wed', stage: 'demo' })).error).toBe('unauthorized');
+    expect((await jump('after')).error).toBe('bad_stage');
+    expect((await jump('demo', 'fri')).error).toBe('bad_course');
+    await phase('wed', 'close');
+    expect((await jump('demo')).error).toBe('bad_phase');
+  });
 });
 
 describe('暗盤', () => {

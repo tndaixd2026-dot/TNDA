@@ -332,20 +332,42 @@ function NowPanel({ ctx, courses, live, next }: { ctx: AdminCtx; courses: Course
           <span class="now-stage-name">{live.stage ? `${live.stage.label} ×${live.weight}` : '講評結束 · ×1'}</span>
           {live.stage && <span class="now-clock">{countdown(live.leftMs)}</span>}
         </div>
-        <ol class="now-track" aria-hidden="true">
+        {/* 時段列：點別的時段（再按一次確認）就直接跳過去，從那個時段開頭重新計時 */}
+        <ol class="now-track">
           {PRESENT_STAGES.map((stg, j) => {
             const start = PRESENT_STAGES.slice(0, j).reduce((sum, x) => sum + x.ms, 0);
             const fill = Math.min(1, Math.max(0, (live.elapsedMs - start) / stg.ms));
-            return (
-              <li key={stg.key} class={j === i ? 'on' : j < i ? 'done' : ''} style={{ flexGrow: stg.ms / PRESENT_WINDOW_MS }}>
+            const body = (
+              <>
                 <span class="now-fill" style={{ width: `${fill * 100}%` }} />
                 <span class="now-seg">
                   {stg.label} {stg.ms / 60_000} 分
                 </span>
+              </>
+            );
+            return (
+              <li key={stg.key} class={j === i ? 'on' : j < i ? 'done' : ''} style={{ flexGrow: stg.ms / PRESENT_WINDOW_MS }}>
+                {j === i ? (
+                  <div class="now-seg-box" title="目前時段">
+                    {body}
+                  </div>
+                ) : (
+                  <ArmButton
+                    class="now-seg-box now-jump"
+                    disabled={ctx.busy}
+                    armedText={`跳到${stg.label}？`}
+                    onConfirm={() =>
+                      void ctx.act('invest_admin_present_jump', { course: A, stage: stg.key }, `${s}跳到${stg.label}：×${stg.weight}`)
+                    }
+                  >
+                    {body}
+                  </ArmButton>
+                )}
               </li>
             );
           })}
         </ol>
+        <div class="now-track-hint">點時段可直接跳過去</div>
       </section>
     );
   }

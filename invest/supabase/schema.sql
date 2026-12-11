@@ -1391,6 +1391,30 @@ begin
 end
 $$;
 
+-- 跳到正在報告那組的某個時段（pitch 簡報／demo／review 業師講評）：把開始報告的時間往前推，
+-- 計時直接從該時段開頭算起；已經下的單加權不變
+create or replace function public.invest_admin_present_jump(pw text, course text, stage text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_course text := course;
+  v_offset bigint;
+  cs invest.course;
+begin
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
+  if v_course is null or v_course not in ('wed', 'thu') then return invest.err('bad_course', '場次錯誤'); end if;
+  v_offset := case stage when 'pitch' then 0 when 'demo' then 180000 when 'review' then 600000 end;
+  if v_offset is null then return invest.err('bad_stage', '時段錯誤'); end if;
+  perform invest.expire_due(v_course);
+  select * into cs from invest.course co where co.course = v_course for update;
+  if cs.phase = 'closed' then return invest.err('bad_phase', '已封盤'); end if;
+  if cs.presenting is null then return invest.err('not_presenting', '目前沒有組在報告'); end if;
+  update invest.course set presenting_at = now() - make_interval(secs => v_offset / 1000.0)
+   where invest.course.course = v_course;
+  perform invest.bump();
+  return invest.admin_overview();
+end
+$$;
+
 -- TNDA 天使投資獎（業師評分）：選這一場的得獎組別（可複選＝並列；傳空陣列＝清除）
 create or replace function public.invest_admin_angel(pw text, course text, groups jsonb) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
@@ -1954,7 +1978,8 @@ begin
     'invest_login(text, text)', 'invest_group_cover(text, text)', 'invest_slide_image(bigint)',
     'invest_admin_stage(text, text, integer)', 'invest_admin_group(text, text, text, text, text, boolean)',
     'invest_admin_slides(text, jsonb)', 'invest_admin_account_save(text, jsonb, boolean)', 'invest_admin_account_delete(text, text)',
-    'invest_admin_present(text, text, text)', 'invest_admin_angel(text, text, jsonb)', 'invest_admin_order(text, text, jsonb)'
+    'invest_admin_present(text, text, text)', 'invest_admin_angel(text, text, jsonb)', 'invest_admin_order(text, text, jsonb)',
+    'invest_admin_present_jump(text, text, text)'
   ] loop
     execute format('revoke all on function public.%s from public', fn);
     select exists (select 1 from pg_roles where rolname = 'anon') into has_role;
