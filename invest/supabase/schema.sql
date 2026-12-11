@@ -146,6 +146,9 @@ alter table invest.course add column if not exists presented jsonb not null defa
 alter table invest.course add column if not exists angel jsonb not null default '[]'::jsonb;
 alter table invest.course add column if not exists angel_revealed boolean not null default false;
 
+-- 發表順序（1/7 抽籤結果）：組別陣列。當天「下一組上台」照這個順序；沒設定的組依組號排在後面
+alter table invest.course add column if not exists present_order jsonb not null default '[]'::jsonb;
+
 -- 每一筆投資（由 alloc 的觸發器維護，加總永遠等於 alloc.amount）：
 -- 下單當下決定時段加權；撤回時先扣最晚的
 create table if not exists invest.lot (
@@ -258,6 +261,16 @@ create or replace function invest.groups(c text) returns text[]
 language sql stable set search_path = '' as $$
   select coalesce(array_agg(g.grp order by invest.group_num(g.grp) nulls last, g.grp collate "C"), '{}')
   from (select distinct r.grp from invest.roster r where r.course = c) g
+$$;
+
+-- 實際的發表順序：設定過的組（還在名單上的）照設定排，其餘依組號接在後面
+create or replace function invest.present_order(c text) returns text[]
+language sql stable set search_path = '' as $$
+  with g as (select u.grp, u.ord from unnest(invest.groups(c)) with ordinality as u(grp, ord)),
+       o as (select e.grp, e.ord from invest.course co,
+               jsonb_array_elements_text(co.present_order) with ordinality as e(grp, ord) where co.course = c)
+  select coalesce(array_agg(g.grp order by (o.ord is null), o.ord, g.ord), '{}')
+  from g left join o on o.grp = g.grp
 $$;
 
 create or replace function invest.bump() returns void
@@ -975,6 +988,8 @@ language sql stable set search_path = '' as $$
     'groups', to_jsonb(invest.groups(c)),
     'angel', cs.angel,
     'revealed', cs.revealed,
+    'order', to_jsonb(invest.present_order(c)),
+    'orderSet', exists (select 1 from jsonb_array_elements_text(cs.present_order) e(grp) where e.grp = any (invest.groups(c))),
     'students', coalesce((
       select jsonb_agg(jsonb_build_object(
                'name', s.name, 'group', s.grp, 'invested', s.inv, 'remaining', 1000000 - s.inv,
@@ -1106,7 +1121,7 @@ begin
 end
 $$;
 
--- 登入：姓名＋密碼（學生＝生日後四碼；業師、老師、訪客預設 TNDA）→ 發給手機一個憑證 token
+-- 登入：姓名＋密碼（學生＝生日後四碼；業師、老師預設 TNDA；名單外的來賓輸入自己的姓名＋TNDA 自動建立帳號）→ 發給手機一個憑證 token
 -- 舊版用姓名直接登入的函式移除（參數名稱改了，要先 drop）
 drop function if exists public.invest_me(text);
 drop function if exists public.invest_invest(text, text, text, numeric);
@@ -1126,7 +1141,16 @@ begin
   end if;
   select * into acc from invest.account a where a.name_key = v_key for update;
   if not found or (acc.role = 'student' and not exists (select 1 from invest.roster r where r.name_key = v_key)) then
-    return invest.err('not_in_roster', format('查無「%s」，請確認姓名', left(invest.norm_name(v_input), 40)));
+    -- 現場來賓：名單、業師以外的人，輸入自己的姓名＋來賓密碼 TNDA（大小寫不拘）就自動建立來賓帳號
+    if upper(invest.norm_name(coalesce(v_pw, ''))) = 'TNDA' and invest.norm_name(v_input) <> '' then
+      if length(invest.norm_name(v_input)) > 40 then return invest.err('bad_login', '姓名太長'); end if;
+      insert into invest.account (name_key, name, role) values (v_key, invest.norm_name(v_input), 'guest')
+      on conflict (name_key) do update set role = 'guest', name = excluded.name;
+      perform invest.set_password(v_key, 'TNDA');
+      select * into acc from invest.account a where a.name_key = v_key;
+    else
+      return invest.err('not_in_roster', format('查無「%s」，請確認姓名（來賓密碼 TNDA）', left(invest.norm_name(v_input), 40)));
+    end if;
   end if;
   if acc.pw_hash is null then
     return invest.err('no_password', '尚未設定密碼，請洽助教');
@@ -1391,6 +1415,28 @@ begin
    where invest.course.course = v_course;
   perform invest.apply_reveal();
   perform invest.bump();
+  return invest.admin_overview();
+end
+$$;
+
+-- 發表順序（1/7 抽籤）：groups 依上台先後排列；傳空陣列＝清除（依組號）
+create or replace function public.invest_admin_order(pw text, course text, groups jsonb) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_course text := course;
+  v_groups jsonb := coalesce(groups, '[]'::jsonb);
+  g text;
+  v_clean jsonb := '[]'::jsonb;
+begin
+  if not invest.check_admin(pw) then return invest.admin_denied(); end if;
+  if v_course is null or v_course not in ('wed', 'thu') then return invest.err('bad_course', '場次錯誤'); end if;
+  if jsonb_typeof(v_groups) <> 'array' then return invest.err('bad_groups', '組別格式錯誤'); end if;
+  for g in select jsonb_array_elements_text(v_groups) loop
+    if not (g = any (invest.groups(v_course))) then return invest.err('unknown_group', '沒有這個組別'); end if;
+    if v_clean ? g then return invest.err('duplicate_group', '同一組不能排兩次'); end if;
+    v_clean := v_clean || to_jsonb(g);
+  end loop;
+  update invest.course set present_order = v_clean where invest.course.course = v_course;
   return invest.admin_overview();
 end
 $$;
@@ -1878,11 +1924,10 @@ $$;
 
 -- ---------- 預設資料 ----------
 select invest.ensure_student_accounts();
--- 5 個訪客帳號 TNDA1～TNDA5（密碼 TNDA）
-insert into invest.account (name_key, name, role)
-select lower('TNDA' || n), 'TNDA' || n, 'guest' from generate_series(1, 5) n
-on conflict (name_key) do nothing;
-select invest.set_password(a.name_key, 'TNDA') from invest.account a where a.role = 'guest' and a.pw_hash is null;
+-- 來賓改成現場輸入自己的姓名＋TNDA 自動建立：舊版預設的 TNDA1～TNDA5 沒有投資就移除
+delete from invest.account a
+ where a.role = 'guest' and a.name_key in ('tnda1', 'tnda2', 'tnda3', 'tnda4', 'tnda5')
+   and not exists (select 1 from invest.alloc al where al.name_key = a.name_key);
 -- 業師總結的預設投影片（之後在管理員頁修改）
 insert into invest.slide (pos, kind, title, subtitle, body)
 select v.pos, v.kind, v.title, v.subtitle, v.body
@@ -1909,7 +1954,7 @@ begin
     'invest_login(text, text)', 'invest_group_cover(text, text)', 'invest_slide_image(bigint)',
     'invest_admin_stage(text, text, integer)', 'invest_admin_group(text, text, text, text, text, boolean)',
     'invest_admin_slides(text, jsonb)', 'invest_admin_account_save(text, jsonb, boolean)', 'invest_admin_account_delete(text, text)',
-    'invest_admin_present(text, text, text)', 'invest_admin_angel(text, text, jsonb)'
+    'invest_admin_present(text, text, text)', 'invest_admin_angel(text, text, jsonb)', 'invest_admin_order(text, text, jsonb)'
   ] loop
     execute format('revoke all on function public.%s from public', fn);
     select exists (select 1 from pg_roles where rolname = 'anon') into has_role;

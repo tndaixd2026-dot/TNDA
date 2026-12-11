@@ -85,6 +85,8 @@ export interface Live {
   offset: number;
   connected: boolean;
   setMe: (me: MeState) => void;
+  /** 馬上重新查詢一次（管理員按下操作後用）；查詢完成後 resolve */
+  poke: () => Promise<void>;
 }
 
 /** 盤況有沒有「階段性」變化（換場、開盤、暗盤、封盤、取消封盤、重置） */
@@ -123,6 +125,7 @@ export function useLive(opts: { token?: string | null; history?: boolean; interv
   const meSeq = useRef(0);
   const meApplied = useRef(0);
   const interval = opts.intervalMs ?? 2000;
+  const pokeRef = useRef<() => Promise<void>>(() => Promise.resolve());
 
   useEffect(() => {
     let stopped = false;
@@ -132,6 +135,8 @@ export function useLive(opts: { token?: string | null; history?: boolean; interv
     let hist: HistoryMap | null = null;
     let polling = false;
     let needFull = false;
+    // 等「下一次查詢完成」的人（正在查詢時被叫，要等下一次：正在跑的那次可能是操作前送出的）
+    let waiters: (() => void)[] = [];
 
     // 伺服器時間 − 本機時間：扣掉一半的來回時間；網路慢時（來回 > 1 秒）的樣本不準，不用來校正
     const noteTime = (serverNow: number, sentAt: number) => {
@@ -166,6 +171,8 @@ export function useLive(opts: { token?: string | null; history?: boolean; interv
       if (polling || stopped) return;
       polling = true;
       if (timer) clearTimeout(timer);
+      const mine = waiters;
+      waiters = [];
       try {
         const sentAt = Date.now();
         const s = await rpc<PublicState | Unchanged>('invest_state', { since: version }, POLL_TIMEOUT_MS);
@@ -193,9 +200,16 @@ export function useLive(opts: { token?: string | null; history?: boolean; interv
         if (failures.current >= 2) setConnected(false);
       } finally {
         polling = false;
-        if (!stopped) timer = setTimeout(poll, document.visibilityState === 'hidden' ? 5000 : interval);
+        for (const w of mine) w();
+        if (!stopped) timer = setTimeout(poll, waiters.length ? 0 : document.visibilityState === 'hidden' ? 5000 : interval);
       }
     }
+    pokeRef.current = () =>
+      new Promise<void>((resolve) => {
+        if (stopped) return resolve();
+        waiters.push(resolve);
+        void poll();
+      });
 
     void poll();
     void refreshMe();
@@ -211,6 +225,8 @@ export function useLive(opts: { token?: string | null; history?: boolean; interv
 
     return () => {
       stopped = true;
+      for (const w of waiters) w();
+      waiters = [];
       if (timer) clearTimeout(timer);
       if (heartbeat) clearInterval(heartbeat);
       document.removeEventListener('visibilitychange', onVisible);
@@ -223,7 +239,8 @@ export function useLive(opts: { token?: string | null; history?: boolean; interv
     meApplied.current = ++meSeq.current;
     setMe(next);
   }, []);
-  return { pub, me, meError, history, offset, connected, setMe: applyMe };
+  const poke = useCallback(() => pokeRef.current(), []);
+  return { pub, me, meError, history, offset, connected, setMe: applyMe, poke };
 }
 
 /** 以伺服器時間為準、每 intervalMs 更新一次的「現在」。 */

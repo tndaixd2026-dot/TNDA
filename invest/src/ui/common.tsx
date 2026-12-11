@@ -143,8 +143,12 @@ export function useToast() {
   return { show, node };
 }
 
-export function Card({ children, class: cls }: { children: ComponentChildren; class?: string }) {
-  return <section class={`card${cls ? ` ${cls}` : ''}`}>{children}</section>;
+export function Card({ children, class: cls, id }: { children: ComponentChildren; class?: string; id?: string }) {
+  return (
+    <section id={id} class={`card${cls ? ` ${cls}` : ''}`}>
+      {children}
+    </section>
+  );
 }
 
 export function ConnectionDot({ connected }: { connected: boolean }) {

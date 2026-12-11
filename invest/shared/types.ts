@@ -255,6 +255,10 @@ export interface AdminCourse {
   angel: string[];
   /** 這一場的結果已在頒獎揭曉（公開到手機） */
   revealed: boolean;
+  /** 實際的發表順序（設定過的組照設定排，其餘依組號） */
+  order: string[];
+  /** 管理員設定過發表順序 */
+  orderSet: boolean;
   students: AdminStudent[];
   /** 取消封盤後會回到哪個狀態（只有已封盤時有值） */
   reopenTo: 'open' | 'dark' | null;

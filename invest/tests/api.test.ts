@@ -52,14 +52,14 @@ afterAll(async () => {
 async function reset(opts: { darkMs?: number; roster?: RosterEntry[] } = {}) {
   await db.pg.exec(`
     truncate invest.alloc, invest.lot, invest.presence, invest.history, invest.roster, invest.attendance, invest.session, invest.admin_guard restart identity;
-    delete from invest.account a where a.role <> 'guest';
+    delete from invest.account a;
     truncate invest.group_info;
     truncate invest.slide restart identity;
     insert into invest.slide (pos, kind, title, subtitle, body) values
       (1, 'title', '業師總結', '期末提報「這個殼以！」', ''), (2, 'recap', '數字回顧', '', ''), (3, 'text', '謝謝大家', 'TNDA · Next D', '');
     update invest.course set phase = 'pending', opened_at = null, dark_at = null, dark_ends_at = null,
       closed_at = null, dark_history_id = null, closed_from = null, dark_left_ms = null, results = null, revealed = false,
-      presenting = null, presenting_at = null, presented = '{}'::jsonb, angel = '[]'::jsonb, angel_revealed = false;
+      presenting = null, presenting_at = null, presented = '{}'::jsonb, angel = '[]'::jsonb, angel_revealed = false, present_order = '[]'::jsonb;
     update invest.config set active = 'wed', board_visible = true, stage_mode = 'market', stage_step = 0, version = version + 1;
   `);
   await db.pg.query('update invest.config set dark_ms = $1 where id = 1', [opts.darkMs ?? 60_000]);
@@ -932,8 +932,8 @@ describe('帳號與密碼', () => {
     expect(mentor.me.role).toBe('mentor');
     expect(Object.keys(mentor.me.courses).sort()).toEqual(['thu', 'wed']);
     expect(mentor.me.courses.wed?.group).toBeNull();
-    // 預設的 5 個來賓帳號
-    const guest = await call<{ token: string; me: MeState }>('invest_login', { name: 'TNDA3', password: 'TNDA' });
+    // 現場來賓：名單外的人輸入自己的姓名＋TNDA 就自動建立來賓帳號
+    const guest = await call<{ token: string; me: MeState }>('invest_login', { name: '陳來賓', password: 'TNDA' });
     expect(guest.me.role).toBe('guest');
 
     await phase('wed', 'open');
@@ -956,13 +956,63 @@ describe('帳號與密碼', () => {
     // 股神只比學生
     expect(r.investors.map((i) => i.name)).toEqual(['甲']);
     expect(r.stockGods).toEqual(['甲']);
-    expect(r.others?.map((o) => o.name).sort()).toEqual(['TNDA3', '王業師'].sort());
+    expect(r.others?.map((o) => o.name).sort()).toEqual(['王業師', '陳來賓'].sort());
     await reveal('wed');
     const m = await call<MeState>('invest_me', { token: mentor.token });
     expect(m.courses.wed?.result).toMatchObject({ rank: null, of: null });
     expect(m.courses.wed?.result?.payout).toBe(50 * W * g['第1組'].multiplier);
     // 刪除業師帳號：已封盤場次有投資就不能刪
     expect((await call<Err>('invest_admin_account_delete', { pw: PW, name: '王業師' })).error).toBe('closed');
+  });
+});
+
+describe('現場來賓', () => {
+  it('名單外的人輸入自己的姓名＋TNDA（大小寫不拘）自動建立來賓帳號；密碼不對就查無此人', async () => {
+    const wrong = await call<Err>('invest_login', { name: '林來賓', password: '0101' });
+    expect(wrong.error).toBe('not_in_roster');
+    expect(wrong.message).toContain('來賓密碼 TNDA');
+    expect((await call<Err>('invest_login', { name: '  ', password: 'TNDA' })).error).toBe('not_in_roster');
+    const a = await call<{ token: string; me: MeState }>('invest_login', { name: ' 林來賓 ', password: 'tnda' });
+    expect(a.me.role).toBe('guest');
+    expect(a.me.name).toBe('林來賓');
+    expect(Object.keys(a.me.courses).sort()).toEqual(['thu', 'wed']);
+    // 同一個名字再登入一次：同一個帳號（投資保留）
+    await phase('wed', 'open');
+    await call('invest_invest', { token: a.token, course: 'wed', grp: '第1組', amount: 20 * W });
+    const b = await call<{ token: string; me: MeState }>('invest_login', { name: '林來賓', password: 'TnDa' });
+    expect(b.me.courses.wed?.invested).toBe(20 * W);
+    // 學生不會被當成來賓：名單上的人輸入 TNDA 是密碼錯誤
+    expect((await call<Err>('invest_login', { name: '甲', password: 'TNDA' })).error).toBe('bad_password');
+    // 業師用自己的密碼；被改過密碼的業師輸入 TNDA 也不會變成來賓
+    await call('invest_admin_account_save', { pw: PW, entries: [{ name: '王業師', role: 'mentor', password: '9999' }], apply: true });
+    expect((await call<Err>('invest_login', { name: '王業師', password: 'TNDA' })).error).toBe('bad_password');
+    // 管理員頁看得到現場來賓，可以刪除
+    const ov = await call<AdminOverview>('invest_admin_overview', { pw: PW });
+    expect(ov.accounts.find((x) => x.name === '林來賓')?.role).toBe('guest');
+  });
+});
+
+describe('發表順序', () => {
+  it('管理員設定抽籤順序；沒設定的組依組號接在後面；名單換組後自動略過不存在的組', async () => {
+    const before = await call<AdminOverview>('invest_admin_overview', { pw: PW });
+    expect(before.courses.wed).toMatchObject({ order: ['第1組', '第2組', '第3組'], orderSet: false });
+    const ov = await call<AdminOverview & Err>('invest_admin_order', { pw: PW, course: 'wed', groups: ['第3組', '第1組', '第2組'] });
+    expect(ov.courses.wed).toMatchObject({ order: ['第3組', '第1組', '第2組'], orderSet: true });
+    expect(ov.courses.thu.orderSet).toBe(false);
+    // 只排了一部分：其餘依組號接在後面
+    const part = await call<AdminOverview>('invest_admin_order', { pw: PW, course: 'wed', groups: ['第2組'] });
+    expect(part.courses.wed.order).toEqual(['第2組', '第1組', '第3組']);
+    expect((await call<Err>('invest_admin_order', { pw: PW, course: 'wed', groups: ['第9組'] })).error).toBe('unknown_group');
+    expect((await call<Err>('invest_admin_order', { pw: PW, course: 'wed', groups: ['第1組', '第1組'] })).error).toBe('duplicate_group');
+    expect((await call<Err>('invest_admin_order', { pw: 'x', course: 'wed', groups: [] })).error).toBe('unauthorized');
+    // 第3組從名單消失：順序裡自動略過
+    await call('invest_admin_order', { pw: PW, course: 'wed', groups: ['第3組', '第2組', '第1組'] });
+    await call('invest_admin_roster', { pw: PW, apply: true, entries: ROSTER.filter((r) => r.group !== '第3組' || r.course !== 'wed') });
+    const after = await call<AdminOverview>('invest_admin_overview', { pw: PW });
+    expect(after.courses.wed.order).toEqual(['第2組', '第1組']);
+    // 清除：回到組號順序
+    const cleared = await call<AdminOverview>('invest_admin_order', { pw: PW, course: 'wed', groups: [] });
+    expect(cleared.courses.wed).toMatchObject({ order: ['第1組', '第2組'], orderSet: false });
   });
 });
 
