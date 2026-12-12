@@ -256,6 +256,7 @@ export function toPublicResults(r: Results): PublicResults {
       group: byName.get(name)?.group ?? '',
       payout: byName.get(name)?.payout ?? 0,
     })),
-    investorCount: r.investors.length,
+    // 投資人數：學生＋業師、老師、助教、來賓（有投資的都算）
+    investorCount: r.investors.length + (r.others?.length ?? 0),
   };
 }
