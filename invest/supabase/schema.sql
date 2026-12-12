@@ -583,7 +583,8 @@ language sql immutable set search_path = '' as $$
                                             order by (i ->> 'name') collate "C")
                            from jsonb_array_elements(r -> 'investors') as i
                            where (i ->> 'rank')::int = 1), '[]'::jsonb),
-    'investorCount', jsonb_array_length(r -> 'investors')
+    -- 投資人數：學生＋業師、老師、助教、來賓（有投資的都算）
+    'investorCount', jsonb_array_length(r -> 'investors') + coalesce(jsonb_array_length(r -> 'others'), 0)
   )
 $$;
 
@@ -770,7 +771,7 @@ begin
   if st ->> 'kind' = 'intro' then
     v := v || jsonb_build_object(
       'groups', jsonb_array_length(cs.results -> 'groups'),
-      'investors', jsonb_array_length(cs.results -> 'investors'),
+      'investors', (invest.public_results(cs.results) ->> 'investorCount')::int,
       'students', (select count(*) from invest.roster r where r.course = c));
   elsif st ->> 'kind' in ('podium', 'rocket') then
     v := v || jsonb_build_object('groups', coalesce((
@@ -781,7 +782,7 @@ begin
   elsif st ->> 'kind' = 'stockgod' then
     v := v || jsonb_build_object(
       'winners', invest.public_results(cs.results) -> 'stockGods',
-      'investors', jsonb_array_length(cs.results -> 'investors'));
+      'investors', (invest.public_results(cs.results) ->> 'investorCount')::int);
   elsif st ->> 'kind' = 'angel' then
     -- 還沒選得獎組別時 groups 是空的（大螢幕顯示「業師評分中」）
     v := v || jsonb_build_object('groups', coalesce((

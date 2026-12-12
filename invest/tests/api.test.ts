@@ -988,6 +988,12 @@ describe('帳號與密碼', () => {
     expect(r.stockGods).toEqual(['甲']);
     expect(r.others?.map((o) => o.name).sort()).toEqual(['王業師', '陳來賓'].sort());
     await reveal('wed');
+    // 大螢幕的「N 人投資」：學生 1 人＋業師、來賓 2 人
+    expect((await state()).courses.wed.results?.investorCount).toBe(3);
+    await call('invest_admin_stage', { pw: PW, action: 'awards' });
+    await call('invest_admin_stage', { pw: PW, action: 'goto', step: 1 });
+    expect((await state()).stage.scene).toMatchObject({ kind: 'intro', course: 'wed', investors: 3 });
+    await call('invest_admin_stage', { pw: PW, action: 'market' });
     const m = await call<MeState>('invest_me', { token: mentor.token });
     expect(m.courses.wed?.result).toMatchObject({ rank: null, of: null });
     expect(m.courses.wed?.result?.payout).toBe(50 * W * g['第1組'].multiplier);
