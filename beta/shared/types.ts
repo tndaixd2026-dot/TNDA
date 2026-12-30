@@ -8,9 +8,10 @@ export const COURSE_INFO: Record<CourseId, { half: string; day: string }> = {
   wed: { half: '上半場', day: '週三' },
   thu: { half: '下半場', day: '週四' },
 };
+/** 一堂課全站只用這兩種寫法：完整「VSAI（週三）」、短的「VSAI」 */
+export const COURSE_SHORT: Record<CourseId, string> = { wed: 'VSAI', thu: '跨域' };
 export function courseLabel(course: CourseId): string {
-  const info = COURSE_INFO[course];
-  return `${info.half}・${info.day}`;
+  return `${COURSE_SHORT[course]}（${COURSE_INFO[course].day}）`;
 }
 
 export type Phase = 'pending' | 'open' | 'dark' | 'closed';
@@ -315,4 +316,6 @@ export interface RosterPreview {
   summary: { course: CourseId; students: number; groups: { group: string; count: number }[] }[];
   /** 匯入後會被移除的既有投資 */
   dropped: { name: string; course: CourseId; reason: string }[];
+  /** 不擋匯入、但要讓助教先看到的事：改名的人已經有互評、和業師或來賓同名… */
+  warnings: string[];
 }

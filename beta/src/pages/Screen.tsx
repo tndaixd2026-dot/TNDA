@@ -118,7 +118,7 @@ export function Screen() {
   );
 }
 
-const PAYOUT_TICKER = ['簡報 ×1.4', 'Demo ×1.2', '講評 ×1.1', '第 1 名 ×3', '第 2 名 ×2', '第 3 名 ×1.5'];
+const PAYOUT_TICKER = ['簡報 ×1.4', '演示 ×1.2', '講評 ×1.1', '第 1 名 ×3', '第 2 名 ×2', '第 3 名 ×1.5'];
 
 /** 底部跑馬燈：未開盤跑規則、開盤中跑各組金額、暗盤只跑提示（不含任何金額） */
 function ScreenTicker({ pc }: { pc: PublicCourse }) {

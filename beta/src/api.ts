@@ -145,12 +145,15 @@ export function useLive(opts: { token?: string | null; history?: boolean; interv
     // 等「下一次查詢完成」的人（正在查詢時被叫，要等下一次：正在跑的那次可能是操作前送出的）
     let waiters: (() => void)[] = [];
 
-    // 伺服器時間 − 本機時間：扣掉一半的來回時間；網路慢時（來回 > 1 秒）的樣本不準，不用來校正
+    // 伺服器時間 − 本機時間：扣掉一半的來回時間，誤差最多是來回時間的一半。
+    // 網路慢時（來回 > 1 秒）的樣本不準：只有第一次、或差距超過它的誤差（手機時鐘真的不準）才採用
+    let synced = false;
     const noteTime = (serverNow: number, sentAt: number) => {
       const rtt = Date.now() - sentAt;
-      if (rtt > 1000) return;
       const next = serverNow + rtt / 2 - Date.now();
-      setOffset((prev) => (Math.abs(prev - next) > 500 ? next : prev));
+      const slack = rtt > 1000 && synced ? rtt / 2 + 500 : 500;
+      synced = true;
+      setOffset((prev) => (Math.abs(prev - next) > slack ? next : prev));
     };
 
     async function refreshMe() {

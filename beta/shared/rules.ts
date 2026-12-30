@@ -18,8 +18,8 @@ export interface PresentStage {
 }
 export const PRESENT_STAGES: readonly PresentStage[] = [
   { key: 'pitch', label: '簡報', ms: 3 * 60_000, weight: 1.4 },
-  { key: 'demo', label: 'Demo', ms: 7 * 60_000, weight: 1.2 },
-  { key: 'review', label: '業師講評', ms: 6 * 60_000, weight: 1.1 },
+  { key: 'demo', label: '演示', ms: 7 * 60_000, weight: 1.2 },
+  { key: 'review', label: '講評', ms: 6 * 60_000, weight: 1.1 },
 ];
 /** 三個時段加起來 16 分鐘；之後（或不在報告時段）下單 ×1 */
 export const PRESENT_WINDOW_MS = PRESENT_STAGES.reduce((s, x) => s + x.ms, 0);

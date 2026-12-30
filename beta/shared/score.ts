@@ -84,6 +84,8 @@ export interface JudgeCourse {
 }
 export interface JudgeState {
   name: string;
+  /** 正式評分開始的時間（毫秒），還在彩排是 0。存分數時帶回去，彩排時沒送出的分數就不會混進正式成績 */
+  round: number;
   courses: Record<CourseId, JudgeCourse>;
 }
 /** lab_judge_save 的回應 */
@@ -91,6 +93,8 @@ export interface JudgeSaved {
   course: CourseId;
   group: string;
   score: Score;
+  /** 這一筆比伺服器上的還舊（另一台裝置後來改過），沒有存；score 是現在的分數 */
+  stale?: boolean;
 }
 
 export type MaterialKind = 'deck' | 'work' | 'home' | 'feedback';
@@ -162,6 +166,8 @@ export interface PeerCourse {
   submitted: PeerForm | null;
   submittedAt: number | null;
 }
+/** lab_peer_draft：conflict＝伺服器上有比 base 更新的內容，這次沒有存，state 是現在的樣子 */
+export type PeerDraftSaved = { course: CourseId; draftAt: number } | { conflict: true; state: PeerState };
 export interface PeerState {
   openAt: number;
   closeAt: number;
@@ -223,6 +229,8 @@ export interface AdminScoreCourse {
 export interface AdminScoring {
   now: number;
   officialAt: number | null;
+  /** 還沒按「開始正式評分」時已經有幾筆分數（彩排留下的）；開始之後是 0 */
+  rehearsal: number;
   judges: AdminJudge[];
   courses: Record<CourseId, AdminScoreCourse>;
 }

@@ -5,6 +5,7 @@ import { countdown, parseWanInput, wan, yuanText } from '../../shared/format.ts'
 import { splitGroupLabel } from '../../shared/roster.ts';
 import {
   COURSE_IDS,
+  COURSE_SHORT,
   courseLabel,
   type Allocation,
   type CourseId,
@@ -530,7 +531,7 @@ function OtherResult({ course, mine }: { course: CourseId; mine: MyCourse }) {
   if (!mine.result) return null;
   return (
     <Card class="other-result">
-      {courseLabel(course).split('・')[0]}：<strong>{wan(mine.result.payout)} 萬</strong>
+      {COURSE_SHORT[course]}：<strong>{wan(mine.result.payout)} 萬</strong>
       {mine.result.rank !== null && ` · 第 ${mine.result.rank} / ${mine.result.of} 名`}
     </Card>
   );

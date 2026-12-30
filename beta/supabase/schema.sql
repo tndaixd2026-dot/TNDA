@@ -139,7 +139,7 @@ alter table lab.course add column if not exists revealed boolean not null defaul
 alter table lab.alloc drop constraint if exists alloc_amount_check;
 alter table lab.alloc add constraint alloc_amount_check check (amount > 0 and amount <= 1000000);
 
--- 報告時段：管理員在某組上台時按「開始報告」→ 簡報 3 分 ×1.4、Demo 7 分 ×1.2、業師講評 6 分 ×1.1，之後 ×1
+-- 報告時段：管理員在某組上台時按「開始報告」→ 簡報 3 分 ×1.4、演示 7 分 ×1.2、講評 6 分 ×1.1，之後 ×1
 alter table lab.course add column if not exists presenting text;
 alter table lab.course add column if not exists presenting_at timestamptz;
 -- 各組最近一次開始報告的時間（組別 → 毫秒），管理員頁顯示「已報告」
@@ -204,7 +204,7 @@ $$;
 
 create or replace function lab.course_label(c text) returns text
 language sql immutable set search_path = '' as $$
-  select case c when 'wed' then '上半場・週三' else '下半場・週四' end
+  select case c when 'wed' then 'VSAI（週三）' else '跨域（週四）' end
 $$;
 
 create or replace function lab.err(code text, message text) returns jsonb

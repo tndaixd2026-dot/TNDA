@@ -3,7 +3,7 @@
 // 2. 會改變盤況的（開盤、進暗盤）：ArmButton，按一下變成「再按一次確認」，3 秒內再按才執行
 // 3. 流程外的（立即封盤、取消封盤、重新計時…）：useConfirm 的頁面內大確認框
 import type { ComponentChildren } from 'preact';
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 const ARM_MS = 3000;
 
@@ -69,6 +69,8 @@ export interface ConfirmOptions {
   title: string;
   body?: ComponentChildren;
   ok: string;
+  /** 左邊「不做」那顆的字；標題本身就有「取消」時要換掉，免得兩顆都叫取消 */
+  cancel?: string;
   tone?: 'accent' | 'danger';
 }
 
@@ -90,27 +92,43 @@ export function useConfirm() {
     req?.resolve(ok);
     setReq(null);
   };
-  useEffect(() => {
+  const box = useRef<HTMLDivElement | null>(null);
+  // 打開時焦點移到「取消」，Tab 只在框裡繞，Esc 關掉，關掉後焦點回到原本的按鈕
+  useLayoutEffect(() => {
     if (!req) return;
+    const before = document.activeElement as HTMLElement | null;
+    const buttons = () => [...(box.current?.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea') ?? [])].filter((x) => !(x as HTMLButtonElement).disabled);
+    box.current?.querySelector<HTMLElement>('.modal-actions button')?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         close(false);
+        return;
       }
+      if (e.key !== 'Tab') return;
+      const list = buttons();
+      if (list.length === 0) return;
+      const at = list.indexOf(document.activeElement as HTMLElement);
+      const to = e.shiftKey ? (at <= 0 ? list.length - 1 : at - 1) : at < 0 || at === list.length - 1 ? 0 : at + 1;
+      e.preventDefault();
+      list[to].focus();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      if (before && before !== document.body && before.isConnected) before.focus({ preventScroll: true });
+    };
   }, [req]);
   const node = req ? (
     <div class="modal-backdrop" onClick={(e) => e.target === e.currentTarget && close(false)}>
-      <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="modal-title">
+      <div ref={box} class="modal" role="alertdialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby={req.body ? 'modal-body' : undefined}>
         <h2 id="modal-title" class="modal-title">
           {req.title}
         </h2>
-        {req.body && <div class="modal-body">{req.body}</div>}
+        {req.body && <div class="modal-body" id="modal-body">{req.body}</div>}
         <div class="modal-actions">
-          <button type="button" class="btn btn-lg btn-outline" autoFocus onClick={() => close(false)}>
-            取消
+          <button type="button" class="btn btn-lg btn-outline" onClick={() => close(false)}>
+            {req.cancel ?? '取消'}
           </button>
           <button type="button" class={`btn btn-lg ${req.tone === 'danger' ? 'btn-danger-solid' : 'btn-accent'}`} onClick={() => close(true)}>
             {req.ok}
