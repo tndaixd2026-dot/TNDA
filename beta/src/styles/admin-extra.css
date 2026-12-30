@@ -1,1 +1,633 @@
-/* admin-extra */
+/* 後台：測試情境列、各組資料、當天時間、匯出 Excel、貼上其他成績；帳號與作品卡的小修正。
+   .xt＝這些卡片共用：小字夠深、按鈕夠大、輸入框 16px（不然 iPhone 會放大畫面） */
+.xt .eyebrow {
+  color: var(--orange-700);
+  letter-spacing: 0.08em;
+  font-size: 14px;
+}
+.xt .eyebrow-rule {
+  background: var(--tnda-orange);
+}
+.xt .card-title,
+.xt .sub-title {
+  font-family: var(--font-cjk);
+}
+.xt .sub-title {
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+.xt p {
+  margin: 0 0 10px;
+}
+.xt .field-label {
+  font-size: 14px;
+  letter-spacing: 0.02em;
+}
+.xt .stat-label {
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+.xt .text-input,
+.xt .text-area {
+  font-size: 16px;
+  outline: 0;
+}
+.xt .text-input:focus,
+.xt .text-area:focus {
+  border-color: var(--tnda-black);
+  box-shadow: 0 0 0 3px var(--tnda-orange);
+}
+.xt .text-input:focus-visible,
+.xt .text-area:focus-visible {
+  outline: 0;
+}
+.xt .text-input[aria-invalid='true'] {
+  border-color: var(--orange-700);
+}
+.xt .muted a {
+  color: var(--orange-700);
+  font-weight: 700;
+}
+.xt ::placeholder {
+  color: var(--ink-500);
+  opacity: 1;
+}
+.xt .btn {
+  font-family: var(--font-cjk);
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+.xt .btn-primary {
+  color: var(--tnda-black);
+}
+.xt .btn-primary:hover:not(:disabled) {
+  background: var(--tnda-black);
+  border-color: var(--tnda-black);
+  color: var(--tnda-white);
+}
+/* 不能按的時候：灰底灰字，比半透明清楚 */
+.xt .btn:disabled {
+  opacity: 1;
+  background: var(--ink-100);
+  border-color: var(--ink-300);
+  color: var(--ink-500);
+}
+.xt .link-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 8px;
+  color: var(--orange-700);
+  font-size: 15px;
+}
+.xt .link-btn:disabled {
+  color: var(--ink-500);
+}
+.xt .seg {
+  min-height: 46px;
+  padding: 6px 18px;
+  font-family: var(--font-cjk);
+  font-weight: 700;
+  font-size: 16px;
+}
+.xt summary {
+  display: list-item;
+  min-height: 44px;
+  padding: 10px 0;
+  cursor: pointer;
+  font-weight: 700;
+}
+.xt select {
+  min-height: 44px;
+  padding: 0 8px;
+  font-size: 16px;
+}
+.xt :focus-visible {
+  outline: 3px solid var(--tnda-black);
+  outline-offset: 2px;
+}
+.xt .angel-set {
+  color: var(--orange-700);
+}
+.xt-seg {
+  display: flex;
+  margin: 12px 0;
+}
+.xt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+.xt .xt-note {
+  margin: 10px 0 0;
+  color: var(--orange-700);
+  font-weight: 700;
+}
+.xt .xt-actions .xt-note {
+  margin: 0;
+}
+
+/* ---------- 測試版：切換情境 ---------- */
+.test-bar {
+  max-width: 1480px;
+  margin: 0 auto 16px;
+  border: var(--border-thin) dashed var(--tnda-black);
+  background: var(--orange-100);
+}
+.test-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 14px;
+  border: 0;
+  background: none;
+  color: var(--tnda-black);
+  font-family: var(--font-cjk);
+  font-size: 16px;
+  font-weight: 800;
+  text-align: left;
+}
+.test-bar-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 15px;
+  text-decoration: underline;
+}
+.test-scenes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 0 14px 14px;
+}
+.test-scene {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 64px;
+  padding: 10px 14px;
+  border: var(--border-thin) solid var(--tnda-black);
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+  text-align: left;
+}
+.test-scene strong {
+  font-family: var(--font-cjk);
+  font-size: 17px;
+}
+.test-scene span {
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--ink-700);
+}
+.test-scene:hover:not(:disabled) {
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+}
+.test-scene:hover:not(:disabled) span {
+  color: var(--tnda-white);
+}
+.test-scene:disabled {
+  background: var(--ink-100);
+  color: var(--ink-500);
+}
+.test-bar button:focus-visible {
+  outline: 3px solid var(--tnda-black);
+  outline-offset: 2px;
+}
+/* 筆電：排成一列，不要把「當天現場」往下擠太多 */
+@media (min-width: 1101px) {
+  .test-bar.open {
+    display: flex;
+    align-items: stretch;
+  }
+  .test-bar.open .test-bar-head {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 0;
+    flex: none;
+    width: auto;
+  }
+  .test-bar.open .test-scenes {
+    flex: 1;
+    gap: 8px;
+    padding: 8px 8px 8px 4px;
+  }
+  .test-bar.open .test-scene {
+    min-height: 56px;
+    padding: 6px 10px;
+  }
+}
+@media (max-width: 900px) {
+  .test-scenes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 420px) {
+  .test-scenes {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .test-scene {
+    min-height: 56px;
+  }
+}
+
+/* ---------- 各組資料 ---------- */
+.mt-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+.mt-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 56px;
+  padding: 6px 12px;
+  border: var(--border-thin) solid var(--tnda-black);
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+  text-align: left;
+}
+.mt-group strong {
+  font-family: var(--font-cjk);
+  font-size: 17px;
+}
+.mt-group span {
+  font-size: 14px;
+  color: var(--ink-500);
+}
+.mt-group .mt-dirty {
+  color: var(--orange-700);
+  font-weight: 800;
+}
+.mt-group.on {
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+}
+.mt-group.on span {
+  color: var(--ink-200);
+}
+.mt-group.on .mt-dirty {
+  color: var(--orange-400);
+}
+.mt-editor {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: var(--border-bold) solid var(--tnda-black);
+}
+.mt-name {
+  margin: 0 0 4px;
+  font-family: var(--font-cjk);
+  font-size: 1.35rem;
+  font-weight: 900;
+}
+.mt-name span {
+  margin-left: 10px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--ink-700);
+}
+.mt-kind {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 14px 0;
+  border: 0;
+  border-bottom: var(--border-hair) solid var(--ink-300);
+}
+.mt-kind legend {
+  float: left;
+  width: 100%;
+  padding: 0 0 8px;
+  font-weight: 800;
+}
+.mt-row {
+  clear: both;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 98px;
+  gap: 6px 10px;
+  align-items: start;
+}
+.mt-row .text-area {
+  margin: 0;
+  font-family: var(--font-ui);
+  line-height: 1.6;
+  resize: vertical;
+}
+.mt-tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.mt-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 50px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tnda-black);
+}
+.mt-icon:hover {
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+}
+.xt .mt-error {
+  grid-column: 2 / -1;
+  margin: 0;
+}
+.mt-add {
+  clear: both;
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px 0 10px;
+  border: var(--border-thin) dashed var(--tnda-black);
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+  font-weight: 700;
+}
+.mt-add:hover {
+  background: var(--ink-100);
+}
+@media (max-width: 640px) {
+  .mt-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 10px;
+    border: var(--border-hair) solid var(--ink-300);
+  }
+  .mt-title {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .mt-tools {
+    grid-column: 2;
+    grid-row: 1;
+    gap: 0;
+  }
+  .mt-url,
+  .mt-body,
+  .xt .mt-error {
+    grid-column: 1 / -1;
+  }
+  .mt-name span {
+    display: block;
+    margin-left: 0;
+  }
+}
+
+/* ---------- 當天時間 ---------- */
+.ev-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 24px;
+  margin-top: 14px;
+}
+.ev-field {
+  min-width: 0;
+}
+.xt .ev-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  /* iPhone 的日期欄位會自己撐寬、文字置中，拿掉預設外觀 */
+  -webkit-appearance: none;
+  appearance: none;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.xt .ev-input::-webkit-date-and-time-value {
+  text-align: left;
+}
+.ev-help {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  margin-top: 2px;
+  font-size: 15px;
+}
+.ev-help .form-error {
+  margin: 0;
+  font-size: 15px;
+}
+.xt .ev-help .link-btn {
+  padding: 0;
+}
+@media (max-width: 640px) {
+  .ev-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .ev-help:empty {
+    min-height: 0;
+  }
+}
+
+/* ---------- 期末成績 Excel ---------- */
+.xt .ex-download {
+  width: 100%;
+  min-height: 72px;
+  font-size: 22px;
+  font-weight: 900;
+}
+.ex-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 32px;
+  margin-top: 4px;
+}
+.ex-sheets {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: sheet;
+}
+.ex-sheets li {
+  position: relative;
+  padding: 8px 0 8px 40px;
+  border-bottom: var(--border-hair) solid var(--ink-200);
+  counter-increment: sheet;
+}
+.ex-sheets li::before {
+  content: counter(sheet, decimal-leading-zero);
+  position: absolute;
+  left: 0;
+  top: 10px;
+  font-family: var(--font-display);
+  font-size: 13px;
+  color: var(--orange-700);
+}
+.ex-sheets strong,
+.ex-sheets span {
+  display: block;
+}
+.ex-sheets span {
+  font-size: 15px;
+  color: var(--ink-700);
+}
+.ex-course {
+  margin-bottom: 12px;
+  border: var(--border-thin) solid var(--tnda-black);
+}
+.ex-course-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding: 8px 12px;
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+}
+.ex-course > p {
+  margin: 0;
+  padding: 10px 12px;
+}
+.xt .ex-ok {
+  font-weight: 800;
+}
+.ex-gaps {
+  margin: 0;
+  padding: 0 12px;
+  list-style: none;
+}
+.ex-gaps li + li {
+  border-top: var(--border-hair) solid var(--ink-200);
+}
+.xt .ex-gap {
+  display: block;
+  padding: 10px 0;
+  font-weight: 700;
+}
+.xt summary.ex-gap {
+  display: list-item;
+}
+.ex-gaps details p {
+  margin: 0;
+  padding: 0 0 12px;
+  color: var(--ink-700);
+}
+.ex-foot {
+  font-size: 15px;
+}
+.ex-paste {
+  margin-top: 20px;
+  padding-top: 4px;
+  border-top: var(--border-bold) solid var(--tnda-black);
+}
+.ex-have {
+  margin-left: 12px;
+  font-weight: 400;
+  color: var(--ink-500);
+}
+.xt .ex-paste .text-area {
+  margin-top: 0;
+  -moz-tab-size: 12;
+  tab-size: 12;
+}
+.ex-check {
+  display: grid;
+  gap: 4px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: var(--border-thin) solid var(--tnda-black);
+}
+.ex-check p,
+.ex-check ul {
+  margin: 0;
+}
+.ex-check ul {
+  padding-left: 20px;
+  line-height: 1.7;
+}
+.ex-check-bad {
+  border-color: var(--orange-700);
+  background: var(--orange-100);
+}
+.ex-check li,
+.ex-check p {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .ex-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ex-have {
+    display: block;
+    margin-left: 0;
+  }
+}
+
+/* ---------- 帳號列 ---------- */
+.xt .account-list li {
+  min-height: 48px;
+  padding: 2px 0;
+  border-bottom-color: var(--ink-200);
+}
+.account-tools {
+  display: inline-flex;
+  margin-left: auto;
+}
+.pw-form {
+  display: flex;
+  flex: 1 1 320px;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 0;
+}
+.pw-form .text-input {
+  flex: 1 1 160px;
+  width: auto;
+  min-width: 0;
+}
+@media (max-width: 480px) {
+  .pw-form .text-input {
+    flex-basis: 100%;
+  }
+}
+
+/* ---------- 手動選獎、總結投影片 ---------- */
+.xt.angel-card .card-title {
+  margin-top: 8px;
+}
+.xt .angel-pick {
+  min-height: 46px;
+  padding: 8px 16px;
+}
+.xt .slide-admin {
+  min-width: 0;
+}
+.xt .slide-admin-head {
+  flex-wrap: wrap;
+}
+.xt .slide-admin-head .link-btn {
+  min-width: 44px;
+  justify-content: center;
+}
+
+/* 320px 的小手機：名單的選檔案欄、發表順序不要撐出畫面 */
+.admin-tab-prep input[type='file'] {
+  max-width: 100%;
+}
+.admin-tab-prep .order-courses {
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+}
+.admin-tab-prep .order-course {
+  min-width: 0;
+}

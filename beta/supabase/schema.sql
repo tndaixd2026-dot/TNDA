@@ -5,6 +5,9 @@
 -- （SECURITY DEFINER），資料表放在不對外公開的 lab schema。
 -- 這個檔案可以重複執行（會更新函式、保留資料）。
 --
+-- 同時操作時鎖的順序固定是：場次（course，thu → wed）→ 時間（event）→ 帳號（account）→ 其他 → 設定（config，bump()）。
+-- 反過來鎖會互相卡死；要改函式時照這個順序。tests/postgres.test.ts 會讓大家同時亂按來檢查。
+--
 -- 第一次設定管理員密碼：select lab.set_admin_password('你的密碼');
 -- =====================================================================
 
@@ -257,20 +260,29 @@ end
 $$;
 
 -- 某堂課的組別（依組號排序）
+-- 大螢幕、手機每隔一兩秒就會用到的小函式都寫成 plpgsql：同一條連線會記住執行計畫，SQL 函式每次查詢都要重新規劃（慢好幾倍）
 create or replace function lab.groups(c text) returns text[]
-language sql stable set search_path = '' as $$
-  select coalesce(array_agg(g.grp order by lab.group_num(g.grp) nulls last, g.grp collate "C"), '{}')
-  from (select distinct r.grp from lab.roster r where r.course = c) g
+language plpgsql stable set search_path = '' as $$
+begin
+  return (
+    select coalesce(array_agg(g.grp order by lab.group_num(g.grp) nulls last, g.grp collate "C"), '{}')
+    from (select distinct r.grp from lab.roster r where r.course = c) g
+  );
+end
 $$;
 
 -- 實際的發表順序：設定過的組（還在名單上的）照設定排，其餘依組號接在後面
 create or replace function lab.present_order(c text) returns text[]
-language sql stable set search_path = '' as $$
-  with g as (select u.grp, u.ord from unnest(lab.groups(c)) with ordinality as u(grp, ord)),
-       o as (select e.grp, e.ord from lab.course co,
-               jsonb_array_elements_text(co.present_order) with ordinality as e(grp, ord) where co.course = c)
-  select coalesce(array_agg(g.grp order by (o.ord is null), o.ord, g.ord), '{}')
-  from g left join o on o.grp = g.grp
+language plpgsql stable set search_path = '' as $$
+begin
+  return (
+    with g as (select u.grp, u.ord from unnest(lab.groups(c)) with ordinality as u(grp, ord)),
+         o as (select e.grp, e.ord from lab.course co,
+                 jsonb_array_elements_text(co.present_order) with ordinality as e(grp, ord) where co.course = c)
+    select coalesce(array_agg(g.grp order by (o.ord is null), o.ord, g.ord), '{}')
+    from g left join o on o.grp = g.grp
+  );
+end
 $$;
 
 create or replace function lab.bump() returns void
@@ -456,19 +468,27 @@ where not exists (select 1 from lab.lot lt where lt.course = a.course and lt.nam
 
 -- 目前各組獲得的投資總額（每筆 × 時段加權，不含倒扣）
 create or replace function lab.totals(c text) returns jsonb
-language sql stable set search_path = '' as $$
-  select coalesce(jsonb_object_agg(u.grp, coalesce(t.total, 0)), '{}'::jsonb)
-  from unnest(lab.groups(c)) as u(grp)
-  left join (
-    select lt.grp, sum(lt.amount * lt.weight) as total from lab.lot lt where lt.course = c group by lt.grp
-  ) t on t.grp = u.grp
+language plpgsql stable set search_path = '' as $$
+begin
+  return (
+    select coalesce(jsonb_object_agg(u.grp, coalesce(t.total, 0)), '{}'::jsonb)
+    from unnest(lab.groups(c)) as u(grp)
+    left join (
+      select lt.grp, sum(lt.amount * lt.weight) as total from lab.lot lt where lt.course = c group by lt.grp
+    ) t on t.grp = u.grp
+  );
+end
 $$;
 
 -- 這一場有沒有登入過（有投資也算）
 create or replace function lab.is_present(c text, k text) returns boolean
-language sql stable set search_path = '' as $$
-  select exists (select 1 from lab.presence p where p.course = c and p.name_key = k)
-      or exists (select 1 from lab.alloc a where a.course = c and a.name_key = k)
+language plpgsql stable set search_path = '' as $$
+begin
+  return (
+    select exists (select 1 from lab.presence p where p.course = c and p.name_key = k)
+        or exists (select 1 from lab.alloc a where a.course = c and a.name_key = k)
+  );
+end
 $$;
 
 create or replace function lab.mark_present(c text, k text) returns void
@@ -633,6 +653,8 @@ begin
          phase = 'closed',
          closed_at = p_at
    where course = c;
+  -- 業師分數一起鎖定：上一次封盤後單獨重新開放的也收回
+  update lab.judge j set reopened = false where j.course = c and j.reopened;
   perform lab.record_point(c, 'close');
   -- 暗盤時間到、晚一點才有人查詢而封盤時，封盤點也要畫在倒數結束的那一刻
   update lab.history h set t = p_at
@@ -649,7 +671,9 @@ declare
 begin
   select * into cs from lab.course where course = c;
   if cs.phase = 'dark' and now() >= cs.dark_ends_at then
-    select * into cs from lab.course where course = c for update;
+    -- 兩場一起鎖、順序固定：兩場同時到期，或別人正在下單時，不會互相卡死
+    perform 1 from lab.course co order by co.course for update;
+    select * into cs from lab.course where course = c;
     if cs.phase = 'dark' and now() >= cs.dark_ends_at then
       perform lab.do_close(c, cs.dark_ends_at);
       return true;
@@ -661,12 +685,16 @@ $$;
 
 -- 某組的公開資訊：slogan、封面版本、組員姓名（頒獎與暗盤輪播會顯示）
 create or replace function lab.group_public(c text, g text) returns jsonb
-language sql stable set search_path = '' as $$
-  select jsonb_build_object(
-    'slogan', coalesce((select gi.slogan from lab.group_info gi where gi.course = c and gi.grp = g), ''),
-    'coverVer', (select case when gi.cover is not null then gi.cover_ver end from lab.group_info gi where gi.course = c and gi.grp = g),
-    'memberNames', coalesce((select jsonb_agg(r.name order by r.name collate "C") from lab.roster r where r.course = c and r.grp = g), '[]'::jsonb)
-  )
+language plpgsql stable set search_path = '' as $$
+begin
+  return (
+    select jsonb_build_object(
+      'slogan', coalesce((select gi.slogan from lab.group_info gi where gi.course = c and gi.grp = g), ''),
+      'coverVer', (select case when gi.cover is not null then gi.cover_ver end from lab.group_info gi where gi.course = c and gi.grp = g),
+      'memberNames', coalesce((select jsonb_agg(r.name order by r.name collate "C") from lab.roster r where r.course = c and r.grp = g), '[]'::jsonb)
+    )
+  );
+end
 $$;
 
 create or replace function lab.public_course(c text) returns jsonb
@@ -1150,14 +1178,18 @@ begin
   if length(coalesce(v_input, '')) > 100 or length(coalesce(v_pw, '')) > 100 then
     return lab.err('bad_login', '姓名或密碼太長');
   end if;
+  -- 要封盤就先封（會鎖場次），再鎖帳號
+  select cfg.active into v_active from lab.config cfg where cfg.id = 1;
+  perform lab.expire_due(v_active);
   select * into acc from lab.account a where a.name_key = v_key for update;
   if not found or (acc.role = 'student' and not exists (select 1 from lab.roster r where r.name_key = v_key)) then
     -- 現場來賓：名單、業師以外的人，輸入自己的姓名＋來賓密碼 TNDA（大小寫不拘）就自動建立來賓帳號
     if upper(lab.norm_name(coalesce(v_pw, ''))) = 'TNDA' and lab.norm_name(v_input) <> '' then
       if length(lab.norm_name(v_input)) > 40 then return lab.err('bad_login', '姓名太長'); end if;
       insert into lab.account (name_key, name, role) values (v_key, lab.norm_name(v_input), 'guest')
-      on conflict (name_key) do update set role = 'guest', name = excluded.name;
-      perform lab.set_password(v_key, 'TNDA');
+      on conflict (name_key) do update set role = 'guest', name = excluded.name where lab.account.role = 'student';
+      -- 連點兩下登入時，另一個請求可能剛建好同一個帳號：不要重設密碼（會把先登入的那次登出）
+      if found then perform lab.set_password(v_key, 'TNDA'); end if;
       select * into acc from lab.account a where a.name_key = v_key;
     else
       return lab.err('not_in_roster', format('查無「%s」，請確認姓名（來賓密碼 TNDA）', left(lab.norm_name(v_input), 40)));
@@ -1181,8 +1213,6 @@ begin
   update lab.account set fails = 0, locked_until = null where name_key = v_key;
   v_token := replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '');
   insert into lab.session (token, name_key) values (v_token, v_key);
-  select cfg.active into v_active from lab.config cfg where cfg.id = 1;
-  perform lab.expire_due(v_active);
   perform lab.mark_present(v_active, v_key);
   return jsonb_build_object('token', v_token, 'me', lab.me(v_key));
 end
@@ -1476,6 +1506,7 @@ begin
     v_clean := v_clean || to_jsonb(g);
   end loop;
   update lab.course set present_order = v_clean where lab.course.course = v_course;
+  perform lab.bump(); -- 順序和預定上台時間也在公開狀態裡
   return lab.admin_overview();
 end
 $$;
@@ -1585,7 +1616,8 @@ begin
     v_errors := v_errors || array(
       select format('%s的「%s」已經有業師分數，名單裡找不到對應的新組名', lab.course_label(c), mv.old_grp)
       from lab.group_moves(c, v_clean) mv
-      where mv.new_grp is null and exists (select 1 from lab.score sc where sc.course = c and sc.grp = mv.old_grp));
+      where mv.new_grp is null and exists (select 1 from lab.score sc where sc.course = c and sc.grp = mv.old_grp
+                                             and num_nonnulls(sc.creative, sc.visual, sc.experience) > 0));
     if coalesce(array_length(v_groups, 1), 0) < 2 then
       v_errors := v_errors || format('%s只有 %s 組，至少要兩組才能投資', lab.course_label(c), coalesce(array_length(v_groups, 1), 0));
     end if;
@@ -1777,6 +1809,8 @@ begin
   if not lab.check_admin(pw) then return lab.admin_denied(); end if;
   perform lab.expire_due('wed');
   perform lab.expire_due('thu');
+  -- 先鎖場次再鎖設定，和下單的順序相同（反過來會互相卡死）
+  perform 1 from lab.course co order by co.course for update;
   select * into cfg from lab.config c where c.id = 1 for update;
   if v_action in ('market', 'awards', 'summary') then
     if v_action = 'summary' and not exists (select 1 from lab.slide) then
@@ -1896,6 +1930,7 @@ declare
 begin
   if not lab.check_admin(pw) then return lab.admin_denied(); end if;
   if entries is null or jsonb_typeof(entries) <> 'array' then return lab.err('bad_accounts', '帳號格式錯誤'); end if;
+  if v_apply then perform 1 from lab.course co order by co.course for update; end if;
   perform lab.ensure_student_accounts();
   for e in select x from jsonb_array_elements(entries) x loop
     i := i + 1;
@@ -1920,7 +1955,9 @@ begin
       end if;
       if not found then
         if v_apply then
-          insert into lab.account (name_key, name, role) values (v_key, v_name, v_role);
+          -- 剛好有人用這個名字以來賓身分登入：直接改成要建立的身分，密碼下面會重設
+          insert into lab.account (name_key, name, role) values (v_key, v_name, v_role)
+          on conflict (name_key) do update set name = excluded.name, role = excluded.role;
           -- 業師能評分，不用共用密碼：沒給就每人一組
           if v_role = 'mentor' and v_pw is null then
             v_pw := lab.random_password();
@@ -1930,7 +1967,8 @@ begin
         end if;
         v_created := v_created + 1;
       else
-        if acc.role = 'mentor' and v_role <> 'mentor' and exists (select 1 from lab.score sc where sc.name_key = v_key) then
+        if acc.role = 'mentor' and v_role <> 'mentor' and exists (
+             select 1 from lab.score sc where sc.name_key = v_key and num_nonnulls(sc.creative, sc.visual, sc.experience) > 0) then
           v_errors := v_errors || format('第 %s 筆：「%s」已經評過分，不能改成來賓', i, v_name); continue;
         end if;
         if v_apply then
@@ -1946,6 +1984,7 @@ begin
       end if;
     end if;
   end loop;
+  if v_apply then perform lab.ensure_judges(); end if; -- 新業師馬上就能評分
   if v_apply and coalesce(array_length(v_errors, 1), 0) = 0 then perform lab.bump(); end if;
   return jsonb_build_object(
     'ok', coalesce(array_length(v_errors, 1), 0) = 0,
@@ -1965,6 +2004,9 @@ declare
   c text;
 begin
   if not lab.check_admin(pw) then return lab.admin_denied(); end if;
+  -- 鎖住兩場和帳號：刪除途中不會有人用這個帳號登入或下單
+  perform 1 from lab.course co order by co.course for update;
+  perform 1 from lab.account a where a.name_key = v_key for update;
   if not exists (select 1 from lab.account a where a.name_key = v_key and a.role <> 'student') then
     return lab.err('not_found', '找不到這個業師／訪客帳號');
   end if;

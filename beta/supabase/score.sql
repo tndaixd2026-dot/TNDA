@@ -166,6 +166,7 @@ language sql volatile set search_path = '' as $$
   insert into lab.judge (name_key, course)
   select a.name_key, c.course from lab.account a cross join (values ('wed'), ('thu')) as c(course)
   where a.role = 'mentor'
+  order by a.name_key, c.course
   on conflict do nothing
 $$;
 
@@ -218,19 +219,23 @@ $$;
 
 -- 公開的當天時間（沒有任何分數或互評內容）
 create or replace function lab.public_event() returns jsonb
-language sql stable set search_path = '' as $$
-  select jsonb_build_object(
-    'slotMin', e.slot_min,
-    'startAt', jsonb_build_object('wed', lab.ms(e.wed_start), 'thu', lab.ms(e.thu_start)),
-    'breakAt', lab.ms(coalesce(e.break_at,
-      e.wed_start + make_interval(mins => e.slot_min * coalesce(array_length(lab.groups('wed'), 1), 0)))),
-    'endAt', lab.ms(coalesce(e.end_at,
-      e.thu_start + make_interval(mins => e.slot_min * coalesce(array_length(lab.groups('thu'), 1), 0)))),
-    'orders', jsonb_build_object('wed', to_jsonb(lab.present_order('wed')), 'thu', to_jsonb(lab.present_order('thu'))),
-    'peerOpenAt', lab.ms(e.peer_open_at),
-    'peerCloseAt', lab.ms(e.peer_close_at),
-    'test', e.test_mode)
-  from lab.event e where e.id = 1
+language plpgsql stable set search_path = '' as $$
+begin
+  return (
+    select jsonb_build_object(
+      'slotMin', e.slot_min,
+      'startAt', jsonb_build_object('wed', lab.ms(e.wed_start), 'thu', lab.ms(e.thu_start)),
+      'breakAt', lab.ms(coalesce(e.break_at,
+        e.wed_start + make_interval(mins => e.slot_min * coalesce(array_length(lab.groups('wed'), 1), 0)))),
+      'endAt', lab.ms(coalesce(e.end_at,
+        e.thu_start + make_interval(mins => e.slot_min * coalesce(array_length(lab.groups('thu'), 1), 0)))),
+      'orders', jsonb_build_object('wed', to_jsonb(lab.present_order('wed')), 'thu', to_jsonb(lab.present_order('thu'))),
+      'peerOpenAt', lab.ms(e.peer_open_at),
+      'peerCloseAt', lab.ms(e.peer_close_at),
+      'test', e.test_mode)
+    from lab.event e where e.id = 1
+  );
+end
 $$;
 
 -- ---------- 業師評分 ----------
@@ -296,9 +301,10 @@ begin
     return lab.err('bad_value', '分數要是 0 到 100 的整數');
   end if;
   perform lab.expire_due(v_course);
-  -- 鎖住場次：封盤和存分數不會同時發生（封盤要更新這一列）；業師之間互不等待
-  select co.angel_confirmed_at into v_confirmed from lab.course co where co.course = v_course;
-  if v_confirmed is null then
+  -- 鎖住場次：封盤和存分數不會同時發生（封盤要更新這一列）；業師之間互不等待。
+  -- 封盤後的補分可能要讓得獎組作廢（會更新場次），一開始就用排他鎖，才不會兩個人互等
+  select co.phase into v_phase from lab.course co where co.course = v_course;
+  if v_phase <> 'closed' then
     select co.phase, co.angel_confirmed_at into v_phase, v_confirmed from lab.course co where co.course = v_course for share;
   else
     select co.phase, co.angel_confirmed_at into v_phase, v_confirmed from lab.course co where co.course = v_course for update;
@@ -706,11 +712,14 @@ begin
   if v_name = '' or length(v_name) > 40 then return lab.err('bad_name', '姓名是空的或太長'); end if;
   if jsonb_typeof(v_courses) <> 'object' then return lab.err('bad_courses', '場次格式錯誤'); end if;
   if v_pw is not null and (length(v_pw) < 4 or length(v_pw) > 40) then return lab.err('bad_password', '密碼要 4 到 40 個字'); end if;
+  -- 先鎖兩場再鎖帳號（順序見 schema.sql 開頭），不會和正在下單、評分的人互相卡死
+  perform 1 from lab.course co order by co.course for update;
   select * into acc from lab.account a where a.name_key = v_key for update;
   v_new := not found;
   if not v_new and acc.role = 'student' then return lab.err('is_student', format('「%s」是學生，不能當業師', v_name)); end if;
   if v_new then
-    insert into lab.account (name_key, name, role) values (v_key, v_name, 'mentor');
+    insert into lab.account (name_key, name, role) values (v_key, v_name, 'mentor')
+    on conflict (name_key) do update set role = 'mentor', name = excluded.name;
   elsif acc.role = 'guest' then
     -- 有人先用這個名字以來賓身分登入過：改成業師時一定要換密碼，原本的登入也失效
     update lab.account set role = 'mentor', name = v_name where name_key = v_key;
@@ -724,7 +733,6 @@ begin
   foreach c in array array['wed', 'thu'] loop
     o := v_courses -> c;
     if o is null or jsonb_typeof(o) <> 'object' then continue; end if;
-    perform 1 from lab.course co where co.course = c for update;
     select * into j from lab.judge ju where ju.name_key = v_key and ju.course = c;
     if coalesce((o ->> 'judging')::boolean, j.judging) <> j.judging
        or coalesce((o ->> 'reopened')::boolean, j.reopened) <> j.reopened then

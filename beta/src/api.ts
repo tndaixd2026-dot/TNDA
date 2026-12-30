@@ -44,7 +44,9 @@ export async function rpc<T>(fn: string, args: Record<string, unknown> = {}, tim
   let res: Response;
   let data: Record<string, unknown> | null;
   try {
-    res = await fetch(`${BASE}/rest/v1/rpc/${fn}`, {
+    // 示範版（vite --mode demo）：資料庫就在瀏覽器裡，不連伺服器。其他版本打包時這段會整個拿掉
+    if (import.meta.env.MODE === 'demo') res = await (await import('./demo/engine.ts')).demoFetch(fn, args);
+    else res = await fetch(`${BASE}/rest/v1/rpc/${fn}`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

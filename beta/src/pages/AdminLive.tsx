@@ -5,9 +5,11 @@ import { clockTime, countdown, wan } from '../../shared/format.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import { PRESENT_STAGES, PRESENT_WINDOW_MS } from '../../shared/rules.ts';
 import { COURSE_IDS, courseLabel, type AdminOverview, type CourseId, type PublicState } from '../../shared/types.ts';
+import { scoreText, type AdminScoreCourse } from '../../shared/score.ts';
 import { PhaseBadge, pad2, seriesColor } from '../ui/common.tsx';
 import { ArmButton, type ConfirmOptions } from '../ui/confirm.tsx';
 import { presentingNow, type PresentingNow } from '../ui/Presenting.tsx';
+import { PollNote, forgetConfirm, goAdminTab, lostConfirm, useScoring } from './AdminScores.tsx';
 
 export type Act = (fn: string, args: Record<string, unknown>, done?: string) => Promise<boolean>;
 export type Notify = (text: string, tone?: 'info' | 'error') => void;
@@ -424,40 +426,98 @@ function Participation({ ctx, c, remind }: { ctx: AdminCtx; c: CourseId; remind:
   );
 }
 
-// ---------- 頒獎前：選天使投資獎 ----------
+// ---------- 頒獎前：天使投資獎（業師評分） ----------
 
 function AngelPicker({ ctx, courses }: { ctx: AdminCtx; courses: CourseId[] }) {
   const { ov, act, busy } = ctx;
-  function toggle(c: CourseId, g: string) {
+  const poll = useScoring(ctx, 5000);
+  const sc = poll.data;
+  async function toggle(c: CourseId, g: string) {
     const cur = ov.courses[c].angel;
     const nextSel = cur.includes(g) ? cur.filter((x) => x !== g) : [...cur, g];
-    void act(
+    const ok = await act(
       'lab_admin_angel',
       { course: c, groups: nextSel },
       nextSel.length ? `${courseLabel(c)}天使投資獎：${nextSel.map(short).join('、')}` : `${courseLabel(c)}天使投資獎：已清除`,
     );
+    if (ok) forgetConfirm(c);
   }
+  const allSet = courses.every((c) => ov.courses[c].angel.length > 0);
   return (
     <section class="angel-live">
-      <h2 class="live-h">TNDA 天使投資獎 · 點選得獎組</h2>
-      {courses.map((c) => (
-        <div key={c} class="angel-live-row">
-          <span class="angel-live-course">{courseLabel(c)}</span>
-          <div class="angel-live-groups">
-            {ov.courses[c].groups.map((g, i) => {
-              const on = ov.courses[c].angel.includes(g);
-              return (
-                <button key={g} type="button" class={`angel-live-btn${on ? ' on' : ''}`} aria-pressed={on} disabled={busy} onClick={() => toggle(c, g)}>
-                  <span class="swatch" style={{ background: seriesColor(i) }} aria-hidden="true" />
-                  {on ? '★ ' : ''}
-                  {short(g)}
-                </button>
-              );
-            })}
+      <h2 class="live-h">TNDA 天使投資獎 · 業師評分結果</h2>
+      <PollNote poll={poll} />
+      {sc && (
+        <ul class="ads-sum">
+          {courses.map((c) => (
+            <li key={c}>
+              <span class="angel-live-course">{courseLabel(c)}</span>
+              <AngelSummary co={sc.courses[c]} lost={lostConfirm(c, sc.courses[c])} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <button type="button" class={`btn ads-btn ads-sum-go${allSet ? '' : ' ads-main'}`} onClick={() => goAdminTab('scores')}>
+        {allSet ? '看業師評分' : '到業師評分確認得獎組'}
+      </button>
+      <details class="backup">
+        <summary>備用：手動選獎</summary>
+        <p class="ads-text">業師評分不能用時才用。點選得獎組，可以並列</p>
+        {courses.map((c) => (
+          <div key={c} class="angel-live-row ads-manual-row">
+            <span class="angel-live-course">{courseLabel(c)}</span>
+            <div class="angel-live-groups">
+              {ov.courses[c].groups.map((g, i) => {
+                const on = ov.courses[c].angel.includes(g);
+                return (
+                  <button key={g} type="button" class={`angel-live-btn${on ? ' on' : ''}`} aria-pressed={on} disabled={busy} onClick={() => void toggle(c, g)}>
+                    <span class="swatch" style={{ background: seriesColor(i) }} aria-hidden="true" />
+                    {on ? '★ ' : ''}
+                    {short(g)}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      ))}
+        ))}
+      </details>
     </section>
+  );
+}
+
+/** 一場的結果一行：確認了沒、最高分是誰、還有誰沒評完 */
+function AngelSummary({ co, lost }: { co: AdminScoreCourse; lost: string | null }) {
+  const names = (list: string[]) => list.map(short).join('、');
+  if (co.confirmedAt !== null) {
+    return (
+      <span>
+        <strong>{names(co.angel)}</strong> <span class="ads-tag ads-tag-ink">已確認</span>
+      </span>
+    );
+  }
+  if (co.angel.length > 0) {
+    return (
+      <span>
+        <strong>{names(co.angel)}</strong> <span class="ads-tag">手動選的</span>
+      </span>
+    );
+  }
+  const top = co.groups.find((g) => g.group === co.leaders[0])?.angelAvg ?? null;
+  return (
+    <span>
+      {top === null ? (
+        <strong>還沒有分數</strong>
+      ) : (
+        <>
+          <strong>{names(co.leaders)}</strong> {co.leaders.length > 1 ? `同分 ${scoreText(top)}，請業師討論` : `最高 ${scoreText(top)}`}
+        </>
+      )}
+      {co.missing.length > 0 ? (
+        <span class="ads-sum-warn">還沒評完：{co.missing.map((m) => m.name).join('、')}</span>
+      ) : (
+        <span class="ads-sum-warn">{lost ? `分數或業師名單有變動，${short(lost)}要重新確認` : '還沒確認得獎組'}</span>
+      )}
+    </span>
   );
 }
 

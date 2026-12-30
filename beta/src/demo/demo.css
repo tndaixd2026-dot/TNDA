@@ -1,0 +1,179 @@
+/* 示範版：最上面的身分列、載入畫面。頁面放在身分列下面的捲動區，所以不會互相蓋到。
+   頁面裡的 100vh 和 position: fixed 在建置時會扣掉 --demo-bar（見 vite-plugin.ts） */
+:root {
+  /* 按鈕 44px＋下面的線 */
+  --demo-bar: 45px;
+}
+.demo-root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+.demo-page {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+html.screen-mode .demo-page {
+  overflow: hidden;
+}
+
+.demo-no-url .join {
+  display: none;
+}
+.demo-page .join-url {
+  overflow-wrap: anywhere;
+}
+
+.demo-bar {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  height: var(--demo-bar);
+  padding: 0 max(8px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  background: #000;
+  color: #fff;
+  border-bottom: 1px solid #55504a;
+  font-family: 'Archivo', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.demo-bar::-webkit-scrollbar {
+  display: none;
+}
+.demo-note,
+.demo-sync {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding-right: 10px;
+  color: #dad6d0;
+}
+.demo-note strong {
+  color: #ff6e50;
+}
+.demo-sync {
+  margin-left: auto;
+  padding: 0 4px 0 16px;
+}
+.demo-who {
+  flex: none;
+  min-width: 44px;
+  height: 100%;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.demo-who:hover {
+  background: #2a2724;
+}
+.demo-who[aria-pressed='true'] {
+  background: #ff4f2c;
+  color: #000;
+}
+.demo-who:disabled {
+  color: #b7b2ac;
+  cursor: default;
+}
+.demo-who:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -4px;
+}
+.demo-who[aria-pressed='true']:focus-visible {
+  outline-color: #000;
+}
+
+.demo-boot {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 24px;
+  background: #000;
+  color: #fff;
+}
+.demo-boot-box {
+  width: min(420px, 100%);
+}
+.demo-boot h1 {
+  margin: 0 0 24px;
+  font-family: 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+  font-size: 44px;
+  font-weight: 900;
+  line-height: 1.15;
+}
+.demo-boot p {
+  margin: 12px 0 0;
+  font-size: 16px;
+}
+.demo-boot .demo-boot-tag {
+  margin: 0 0 8px;
+  color: #ff6e50;
+  font-weight: 700;
+}
+.demo-boot-detail {
+  margin-top: 16px;
+  color: #b7b2ac;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.demo-boot-detail summary {
+  min-height: 44px;
+  line-height: 44px;
+  cursor: pointer;
+}
+.demo-boot-detail p {
+  margin: 0;
+  font-size: 14px;
+}
+.demo-boot-text {
+  font-variant-numeric: tabular-nums;
+}
+.demo-progress {
+  height: 16px;
+  border: 2px solid #fff;
+}
+.demo-progress span {
+  display: block;
+  height: 100%;
+  background: #ff4f2c;
+  transition: width 120ms linear;
+}
+.demo-retry {
+  min-height: 48px;
+  margin-top: 20px;
+  padding: 0 24px;
+  border: 2px solid #ff4f2c;
+  background: #ff4f2c;
+  color: #000;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.demo-ask-title {
+  font-size: 22px;
+  line-height: 1.4;
+  white-space: pre-line;
+}
+@media (prefers-reduced-motion: reduce) {
+  .demo-progress span {
+    transition: none;
+  }
+}

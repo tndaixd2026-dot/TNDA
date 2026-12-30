@@ -76,7 +76,8 @@ begin
   insert into lab.group_info (course, grp, slogan)
   select 'wed', v_wed_g[i], (array['讓牆壁跟著你一起深呼吸', '把手勢翻譯成一道光', '寫一封一年後才會到的信', '轉開收音機就開始下雨', '你的影子自己會玩'])[i] from generate_series(1, 5) i
   union all
-  select 'thu', v_thu_g[i], (array['看見平常看不見的風', '你的心跳就是遙控器', '沒有樂器也能合奏', '投幣買回五分鐘', '拿起話筒聽見鯨魚', '對著街角說話，城市會回你', '把星球折進口袋'])[i] from generate_series(1, 7) i;
+  select 'thu', v_thu_g[i], (array['看見平常看不見的風', '你的心跳就是遙控器', '沒有樂器也能合奏', '投幣買回五分鐘', '拿起話筒聽見鯨魚', '對著街角說話，城市會回你', '把星球折進口袋'])[i] from generate_series(1, 7) i
+  on conflict (course, grp) do update set slogan = excluded.slogan;
 
   delete from lab.material mt where true;
   insert into lab.material (course, grp, kind, title, url, body, pos)
@@ -99,7 +100,8 @@ begin
          case when t.r1 < t.habit then (case when t.r2 < 0.12 then 'late' else 'present' end) when t.r2 < 0.3 then 'leave' else 'absent' end
   from (select r.course, r.name_key, w, random() as r1, random() as r2,
                0.6 + 0.4 * (get_byte(decode(md5(r.name_key || r.course), 'hex'), 0) / 255.0) as habit
-        from lab.roster r cross join generate_series(2, 17) w) t;
+        from lab.roster r cross join generate_series(2, 17) w) t
+  on conflict do nothing;
 
   -- 助教平常另外算的分數：故意留幾位沒有，看「待補」長什麼樣子
   delete from lab.extra_grade g where true;
@@ -108,7 +110,8 @@ begin
          case when r.course = 'wed' then 70 + get_byte(decode(md5(r.name_key || 'a'), 'hex'), 0) % 31 end,
          case when r.course = 'wed' and r.name <> '周詩涵' then 70 + get_byte(decode(md5(r.name_key || 'h'), 'hex'), 0) % 31 end,
          case when r.course = 'thu' and r.name <> '沈依庭' then 70 + get_byte(decode(md5(r.name_key || 'p'), 'hex'), 0) % 31 end
-  from lab.roster r;
+  from lab.roster r
+  on conflict do nothing;
 end
 $$;
 
@@ -165,14 +168,18 @@ begin
     insert into lab.peer_form (course, name_key, submitted_at, q_role, q_thanks)
     values (r.course, r.name_key, now() - make_interval(mins => 30 + h),
             (select t.body from lab.test_text t where t.kind = 'role' and t.n = 1 + h % 6),
-            (select t.body from lab.test_text t where t.kind = 'thanks' and t.n = 1 + (h / 6) % 6));
+            (select t.body from lab.test_text t where t.kind = 'thanks' and t.n = 1 + (h / 6) % 6))
+    -- 切換情境的同時剛好有學生在存草稿：以假資料為準，不要整個失敗
+    on conflict on constraint peer_form_pkey do update
+      set draft = null, draft_at = null, submitted_at = excluded.submitted_at, q_role = excluded.q_role, q_thanks = excluded.q_thanks;
     insert into lab.peer_item (course, rater, target, join_in, discuss, deliver, note)
     select r.course, r.name_key, m.name_key,
            3 + get_byte(x.b, 0) % 3, 2 + get_byte(x.b, 1) % 4, 3 + get_byte(x.b, 2) % 3,
            case when m.name_key = r.name_key then '' else (select t.body from lab.test_text t where t.kind = 'note' and t.n = 1 + get_byte(x.b, 3) % 10) end
     from lab.roster m
     cross join lateral (select decode(md5(r.name_key || m.name_key || r.course), 'hex') as b) x
-    where m.course = r.course and m.grp = r.grp;
+    where m.course = r.course and m.grp = r.grp
+    on conflict do nothing;
   end loop;
 end
 $$;
@@ -186,6 +193,9 @@ declare
   v_start timestamptz;
 begin
   perform 1 from lab.course co order by co.course for update;
+  perform 1 from lab.event e where e.id = 1 for update;
+  -- 手機每 15 秒會回報到場：等進行中的寫完，換好情境前先不收新的
+  lock table lab.presence in share row exclusive mode;
   delete from lab.alloc a where true;
   delete from lab.lot l where true;
   delete from lab.history h where true;

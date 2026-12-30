@@ -3,7 +3,7 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
-import { RpcError, type Db } from './db.ts';
+import { RpcError, type RpcDb } from './db.ts';
 
 export interface AppOptions {
   /** 前端打包後的目錄（dist）；不存在時只提供 API */
@@ -51,7 +51,7 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-export function createApp(db: Db, opts: AppOptions): Server {
+export function createApp(db: RpcDb, opts: AppOptions): Server {
   function serveStatic(res: ServerResponse, pathname: string, head: boolean) {
     const dir = opts.staticDir;
     if (!dir || !existsSync(join(dir, 'index.html'))) {
@@ -113,7 +113,9 @@ export function createApp(db: Db, opts: AppOptions): Server {
         return;
       }
       const body = await readBody(req);
-      sendJson(res, 200, await db.rpc(rpc[1], body));
+      const forwarded = req.headers['x-forwarded-for'];
+      const ip = (Array.isArray(forwarded) ? forwarded.join(',') : forwarded) || req.socket.remoteAddress;
+      sendJson(res, 200, await db.rpc(rpc[1], body, { ip }));
       return;
     }
     if (method !== 'GET' && method !== 'HEAD') {

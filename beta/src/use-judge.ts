@@ -4,7 +4,7 @@ import type { CourseId } from '../shared/types.ts';
 import type { JudgeSaved, JudgeState, ScoreItem, ScoreValues } from '../shared/score.ts';
 import { EMPTY_SCORE } from '../shared/score.ts';
 import { ApiError, rpc, storageGet, storageSet } from './api.ts';
-import { SaveQueue } from './save-queue.ts';
+import { SaveQueue, type PendingScore } from './save-queue.ts';
 
 export interface Judge {
   state: JudgeState | null;
@@ -20,8 +20,9 @@ export interface Judge {
 /**
  * - name：登入的業師姓名（佇列依姓名分開存，換人登入不會送錯）
  * - phaseKey：盤況有變（封盤、重新開放）就重抓
+ * - onError：伺服器不收這一筆（封盤了、沒有請他評…），那一筆已經丟掉
  */
-export function useJudge(opts: { token: string; name: string; phaseKey: string; onError: (message: string) => void; onSession: (message: string) => void }): Judge {
+export function useJudge(opts: { token: string; name: string; phaseKey: string; onError: (message: string, lost: PendingScore) => void; onSession: (message: string) => void }): Judge {
   const { token, name, phaseKey } = opts;
   const [state, setState] = useState<JudgeState | null>(null);
   const [, bump] = useState(0);
@@ -29,12 +30,19 @@ export function useJudge(opts: { token: string; name: string; phaseKey: string; 
   cb.current = opts;
   // 比最後一次存檔還早送出的查詢，回來時丟掉：不然剛存好的分數會閃回舊的
   const epoch = useRef(0);
+  // 查詢也編號：比已經採用的還早送出的回應晚到時丟掉
+  const sent = useRef(0);
+  const applied = useRef(0);
 
   const refresh = useCallback(async () => {
     const at = epoch.current;
+    const id = ++sent.current;
     try {
-      const next = await rpc<JudgeState>('lab_judge', { token });
-      if (at === epoch.current) setState(next);
+      const next = await rpc<JudgeState | null>('lab_judge', { token });
+      // 現場 Wi-Fi 的登入頁之類的回應會變成 null，不能當成「沒有分數」
+      if (!next?.courses || at !== epoch.current || id < applied.current) return;
+      applied.current = id;
+      setState(next);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'bad_session') cb.current.onSession(err.message);
     }
@@ -56,13 +64,15 @@ export function useJudge(opts: { token: string; name: string; phaseKey: string; 
             return 'ok';
           } catch (err) {
             if (!(err instanceof ApiError)) return 'retry';
-            // 連不上、伺服器忙：留著再送。登入失效：也留著，重新登入後會補送
-            if (err.status === 0 || err.status >= 500 || err.status === 429) return 'retry';
+            // 連不上、伺服器忙、任何不是「規則不允許」的錯誤：留著再送，不能把分數丟掉
+            // （規則不允許時，伺服器回 200＋錯誤代碼，rpc() 會把代碼放在 err.code）
+            if (err.code === 'network' || err.code === 'server') return 'retry';
+            // 登入失效：也留著，重新登入後會補送
             if (err.code === 'bad_session') {
               cb.current.onSession(err.message);
               return 'retry';
             }
-            cb.current.onError(err.message);
+            cb.current.onError(err.message, p);
             void refresh();
             return 'reject';
           }
@@ -92,9 +102,20 @@ export function useJudge(opts: { token: string; name: string; phaseKey: string; 
     };
   }, [queue, refresh]);
 
+  const firstPhase = useRef(phaseKey);
   useEffect(() => {
+    if (firstPhase.current === phaseKey) return;
+    firstPhase.current = phaseKey;
     void refresh();
   }, [phaseKey]);
+
+  // 第一次還沒抓到：不用等 10 秒，快一點再試（有沒送出去的分數時也要抓）
+  const loaded = state !== null;
+  useEffect(() => {
+    if (loaded) return;
+    const id = setInterval(() => void refresh(), 2500);
+    return () => clearInterval(id);
+  }, [loaded, refresh]);
 
   const scoreOf = (course: CourseId, group: string): ScoreValues => {
     const s = state?.courses[course].scores[group] ?? EMPTY_SCORE;

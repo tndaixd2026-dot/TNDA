@@ -1,86 +1,246 @@
 /* 共用頁首與分頁（Home.tsx） */
+
+/* 只給螢幕報讀的文字 */
+.app-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.app-loading {
+  min-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+}
+
 .app-head {
+  --head-row: 48px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
   background: var(--tnda-black);
   color: var(--tnda-white);
-  padding: max(10px, env(safe-area-inset-top)) var(--gutter-r) 10px var(--gutter-l);
+  padding: env(safe-area-inset-top) var(--gutter-r) 0 var(--gutter-l);
+}
+.app-head :focus-visible {
+  outline-color: var(--tnda-white);
 }
 .app-head-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 0 12px;
+  min-height: 60px;
+}
+.app-head .logo {
+  flex: none;
 }
 .app-head-title {
   display: flex;
   flex-direction: column;
-  line-height: 1.25;
-  white-space: nowrap;
+  min-width: 0;
+  line-height: 1.3;
 }
 .app-head-title strong {
-  font-size: 17px;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-size: 16px;
 }
-.app-head-title span {
+.app-head-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-head-title .role-tag {
+  flex: none;
+  padding: 1px 6px;
+}
+.app-head-title > span {
   font-size: 13px;
   color: var(--ink-200);
+  white-space: nowrap;
 }
+.app-head-phase {
+  flex: none;
+  order: 3;
+  margin-left: auto;
+}
+.app-head .phase-pending {
+  color: var(--ink-200);
+}
+.app-head-out {
+  flex: none;
+  order: 4;
+  min-width: 44px;
+  min-height: 44px;
+  margin-right: -8px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--ink-200);
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.app-head-title ~ .app-head-out:nth-child(3) {
+  margin-left: auto;
+}
+.app-head-out:hover {
+  color: var(--tnda-white);
+}
+
 .app-tabs {
   display: flex;
-  gap: 4px;
+  order: 2;
+  align-self: stretch;
+  margin-left: 12px;
 }
 .app-tab {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   min-height: 44px;
-  padding: 0 16px;
+  padding: 0 20px;
   border: 0;
-  border-bottom: 3px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-top: 4px solid transparent;
   background: none;
   color: var(--ink-200);
   font-size: 16px;
   font-weight: 700;
+  white-space: nowrap;
 }
 .app-tab.on {
   color: var(--tnda-white);
   border-bottom-color: var(--tnda-orange);
 }
-.app-tab:hover:not(.on) {
+.app-tab:hover:not(.on):not(.hot) {
   color: var(--tnda-white);
+}
+.app-tab:focus-visible {
+  outline-offset: -4px;
+}
+.app-tab-hint {
+  padding: 2px 6px;
+  background: var(--ink-700);
+  color: var(--tnda-white);
+  font-size: 13px;
+  line-height: 1.3;
+}
+.app-tab.on .app-tab-hint {
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+}
+/* 開盤中但人在互評頁：分頁變成一顆橘色按鈕，不擋住正在填的東西 */
+.app-tab.hot {
+  z-index: 0;
+  color: var(--tnda-black);
+}
+.app-tab.hot::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  right: 2px;
+  bottom: 2px;
+  left: 2px;
+  background: var(--tnda-orange);
+  animation: hot-tab 1s var(--ease-standard) 3;
+}
+.app-tab.hot .app-tab-hint {
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+}
+@keyframes hot-tab {
+  50% {
+    background: var(--tnda-white);
+  }
 }
 .app-tab-dot {
   position: absolute;
-  top: 9px;
+  top: 6px;
   right: 6px;
   width: 8px;
   height: 8px;
-  border-radius: 50%;
   background: var(--tnda-orange);
 }
-.app-head-phase {
-  margin-left: auto;
-}
-.app-head-who {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 6px;
+.app-head-off {
+  margin: 0 calc(var(--gutter-r) * -1) 0 calc(var(--gutter-l) * -1);
+  padding: 4px 16px;
+  background: var(--tnda-white);
+  border-bottom: 2px solid var(--tnda-black);
+  color: var(--orange-700);
   font-size: 14px;
-  color: var(--ink-200);
-}
-.app-head-name {
-  color: var(--tnda-white);
   font-weight: 700;
+  text-align: center;
 }
-.app-head-who .link-btn {
-  color: var(--ink-200);
-  min-height: 32px;
-}
-@media (max-width: 560px) {
+
+@media (max-width: 640px) {
   .app-head-row {
     flex-wrap: wrap;
+    min-height: 0;
+    padding-top: 2px;
+  }
+  .app-head-title {
+    flex: 1 1 0;
+    min-height: var(--head-row);
+    justify-content: center;
+  }
+  .app-head-phase {
+    margin-left: 0;
+  }
+  /* 手機寬度不夠：盤況只留中文 */
+  .app-head-phase .phase-en,
+  .app-head-phase .phase-dot {
+    display: none;
+  }
+  .app-head-phase .phase-badge {
+    padding: 7px 8px;
   }
   .app-tabs {
-    order: 3;
-    width: 100%;
+    order: 5;
+    flex: 1 0 100%;
+    margin: 0;
   }
   .app-tab {
-    flex: 1;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 46px;
+    padding: 0 8px;
   }
+  /* 往下捲時第一列捲走，只留分頁那一列 */
+  .app-head-tabs {
+    top: calc(-2px - var(--head-row));
+  }
+}
+@media (max-width: 359px) {
+  .app-head-row {
+    gap: 0 8px;
+  }
+  .app-tab {
+    gap: 6px;
+  }
+}
+/* 手機橫拿等矮螢幕：頁首不固定，留給內容 */
+@media (max-height: 500px) {
+  .app-head {
+    position: static;
+  }
+}
+
+/* 投資頁接在頁首下面 */
+.app-head ~ .student {
+  padding-top: 16px;
 }

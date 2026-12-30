@@ -139,6 +139,16 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
     storageSet(TAB_KEY, t);
     window.scrollTo(0, 0);
   };
+  // 其他地方的按鈕要換分頁（例如「到業師評分確認得獎組」）
+  useEffect(() => {
+    const onTab = (e: Event) => {
+      const want = (e as CustomEvent<unknown>).detail ?? storageGet(TAB_KEY);
+      const t = TABS.find((x) => x.id === want);
+      if (t) setTab(t.id);
+    };
+    window.addEventListener('lab-admin-tab', onTab);
+    return () => window.removeEventListener('lab-admin-tab', onTab);
+  }, []);
   const wake = useWakeLock(tab === 'live');
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 上一次抓管理員資料失敗：下面的計時器會一直重試，直到成功（不用等公開狀態變動）

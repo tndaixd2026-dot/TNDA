@@ -1,0 +1,299 @@
+// 真正的 Postgres 才測得到的事：權限（anon 角色）、同時操作（鎖、鎖死、封盤競賽）。PGlite 只有一條連線，測不出來。
+// 平常會略過；要跑時給一個「可以隨便用」的 Postgres 16 的管理員連線，會自己建立並刪除暫時的資料庫：
+//   PG_TEST_URL=postgres://postgres@127.0.0.1:54329/postgres npx vitest run tests/postgres.test.ts
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { openPg } from '../server/pg.ts';
+import type { AdminScoring, JudgeSaved } from '../shared/score.ts';
+import type { AdminOverview, MeState, PublicState } from '../shared/types.ts';
+import type { Err } from './kit.ts';
+
+const ADMIN_URL = process.env.PG_TEST_URL ?? '';
+const NAME = `lab_test_${process.pid}`;
+const PW = 'admin';
+const urlFor = (user: string, dbName: string) => {
+  const u = new URL(ADMIN_URL);
+  u.username = user;
+  u.password = 'test';
+  u.pathname = `/${dbName}`;
+  return u.toString();
+};
+
+describe.skipIf(!ADMIN_URL)('真正的 Postgres', () => {
+  let db: Awaited<ReturnType<typeof openPg>>;
+  /** 用擁有者身分查資料表 */
+  let owner: pg.Pool;
+  const failures: string[] = [];
+  const open = (poolSize = 20) =>
+    openPg({
+      url: urlFor('lab_owner', NAME), adminPassword: PW, scene: 'live', poolSize,
+      onError: (fn, e) => failures.push(`${e.code} ${fn}: ${e.message}`),
+    });
+  const call = <T,>(fn: string, args: Record<string, unknown> = {}, ip = '10.0.0.1') => db.rpc(fn, args, { ip }) as Promise<T>;
+  const phase = (course: string, action: string) => call<AdminOverview & Err>('lab_admin_phase', { pw: PW, course, action });
+  const scene = async (s: string) => expect((await call<Err>('lab_admin_test_scene', { pw: PW, scene: s })).error).toBeUndefined();
+  const scoring = () => call<AdminScoring>('lab_admin_scoring', { pw: PW });
+  const login = async (name: string, password: string) => (await call<{ token: string }>('lab_login', { name, password })).token;
+
+  beforeAll(async () => {
+    const admin = new pg.Client(ADMIN_URL);
+    await admin.connect();
+    // 和 Supabase 一樣：擁有者不是超級使用者
+    const { rows } = await admin.query(`select 1 from pg_roles where rolname = 'lab_owner'`);
+    if (!rows.length) await admin.query(`create role lab_owner login createrole password 'test'`);
+    for (const r of ['anon', 'authenticated']) {
+      const { rows: has } = await admin.query('select 1 from pg_roles where rolname = $1', [r]);
+      if (!has.length) await admin.query(`create role ${r} nologin noinherit`);
+      await admin.query(`grant ${r} to lab_owner with admin option`);
+    }
+    await admin.query(`create database ${NAME} owner lab_owner`);
+    await admin.end();
+    db = await open();
+    owner = new pg.Pool({ connectionString: urlFor('lab_owner', NAME), max: 5 });
+  }, 60_000);
+  afterAll(async () => {
+    await owner?.end();
+    await db?.close();
+    const admin = new pg.Client(ADMIN_URL);
+    await admin.connect();
+    await admin.query(`drop database if exists ${NAME} with (force)`);
+    await admin.end();
+  });
+
+  it('SQL 檔重複執行：函式更新、資料和登入都還在', async () => {
+    const token = await login('王小明', '0101');
+    await owner.query(`update lab.group_info set slogan = '自己改的' where course = 'wed' and grp like '第1組%'`);
+    const before = await scoring();
+    const again = await open(2);
+    await again.close();
+    expect((await call<MeState>('lab_me', { token })).name).toBe('王小明');
+    expect((await call<PublicState>('lab_state')).courses.wed.groups[0].slogan).toBe('自己改的');
+    expect((await scoring()).courses).toEqual(before.courses);
+  });
+
+  describe('權限：網頁用的 anon 角色', () => {
+    const denied = async (client: pg.PoolClient, sql: string) => {
+      await client.query('savepoint s');
+      const code = await client.query(sql).then(
+        () => 'ok',
+        (e: { code: string }) => e.code,
+      );
+      await client.query('rollback to savepoint s');
+      return code;
+    };
+
+    it.each(['anon', 'authenticated'])('%s 不能讀寫任何 lab 資料表和序號，也不能呼叫內部函式', async (role) => {
+      const { rows: rel } = await owner.query<{ name: string; kind: string; rls: boolean }>(
+        `select c.relname as name, c.relkind as kind, c.relrowsecurity as rls from pg_class c join pg_namespace n on n.oid = c.relnamespace
+         where n.nspname = 'lab' and c.relkind in ('r', 'S', 'v', 'm')`);
+      const tables = rel.filter((r) => r.kind === 'r');
+      expect(tables.length).toBeGreaterThan(20);
+      expect(tables.filter((t) => !t.rls)).toEqual([]);
+      const { rows: fns } = await owner.query<{ sig: string; name: string; n: number }>(
+        `select p.oid::regprocedure::text as sig, p.proname as name, p.pronargs::int as n from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'lab'`);
+      expect(fns.length).toBeGreaterThan(50);
+      const c = await owner.connect();
+      try {
+        await c.query('begin');
+        await c.query(`set local role ${role}`);
+        const { rows: who } = await c.query('select current_user as u');
+        expect(who[0].u).toBe(role);
+        for (const t of tables) {
+          for (const sql of [`select * from lab.${t.name}`, `insert into lab.${t.name} default values`, `delete from lab.${t.name}`]) {
+            expect([sql, await denied(c, sql)]).toEqual([sql, '42501']);
+          }
+        }
+        for (const s of rel.filter((r) => r.kind === 'S')) expect(await denied(c, `select nextval('lab.${s.name}')`)).toBe('42501');
+        for (const f of fns) {
+          const sql = `select lab.${f.name}(${Array.from({ length: f.n }, () => 'null').join(', ')})`;
+          expect([f.sig, await denied(c, sql)]).toEqual([f.sig, '42501']);
+        }
+        // 就算哪天不小心開了 schema 的使用權，函式和資料表本身也沒有權限
+        const { rows: leaked } = await c.query(
+          `select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'lab' and has_function_privilege($1::name, p.oid, 'execute') and p.prorettype <> 'trigger'::regtype
+           union all
+           select k.relname from pg_class k join pg_namespace n on n.oid = k.relnamespace
+             where n.nspname = 'lab' and k.relkind = 'r' and has_table_privilege($1::name, k.oid, 'select, insert, update, delete')`, [role]);
+        expect(leaked).toEqual([]);
+        await c.query('rollback');
+      } finally {
+        c.release();
+      }
+    });
+
+    it('public 裡 anon 能執行的只有 lab_*，都是 security definer；拿不到檔案、不能建表', async () => {
+      const { rows } = await owner.query<{ name: string; definer: boolean; cfg: string[] | null; ok: boolean }>(
+        `select p.proname as name, p.prosecdef as definer, p.proconfig as cfg, has_function_privilege('anon', p.oid, 'execute') as ok
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'`);
+      expect(rows.length).toBeGreaterThan(40);
+      for (const f of rows) expect([f.name, f.definer, f.ok, f.cfg]).toEqual([expect.stringMatching(/^lab_/), true, true, ['search_path=""']]);
+      const c = await owner.connect();
+      try {
+        await c.query('begin');
+        await c.query('set local role anon');
+        expect(await denied(c, 'create table public.x (a int)')).toBe('42501');
+        expect(await denied(c, `select pg_read_file('/etc/passwd')`)).toBe('42501');
+        await c.query('rollback');
+      } finally {
+        c.release();
+      }
+    });
+  });
+
+  describe('同時操作', () => {
+    const judgeTokens = () => Promise.all([...'ABCDEFG'].map((x) => login(`業師${x}`, `${x}1234`)));
+    const snapshot = async () => (await owner.query(`select * from lab.score where course = 'wed' order by grp, name_key`)).rows;
+
+    it('封盤競賽：業師一直按分數時封盤，重複 100 次；封盤後的分數不會再變，回應「存好了」的一定有存進去', async () => {
+      await scene('live');
+      const tokens = await judgeTokens();
+      const order = (await call<AdminOverview>('lab_admin_overview', { pw: PW })).courses.wed.order;
+      let savedCount = 0;
+      let lockedCount = 0;
+      const waits: number[] = [];
+      for (let round = 0; round < 100; round++) {
+        let stop = false;
+        /** 每位業師最後一次「存好了」的值 */
+        const last = new Map<number, { grp: string; value: number }>();
+        const judges = tokens.map(async (token, i) => {
+          const grp = order[(round + i) % 5];
+          for (let n = 0; !stop; n++) {
+            const value = (round * 7 + i * 13 + n) % 101;
+            const r = await call<JudgeSaved & Err>('lab_judge_save', { token, course: 'wed', grp, item: 'creative', value });
+            if (r.error) {
+              expect(r.error).toBe('locked');
+              lockedCount++;
+            } else {
+              expect(r.score.creative).toBe(value);
+              last.set(i, { grp, value });
+              savedCount++;
+            }
+          }
+        });
+        await new Promise((r) => setTimeout(r, Math.random() * 8));
+        const t0 = Date.now();
+        expect((await phase('wed', 'close')).error).toBeUndefined();
+        waits.push(Date.now() - t0);
+        const atClose = await snapshot();
+        await new Promise((r) => setTimeout(r, 10)); // 封盤後繼續按
+        stop = true;
+        await Promise.all(judges);
+        expect(await snapshot()).toEqual(atClose);
+        for (const [i, v] of last) {
+          expect(atClose.find((s) => s.grp === v.grp && s.name_key === `業師${'abcdefg'[i]}`).creative).toBe(v.value);
+        }
+        expect((await phase('wed', 'reopen')).error).toBeUndefined();
+      }
+      console.log(`封盤競賽 100 次：存成功 ${savedCount}、被鎖住 ${lockedCount}；按下封盤到完成最久 ${Math.max(...waits)} 毫秒`);
+      expect(savedCount).toBeGreaterThan(100);
+      expect(lockedCount).toBeGreaterThan(100);
+      expect(failures).toEqual([]);
+    }, 120_000);
+
+    it('暗盤時間到的瞬間大家同時查詢、下單、評分：只封盤一次，結果和分數不再變', async () => {
+      const tokens = await judgeTokens();
+      const student = await login('王小明', '0101');
+      for (let round = 0; round < 10; round++) {
+        await scene('dark');
+        const order = (await call<AdminOverview>('lab_admin_overview', { pw: PW })).courses.wed.order;
+        await owner.query(`update lab.course set dark_ends_at = now() + interval '60 milliseconds' where course = 'wed'`);
+        const jobs: Promise<unknown>[] = [];
+        const t0 = Date.now();
+        while (Date.now() - t0 < 120) {
+          jobs.push(call('lab_state'));
+          jobs.push(call('lab_invest', { token: student, course: 'wed', grp: order[1], amount: Math.floor(Math.random() * 100) * 10_000 }));
+          jobs.push(call('lab_judge_save', { token: tokens[jobs.length % 7], course: 'wed', grp: order[0], item: 'visual', value: jobs.length % 101 }));
+          await new Promise((r) => setTimeout(r, 2));
+        }
+        await Promise.all(jobs);
+        const { rows } = await owner.query(`select phase, closed_at = dark_ends_at as same,
+          (select count(*)::int from lab.history h where h.course = 'wed' and h.mark = 'close') as closes,
+          results = lab.compute_results('wed') as settled from lab.course where course = 'wed'`);
+        // 封盤後沒有任何投資混進來：現在重算一次和凍結的結果相同
+        expect(rows[0]).toEqual({ phase: 'closed', same: true, closes: 1, settled: true });
+      }
+      expect(failures).toEqual([]);
+    }, 60_000);
+
+    it('同一個人同時下很多單也不會超過 100 萬；來賓登入連點兩下，兩個憑證都有效', async () => {
+      await scene('live');
+      const order = (await call<AdminOverview>('lab_admin_overview', { pw: PW })).courses.wed.order;
+      const guests = await Promise.all(Array.from({ length: 10 }, (_, i) => Promise.all([1, 2, 3].map(() => login(`來賓${i}`, 'TNDA')))));
+      for (const three of guests) for (const token of three) expect((await call<MeState & Err>('lab_me', { token })).error).toBeUndefined();
+      const token = guests[0][0];
+      const r = await Promise.all(Array.from({ length: 40 }, (_, i) =>
+        call<MeState & Err>('lab_invest', { token, course: 'wed', grp: order[i % 5], amount: 300_000 + (i % 7) * 50_000 })));
+      expect(r.some((x) => x.error === 'over_budget')).toBe(true);
+      const m = await call<MeState>('lab_me', { token });
+      expect(m.courses.wed!.invested).toBeLessThanOrEqual(1_000_000);
+      const { rows } = await owner.query(`select 1 from lab.alloc a where (select coalesce(sum(l.amount), 0) from lab.lot l
+        where l.course = a.course and l.name_key = a.name_key and l.grp = a.grp) <> a.amount`);
+      expect(rows).toEqual([]);
+      expect(failures).toEqual([]);
+    }, 30_000);
+
+    it('後台亂按、大家同時操作 8 秒：沒有鎖死、沒有逾時、沒有伺服器錯誤', async () => {
+      await scene('award');
+      const mentors = await judgeTokens();
+      const names = (await owner.query<{ name: string }>('select distinct name from lab.roster')).rows.map((r) => r.name);
+      const students = await Promise.all(names.slice(0, 20).map((n) => login(n, '0101')));
+      const ov = await call<AdminOverview>('lab_admin_overview', { pw: PW });
+      const groups = { wed: ov.courses.wed.order, thu: ov.courses.thu.order };
+      const pick = <T,>(a: readonly T[]) => a[Math.floor(Math.random() * a.length)];
+      const course = () => pick(['wed', 'thu'] as const);
+      const rnd = (n: number) => Math.floor(Math.random() * n);
+      const until = Date.now() + 8000;
+      const counts = new Map<string, number>();
+      const loop = async (pause: number, op: () => [string, Record<string, unknown>]) => {
+        while (Date.now() < until) {
+          const [fn, args] = op();
+          await call(fn, args).catch(() => {}); // 錯誤由 failures 收集
+          counts.set(fn, (counts.get(fn) ?? 0) + 1);
+          await new Promise((r) => setTimeout(r, rnd(pause)));
+        }
+      };
+      const admin = (): [string, Record<string, unknown>] => {
+        const c = course();
+        return pick<() => [string, Record<string, unknown>]>([
+          () => ['lab_admin_phase', { pw: PW, course: c, action: pick(['open', 'dark', 'close', 'reopen']) }],
+          () => ['lab_admin_stage', { pw: PW, action: pick(['awards', 'next', 'prev', 'market', 'summary']) }],
+          () => ['lab_admin_angel_confirm', { pw: PW, course: c, grp: pick(groups[c]) }],
+          () => ['lab_admin_angel', { pw: PW, course: c, groups: [pick(groups[c])] }],
+          () => ['lab_admin_angel_cancel', { pw: PW, course: c }],
+          () => ['lab_admin_judge_save', { pw: PW, name: `業師${pick([...'ABCDEFG'])}`, courses: { wed: { judging: rnd(4) > 0, reopened: rnd(2) > 0 }, thu: { judging: rnd(4) > 0, reopened: rnd(2) > 0 } } }],
+          () => ['lab_admin_present', { pw: PW, course: c, grp: pick(groups[c]) }],
+          () => ['lab_admin_present_jump', { pw: PW, course: c, stage: pick(['pitch', 'demo', 'review']) }],
+          () => ['lab_admin_reset', { pw: PW, course: c }],
+          () => ['lab_admin_order', { pw: PW, course: c, groups: [pick(groups[c])] }],
+          () => ['lab_admin_event', { pw: PW, patch: { endAt: Date.now() + rnd(1e7) } }],
+          () => ['lab_admin_set_active', { pw: PW, course: c }],
+          () => ['lab_admin_account_save', { pw: PW, entries: [{ name: '臨時業師', role: 'mentor', password: 'abcd' }], apply: true }],
+          () => ['lab_admin_account_delete', { pw: PW, name: pick(['臨時業師', '來賓1', '來賓2']) }],
+          () => ['lab_admin_roster', { pw: PW, entries: ov.roster, apply: true }],
+          () => ['lab_admin_scores_start', { pw: PW }],
+          () => ['lab_admin_export', { pw: PW }],
+          () => ['lab_admin_test_scene', { pw: PW, scene: pick(['live', 'dark', 'award', 'peer']) }],
+          () => ['lab_admin_peer_extend', { pw: PW, course: 'wed', name: '王小明', until: Date.now() + 1e6 }],
+        ])();
+      };
+      await owner.query('update lab.config set dark_ms = 150 where id = 1');
+      const blank = { scores: {}, notes: {}, role: 'x', thanks: 'y' };
+      await Promise.all([
+        ...Array.from({ length: 4 }, () => loop(10, admin)),
+        ...mentors.map((token) => loop(20, () => { const c = course(); return ['lab_judge_save', { token, course: c, grp: pick(groups[c]), item: pick(['creative', 'visual', 'experience']), value: rnd(101) }]; })),
+        ...students.map((token) => loop(40, () => { const c = course(); return pick<[string, Record<string, unknown>]>([
+          ['lab_invest', { token, course: c, grp: pick(groups[c]), amount: rnd(40) * 10_000 }],
+          ['lab_me', { token }],
+          ['lab_peer_draft', { token, course: c, form: blank }],
+          ['lab_peer', { token }],
+        ]); })),
+        ...Array.from({ length: 6 }, () => loop(20, () => pick<[string, Record<string, unknown>]>([['lab_state', {}], ['lab_history', {}], ['lab_login', { name: pick(['來賓1', '來賓2', '臨時業師']), password: pick(['TNDA', 'abcd']) }]]))),
+      ]);
+      await owner.query('update lab.config set dark_ms = 300000 where id = 1');
+      console.log(`亂按 8 秒：${[...counts.values()].reduce((a, b) => a + b, 0)} 次呼叫、${counts.size} 種函式`);
+      expect(failures).toEqual([]);
+      await scene('live');
+    }, 60_000);
+  });
+});

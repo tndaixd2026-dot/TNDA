@@ -4,7 +4,7 @@ import { networkInterfaces } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.ts';
-import { openDb } from './db.ts';
+import { openDb, type RpcDb } from './db.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
@@ -32,17 +32,31 @@ if (darkSeconds !== undefined && (!Number.isFinite(darkSeconds) || darkSeconds <
 // 假名單只在開發／彩排時放：正式環境（NODE_ENV=production）預設不放，免得假帳號（密碼 1234、測試業師）
 // 混進真正的活動；真的要放就設 SEED=1。SEED=0 則開發時也不放
 const seed = env.SEED ? env.SEED === '1' : !production;
-const db = await openDb({
-  dataDir: join(dataDir, 'pgdata'),
-  adminPassword,
-  darkMs: darkSeconds ? darkSeconds * 1000 : undefined,
-  // 測試版的假資料（supabase/test-seed.sql）：SCENE=peer／live／dark／award，預設 live
-  scene: seed ? (env.SCENE ?? 'live') : undefined,
-});
+// 測試版的假資料（supabase/test-seed.sql）：SCENE=peer／live／dark／award，預設 live
+const scene = seed ? (env.SCENE ?? 'live') : undefined;
+const darkMs = darkSeconds ? darkSeconds * 1000 : undefined;
+
+let db: RpcDb;
+let place = dataDir;
+if (env.DATABASE_URL) {
+  // 真正的 Postgres（壓力測試、上線前驗證）。平常用不到，要用時才載入 pg 套件
+  const { openPg } = await import('./pg.ts');
+  db = await openPg({
+    url: env.DATABASE_URL,
+    adminPassword,
+    darkMs,
+    scene,
+    poolSize: env.PG_POOL ? Number(env.PG_POOL) : undefined,
+    onError: (fn, err) => console.error(`[${err.code ?? '?'}] ${fn}：${err.message}`),
+  });
+  place = `Postgres ${new URL(env.DATABASE_URL).host}`;
+} else {
+  db = await openDb({ dataDir: join(dataDir, 'pgdata'), adminPassword, darkMs, scene });
+}
 const server = createApp(db, { staticDir: resolve(env.STATIC_DIR ?? join(root, 'dist')) });
 
 server.listen(port, host, () => {
-  console.log(`\n期末提報 PitchMarket（本機版）已啟動${darkSeconds ? `（暗盤 ${darkSeconds} 秒）` : ''}，資料存在 ${dataDir}`);
+  console.log(`\n期末提報 PitchMarket（本機版）已啟動${darkSeconds ? `（暗盤 ${darkSeconds} 秒）` : ''}，資料存在 ${place}`);
   const urls = [`http://localhost:${port}`];
   for (const list of Object.values(networkInterfaces())) {
     for (const ni of list ?? []) {

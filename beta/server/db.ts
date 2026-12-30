@@ -41,9 +41,44 @@ export class RpcError extends Error {
   }
 }
 
-interface Signature {
+export interface Signature {
   args: string[];
   types: string[];
+}
+export type SignatureRow = { name: string; args: string[] | null; types: string[] };
+/** public.lab_* 函式的參數名稱與型別 */
+export const SIGNATURE_SQL = `
+  select p.proname as name, p.proargnames as args,
+         array(select format_type(t, null) from unnest(p.proargtypes::oid[]) t) as types
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.proname like 'lab\\_%'`;
+
+/** 呼叫的人（只有真正的 Postgres 會用到：模仿 PostgREST 帶進資料庫的標頭） */
+export interface RpcContext {
+  ip?: string;
+}
+/** server/app.ts 需要的介面：PGlite（這個檔案）和真正的 Postgres（server/pg.ts）都符合 */
+export interface RpcDb {
+  rpc(fn: string, body: unknown, ctx?: RpcContext): Promise<unknown>;
+  close(): Promise<void>;
+}
+
+/** 把 JSON 具名參數變成一次函式呼叫（和 PostgREST 一樣，依函式宣告的型別轉換） */
+export function buildCall(signatures: Map<string, Signature>, fn: string, body: unknown): { sql: string; values: unknown[] } {
+  const sig = signatures.get(fn);
+  if (!sig) throw new RpcError(404, `找不到函式 ${fn}`);
+  const params = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  const parts: string[] = [];
+  const values: unknown[] = [];
+  for (const key of Object.keys(params)) {
+    const idx = sig.args.indexOf(key);
+    if (idx < 0) throw new RpcError(404, `函式 ${fn} 沒有參數 ${key}`);
+    const type = sig.types[idx];
+    const v = params[key];
+    values.push(v === null || v === undefined ? null : type === 'jsonb' || typeof v === 'object' ? JSON.stringify(v) : String(v));
+    parts.push(`${key} => $${values.length}::${type}`);
+  }
+  return { sql: `select public.${fn}(${parts.join(', ')}) as r`, values };
 }
 
 export type Db = Awaited<ReturnType<typeof openDb>>;
@@ -104,32 +139,14 @@ export async function openDb(opts: DbOptions) {
   }
 
   // 讀出 public.lab_* 函式的參數，模擬 PostgREST 的具名參數呼叫
-  const sigRows = await pg.query<{ name: string; args: string[] | null; types: string[] }>(
-    `select p.proname as name, p.proargnames as args,
-            array(select format_type(t, null) from unnest(p.proargtypes::oid[]) t) as types
-     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname = 'public' and p.proname like 'lab\\_%'`,
-  );
+  const sigRows = await pg.query<SignatureRow>(SIGNATURE_SQL);
   const signatures = new Map<string, Signature>();
   for (const r of sigRows.rows) signatures.set(r.name, { args: r.args ?? [], types: r.types });
 
   async function rpc(fn: string, body: unknown): Promise<unknown> {
-    const sig = signatures.get(fn);
-    if (!sig) throw new RpcError(404, `找不到函式 ${fn}`);
-    const params = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
-    const keys = Object.keys(params);
-    const parts: string[] = [];
-    const values: unknown[] = [];
-    for (const key of keys) {
-      const idx = sig.args.indexOf(key);
-      if (idx < 0) throw new RpcError(404, `函式 ${fn} 沒有參數 ${key}`);
-      const type = sig.types[idx];
-      const v = params[key];
-      values.push(v === null || v === undefined ? null : typeof v === 'object' ? JSON.stringify(v) : String(v));
-      parts.push(`${key} => $${values.length}::${type}`);
-    }
+    const { sql, values } = buildCall(signatures, fn, body);
     try {
-      const { rows } = await pg.query<{ r: unknown }>(`select public.${fn}(${parts.join(', ')}) as r`, values);
+      const { rows } = await pg.query<{ r: unknown }>(sql, values);
       return rows[0]?.r ?? null;
     } catch (err) {
       throw new RpcError(400, (err as Error).message);

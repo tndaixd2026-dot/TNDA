@@ -1,142 +1,10 @@
-// 端對端：用 PGlite 跑真正的 supabase/schema.sql，透過和 Supabase 相同的 RPC 網址（/rest/v1/rpc/…）驗證所有規則。
-import { mkdtempSync, rmSync } from 'node:fs';
-import type { AddressInfo } from 'node:net';
-import type { Server } from 'node:http';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createApp } from '../server/app.ts';
-import { openDb, type Db } from '../server/db.ts';
-import { BUDGET, computeResults } from '../shared/rules.ts';
-import type { AdminOverview, HistoryPoint, Lot, MeState, PublicState, Results, RosterEntry } from '../shared/types.ts';
+// 投資規則：用 PGlite 跑真正的 supabase/schema.sql，透過和 Supabase 相同的 RPC 網址驗證所有規則。
+import { describe, expect, it } from 'vitest';
+import { BUDGET } from '../shared/rules.ts';
+import type { AdminOverview, MeState, PublicState } from '../shared/types.ts';
+import { W, STUDENT_PW, PW, ROSTER, db, reset, call, state, me, reveal, invest, phase, adminResults, sleep, present, presentAt, lotsByName, type Err, useInvestServer } from './kit.ts';
 
-const W = 10_000;
-const STUDENT_PW = '0101';
-/** 登入後的憑證，依「伺服器｜姓名」快取 */
-const tokens = new Map<string, string>();
-// 管理員密碼可以是中文
-const PW = '測試老師';
-
-// 甲同時修兩堂課，且兩堂課組別不同
-const ROSTER: RosterEntry[] = [
-  { name: '甲', course: 'wed', group: '第1組' },
-  { name: '乙', course: 'wed', group: '第2組' },
-  { name: '丙', course: 'wed', group: '第3組' },
-  { name: '甲', course: 'thu', group: '第2組' },
-  { name: '丁', course: 'thu', group: '第1組' },
-  { name: '戊', course: 'thu', group: '第3組' },
-];
-
-let db: Db;
-let server: Server;
-let base = '';
-
-async function startServer(d: Db): Promise<{ server: Server; base: string }> {
-  const s = createApp(d, { staticDir: null });
-  await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
-  return { server: s, base: `http://127.0.0.1:${(s.address() as AddressInfo).port}` };
-}
-
-beforeAll(async () => {
-  db = await openDb({ dataDir: null, adminPassword: PW });
-  ({ server, base } = await startServer(db));
-});
-
-afterAll(async () => {
-  server.closeAllConnections();
-  await new Promise((r) => server.close(r));
-  await db.close();
-});
-
-/** 每個測試從乾淨的資料開始 */
-async function reset(opts: { darkMs?: number; roster?: RosterEntry[] } = {}) {
-  await db.pg.exec(`
-    truncate lab.alloc, lab.lot, lab.presence, lab.history, lab.roster, lab.attendance, lab.session, lab.admin_guard restart identity;
-    delete from lab.account a;
-    truncate lab.group_info;
-    truncate lab.slide restart identity;
-    insert into lab.slide (pos, kind, title, subtitle, body) values
-      (1, 'title', '業師總結', '期末提報「這個殼以！」', ''), (2, 'recap', '數字回顧', '', ''), (3, 'text', '謝謝大家', 'TNDA · Next D', '');
-    update lab.course set phase = 'pending', opened_at = null, dark_at = null, dark_ends_at = null,
-      closed_at = null, dark_history_id = null, closed_from = null, dark_left_ms = null, results = null, revealed = false,
-      presenting = null, presenting_at = null, presented = '{}'::jsonb, angel = '[]'::jsonb, angel_revealed = false, present_order = '[]'::jsonb;
-    update lab.config set active = 'wed', board_visible = true, stage_mode = 'market', stage_step = 0, version = version + 1;
-  `);
-  await db.pg.query('update lab.config set dark_ms = $1 where id = 1', [opts.darkMs ?? 60_000]);
-  await db.pg.query(
-    `insert into lab.roster (course, name_key, name, grp)
-     select e ->> 'course', lab.name_key(e ->> 'name'), lab.norm_name(e ->> 'name'), e ->> 'group'
-     from jsonb_array_elements($1::jsonb) e`,
-    [JSON.stringify(opts.roster ?? ROSTER)],
-  );
-  // 測試用：每位學生的密碼都是 0101
-  await db.pg.exec(`select lab.ensure_student_accounts();
-    select lab.set_password(a.name_key, '${STUDENT_PW}') from lab.account a where a.role = 'student';`);
-  tokens.clear();
-}
-beforeEach(() => reset());
-
-async function call<T = Record<string, unknown>>(fn: string, args: Record<string, unknown> = {}, at = base): Promise<T> {
-  const res = await fetch(`${at}/rest/v1/rpc/${fn}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(args),
-  });
-  expect(res.status).toBe(200);
-  return (await res.json()) as T;
-}
-type Err = { error?: string; message?: string };
-const state = (at = base) => call<PublicState>('lab_state', {}, at);
-/** 用姓名＋密碼登入，回傳憑證；登入失敗回傳錯誤 */
-async function login(name: string, at = base, password = STUDENT_PW): Promise<{ token?: string } & Err> {
-  const k = `${at}|${name}`;
-  const cached = tokens.get(k);
-  if (cached) return { token: cached };
-  const r = await call<{ token?: string; me?: MeState } & Err>('lab_login', { name, password }, at);
-  if (r.token) tokens.set(k, r.token);
-  return r;
-}
-const me = async (name: string, at = base) => {
-  const l = await login(name, at);
-  if (!l.token) return l as MeState & Err;
-  return call<MeState & Err>('lab_me', { token: l.token }, at);
-};
-/** 頒獎揭曉某一場（測試結算時直接公開，頒獎流程另外測） */
-async function reveal(course: string) {
-  await db.pg.query('update lab.course set revealed = true where course = $1', [course]);
-  await db.pg.exec('update lab.config set version = version + 1 where id = 1');
-}
-const invest = async (name: string, grp: string, amount: number, course = 'wed') => {
-  const l = await login(name);
-  if (!l.token) return l as MeState & Err;
-  return call<MeState & Err>('lab_invest', { token: l.token, course, grp, amount });
-};
-const phase = (course: string, action: string, at = base) =>
-  call<AdminOverview & Err>('lab_admin_phase', { pw: PW, course, action }, at);
-const adminResults = (course: string) => call<Results>('lab_admin_results', { pw: PW, course });
-const history = () => call<Record<string, HistoryPoint[]>>('lab_history', {});
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const present = (course: string, grp: string | null) => call<AdminOverview & Err>('lab_admin_present', { pw: PW, course, grp });
-/** 測試用：讓某組「已經開始報告 elapsedMs 毫秒」（null = 沒有組在報告） */
-async function presentAt(grp: string | null, elapsedMs: number, course = 'wed') {
-  await db.pg.query(
-    `update lab.course set presenting = $2::text,
-       presenting_at = case when $2::text is null then null else now() - make_interval(secs => $3::double precision / 1000) end
-     where course = $1`,
-    [course, grp, elapsedMs],
-  );
-}
-/** 資料庫裡每個人的每一筆投資（給 TypeScript 參考實作比對） */
-async function lotsByName(course = 'wed'): Promise<Record<string, Lot[]>> {
-  const { rows } = await db.pg.query<{ name: string; grp: string; amount: string; weight: string; delay_ms: string }>(
-    `select r.name, l.grp, l.amount, l.weight, l.delay_ms from lab.lot l
-     join lab.roster r on r.course = l.course and r.name_key = l.name_key where l.course = $1 order by l.id`,
-    [course],
-  );
-  const out: Record<string, Lot[]> = {};
-  for (const r of rows) (out[r.name] ??= []).push({ group: r.grp, amount: Number(r.amount), weight: Number(r.weight), delayMs: Number(r.delay_ms) });
-  return out;
-}
+useInvestServer();
 
 describe('登入與名單', () => {
   it('只認名單上的姓名（去空白、全形半形），回傳兩堂課各自的組別與錢包', async () => {
@@ -371,61 +239,6 @@ describe('封盤結算', () => {
     await call('lab_admin_reset', { pw: PW, course: 'thu' });
     expect((await state()).courses.thu.joined).toBe(0);
   });
-
-  it('和 TypeScript 參考實作（shared/rules.ts）逐一比對：40 組隨機盤面結果完全相同', async () => {
-    let seed = 20260114;
-    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
-    for (let round = 0; round < 40; round++) {
-      const nGroups = 2 + Math.floor(rand() * 6);
-      const members = Array.from({ length: 3 + Math.floor(rand() * 10) }, (_, i) => ({
-        name: `學生${round}-${i}`,
-        group: `第${1 + Math.floor(rand() * nGroups)}組`,
-      }));
-      // 組別由名單決定（沒有組員的組不存在），依組號排序
-      const groups = [...new Set(members.map((m) => m.group))].sort((a, b) => parseInt(a.slice(1)) - parseInt(b.slice(1)));
-      if (groups.length < 2) continue;
-      await reset({ roster: members.map((m) => ({ name: m.name, course: 'wed' as const, group: m.group })) });
-      await phase('wed', 'open');
-      const allocs: Record<string, Record<string, number>> = {};
-      const present = new Set<string>();
-      for (const m of members) {
-        const roll = rand();
-        if (roll < 0.15) continue; // 缺席
-        await me(m.name);
-        present.add(m.name);
-        if (roll < 0.3) continue; // 出席但沒投
-        let left = BUDGET;
-        for (const g of groups) {
-          if (g === m.group || left === 0) continue;
-          // 金額有整萬、也有零碎到 1 元的
-          const amount = Math.min(left, rand() < 0.5 ? Math.floor(rand() * 6) * 10 * W : Math.floor(rand() * 50 * W));
-          if (amount === 0) continue;
-          // 隨機讓某組在報告中（不同時段 ×1.4／×1.2／×1.1／×1）
-          await presentAt(rand() < 0.6 ? g : null, Math.floor(rand() * 20 * 60_000));
-          const r = await invest(m.name, g, amount);
-          expect(r.error).toBeUndefined();
-          left -= amount;
-          // 有時候再調低（先扣最晚投的）或追加
-          if (rand() < 0.3) {
-            await presentAt(rand() < 0.6 ? g : null, Math.floor(rand() * 20 * 60_000));
-            const next = rand() < 0.5 ? Math.floor(amount / 3) : Math.min(amount + left, amount + Math.floor(rand() * 20 * W));
-            expect((await invest(m.name, g, next)).error).toBeUndefined();
-            left -= next - amount;
-          }
-        }
-      }
-      await phase('wed', 'close');
-      const sql = await adminResults('wed');
-      const ts = computeResults(groups, members, allocs, (n) => present.has(n), await lotsByName());
-      const norm = (r: Results) => ({
-        groups: r.groups.map((g) => ({ ...g, deductions: [...g.deductions].sort((a, b) => a.name.localeCompare(b.name)) })),
-        investors: [...r.investors].sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name)),
-        rocket: r.rocket,
-        stockGods: [...r.stockGods].sort(),
-      });
-      expect(norm(sql)).toEqual(norm(ts));
-    }
-  }, 60_000);
 });
 
 describe('登入身分', () => {
@@ -528,7 +341,7 @@ describe('報告時段加權', () => {
   });
 
   it('不分身份都吃時段加權：業師、老師、來賓投的錢也 ×1.4（仍算進總額）', async () => {
-    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '測試業師', role: 'mentor' }], apply: true });
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '測試業師', role: 'mentor', password: 'TNDA' }], apply: true });
     const mentor = await call<{ token: string }>('lab_login', { name: '測試業師', password: 'TNDA' });
     await phase('wed', 'open');
     await present('wed', '第2組');
@@ -581,202 +394,6 @@ describe('報告時段加權', () => {
     expect((await jump('demo', 'fri')).error).toBe('bad_course');
     await phase('wed', 'close');
     expect((await jump('demo')).error).toBe('bad_phase');
-  });
-});
-
-describe('暗盤', () => {
-  it('暗盤期間各組金額、排名與暗盤後的走勢都不外洩，學生仍看得到自己的投資', async () => {
-    await phase('wed', 'open');
-    await invest('甲', '第2組', 30 * W);
-    await invest('乙', '第1組', 40 * W);
-    await phase('wed', 'dark');
-    const histAtDark = (await history()).wed;
-
-    const during = await invest('甲', '第3組', 50 * W);
-    expect(during.courses.wed?.alloc).toEqual({ 第2組: 30 * W, 第3組: 50 * W });
-    await invest('乙', '第3組', 50 * W);
-
-    const s = await state();
-    expect(s.courses.wed.phase).toBe('dark');
-    expect(s.courses.wed.groups.every((g) => g.total === null && g.rank === null)).toBe(true);
-    expect(s.courses.wed.results).toBeNull();
-    expect((await history()).wed).toEqual(histAtDark);
-    // 自己的資料只有自己的投資
-    const m = await me('乙');
-    expect(m.courses.wed).toMatchObject({ alloc: { 第1組: 40 * W, 第3組: 50 * W }, remaining: 10 * W });
-    expect(JSON.stringify(m)).not.toContain('第2組": 30');
-
-    await phase('wed', 'close');
-    // 封盤後、頒獎揭曉前：金額、名次、暗盤後的走勢與封盤點都還不公開
-    const closed = await state();
-    expect(closed.courses.wed.groups.every((g) => g.total === null && g.rank === null)).toBe(true);
-    expect(closed.courses.wed.results).toBeNull();
-    expect((await history()).wed).toEqual(histAtDark);
-    expect((await me('乙')).courses.wed).toMatchObject({ result: null, deducted: null, awaiting: true });
-    await reveal('wed');
-    const shown = await state();
-    expect(shown.courses.wed.groups.every((g) => g.total !== null && g.rank !== null)).toBe(true);
-    expect((await history()).wed.length).toBeGreaterThan(histAtDark.length);
-  });
-
-  it('進入暗盤開始倒數，倒數結束自動封盤並結算（不需要任何人操作）', async () => {
-    await reset({ darkMs: 500 });
-    await phase('wed', 'open');
-    await invest('甲', '第2組', 50 * W);
-    await invest('甲', '第3組', 50 * W);
-    await phase('wed', 'dark');
-    const dark = await state();
-    expect(dark.courses.wed.darkEndsAt! - dark.courses.wed.darkAt!).toBe(500);
-    await sleep(700);
-    // 大螢幕下一次查詢就會看到已封盤；封盤時間就是倒數結束的時間
-    const s = await state();
-    expect(s.courses.wed.phase).toBe('closed');
-    expect(s.courses.wed.closedAt).toBe(s.courses.wed.darkEndsAt);
-    // 封盤後結果先不公開，等頒獎揭曉
-    expect(s.courses.wed.results).toBeNull();
-    expect(s.courses.wed.groups.every((g) => g.total === null)).toBe(true);
-    expect((await adminResults('wed')).rocket.length).toBeGreaterThan(0);
-    expect((await invest('甲', '第2組', 0)).error).toBe('closed');
-  });
-
-  it('倒數結束後就不能再下單（即使還沒有人查詢狀態）', async () => {
-    await reset({ darkMs: 300 });
-    await phase('wed', 'open');
-    await invest('甲', '第2組', 10 * W);
-    await phase('wed', 'dark');
-    await sleep(450);
-    expect((await invest('甲', '第2組', 20 * W)).error).toBe('closed');
-    expect((await adminResults('wed')).groups.find((g) => g.group === '第2組')?.raw).toBe(10 * W);
-  });
-
-  it('資料存在磁碟：重啟後還原；重啟期間倒數已結束 → 開起來就是已封盤', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'invest-pg-'));
-    try {
-      const a = await openDb({ dataDir: dir, adminPassword: PW, darkMs: 600, seed: ROSTER, seedPassword: STUDENT_PW });
-      const sa = await startServer(a);
-      await phase('wed', 'open', sa.base);
-      const t = await login('甲', sa.base);
-      await call('lab_invest', { token: t.token, course: 'wed', grp: '第2組', amount: 30 * W }, sa.base);
-      await phase('wed', 'dark', sa.base);
-      sa.server.closeAllConnections();
-      await new Promise((r) => sa.server.close(r));
-      await a.close();
-
-      await sleep(800);
-      const b = await openDb({ dataDir: dir, adminPassword: PW, seed: ROSTER, seedPassword: STUDENT_PW });
-      const sb = await startServer(b);
-      const s = await state(sb.base);
-      expect(s.courses.wed.phase).toBe('closed');
-      expect((await me('甲', sb.base)).courses.wed?.alloc).toEqual({ 第2組: 30 * W });
-      sb.server.closeAllConnections();
-      await new Promise((r) => sb.server.close(r));
-      await b.close();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
-describe('取消封盤', () => {
-  it('開盤中誤按封盤 → 回到開盤中，投資保留、可繼續投，再封盤重新結算', async () => {
-    await phase('wed', 'open');
-    await invest('甲', '第2組', 30 * W);
-    await phase('wed', 'close');
-    expect((await invest('甲', '第2組', 40 * W)).error).toBe('closed');
-    const ov = await phase('wed', 'reopen');
-    expect(ov.error).toBeUndefined();
-    const s = await state();
-    expect(s.courses.wed).toMatchObject({ phase: 'open', results: null, closedAt: null });
-    expect((await me('甲')).courses.wed).toMatchObject({ alloc: { 第2組: 30 * W }, result: null, deducted: null });
-    expect((await history()).wed.some((p) => p.mark === 'close')).toBe(false);
-    await invest('甲', '第2組', 50 * W);
-    await phase('wed', 'close');
-    expect((await adminResults('wed')).groups.find((g) => g.group === '第2組')?.raw).toBe(50 * W);
-  });
-
-  it('暗盤中誤按立即封盤 → 回到暗盤、接續剩餘倒數，金額重新隱藏，時間到照樣自動封盤', async () => {
-    await reset({ darkMs: 1500 });
-    await phase('wed', 'open');
-    await invest('甲', '第2組', 30 * W);
-    await phase('wed', 'dark');
-    await invest('乙', '第3組', 20 * W);
-    await sleep(200);
-    const closedOv = await phase('wed', 'close');
-    expect(closedOv.courses.wed.reopenTo).toBe('dark');
-    expect(closedOv.courses.wed.reopenDarkLeftMs).toBeGreaterThan(1000);
-    expect(closedOv.courses.wed.reopenDarkLeftMs).toBeLessThanOrEqual(1300);
-
-    await phase('wed', 'reopen');
-    const s = await state();
-    expect(s.courses.wed.phase).toBe('dark');
-    expect(s.courses.wed.groups.every((g) => g.total === null)).toBe(true);
-    const left = s.courses.wed.darkEndsAt! - s.now;
-    expect(left).toBeGreaterThan(900);
-    expect(left).toBeLessThanOrEqual(1300);
-    expect((await history()).wed.every((p) => p.totals['第3組'] === 0)).toBe(true);
-    expect((await invest('乙', '第3組', 10 * W)).error).toBeUndefined();
-    await sleep(left + 200);
-    const closed = await state();
-    expect(closed.courses.wed.phase).toBe('closed');
-    expect((await adminResults('wed')).groups.find((g) => g.group === '第3組')?.raw).toBe(10 * W);
-  });
-
-  it('倒數結束自動封盤後取消 → 回到開盤中；只有已封盤才能取消', async () => {
-    await reset({ darkMs: 200 });
-    expect((await phase('wed', 'reopen')).error).toBe('bad_phase');
-    await phase('wed', 'open');
-    expect((await phase('wed', 'reopen')).error).toBe('bad_phase');
-    await phase('wed', 'dark');
-    await sleep(350);
-    expect((await state()).courses.wed.phase).toBe('closed');
-    await phase('wed', 'reopen');
-    const s = await state();
-    expect(s.courses.wed).toMatchObject({ phase: 'open', darkEndsAt: null });
-    expect((await phase('wed', 'dark')).error).toBeUndefined();
-  });
-});
-
-describe('即時同步', () => {
-  it('大螢幕每秒查詢一次：學生投資後 2 秒內看到新的各組金額；沒變動時只回一小段', async () => {
-    await phase('wed', 'open');
-    // 模擬大螢幕：每 1 秒呼叫一次 lab_state（帶上手上的版本）
-    let version: number | null = null;
-    let total2: number | null = null;
-    let stop = false;
-    let unchangedBytes = 0;
-    const screen = (async () => {
-      while (!stop) {
-        const res = await fetch(`${base}/rest/v1/rpc/lab_state`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ since: version }),
-        });
-        const text = await res.text();
-        const s = JSON.parse(text) as PublicState & { unchanged?: boolean };
-        if (s.unchanged) unchangedBytes = text.length;
-        else {
-          version = s.version;
-          total2 = s.courses.wed.groups.find((g) => g.id === '第2組')?.total ?? null;
-        }
-        await sleep(1000);
-      }
-    })();
-    await sleep(1500);
-
-    const latencies: number[] = [];
-    for (const amount of [10, 25, 50]) {
-      const t0 = Date.now();
-      await invest('甲', '第2組', amount * W);
-      while (total2 !== amount * W && Date.now() - t0 < 3000) await sleep(10);
-      latencies.push(Date.now() - t0);
-      await sleep(Math.random() * 900);
-    }
-    stop = true;
-    await screen;
-    console.log(`大螢幕看到新金額的延遲（毫秒，每秒查詢一次）：${latencies.join(', ')}；沒變動時回應 ${unchangedBytes} bytes`);
-    expect(Math.max(...latencies)).toBeLessThan(2000);
-    expect(unchangedBytes).toBeGreaterThan(0);
-    expect(unchangedBytes).toBeLessThan(100);
   });
 });
 
@@ -951,14 +568,22 @@ describe('帳號與密碼', () => {
     expect((await call<Err>('lab_admin_account_save', { pw: 'x', entries: [], apply: true })).error).toBe('unauthorized');
   });
 
-  it('業師、老師、來賓：密碼預設 TNDA（大小寫不拘）；兩場都能投、每場 100 萬；算進各組總額但不倒扣、不參加股神獎', async () => {
-    const add = await call<{ ok: boolean; created: number }>('lab_admin_account_save', {
-      pw: PW, entries: [{ name: '王業師', role: 'mentor' }], apply: true });
+  it('業師沒給密碼就自動產生一組（只回傳這一次）、來賓是 TNDA；兩場都能投、每場 100 萬；算進各組總額但不倒扣、不參加股神獎', async () => {
+    type Saved = { ok: boolean; created: number; updated: number; passwords: { name: string; password: string }[] };
+    const add = await call<Saved>('lab_admin_account_save', { pw: PW, entries: [{ name: '王業師', role: 'mentor' }], apply: true });
     expect(add).toMatchObject({ ok: true, created: 1 });
+    expect(add.passwords.map((p) => p.name)).toEqual(['王業師']);
+    const pass = add.passwords[0].password;
+    expect(pass).toMatch(/^[A-HJKMNP-Z2-9]{6}$/);
+    // 業師能評分，所以共用密碼 TNDA 進不去，也不會變成來賓
+    expect((await call<Err>('lab_login', { name: '王業師', password: 'TNDA' })).error).toBe('bad_password');
+    // 再存一次同一位業師：密碼不變、也不再回傳
+    expect(await call<Saved>('lab_admin_account_save', { pw: PW, entries: [{ name: '王業師', role: 'mentor' }], apply: true })).toMatchObject({
+      ok: true, created: 0, updated: 1, passwords: [] });
     // 學生不能被改成業師
     expect((await call<{ ok: boolean }>('lab_admin_account_save', {
       pw: PW, entries: [{ name: '甲', role: 'mentor' }], apply: false })).ok).toBe(false);
-    const mentor = await call<{ token: string; me: MeState }>('lab_login', { name: '王業師', password: 'tnda' });
+    const mentor = await call<{ token: string; me: MeState }>('lab_login', { name: '王業師', password: pass.toLowerCase() });
     expect(mentor.me.role).toBe('mentor');
     expect(Object.keys(mentor.me.courses).sort()).toEqual(['thu', 'wed']);
     expect(mentor.me.courses.wed?.group).toBeNull();
@@ -999,6 +624,45 @@ describe('帳號與密碼', () => {
     expect(m.courses.wed?.result?.payout).toBe(50 * W * g['第1組'].multiplier);
     // 刪除業師帳號：已封盤場次有投資就不能刪
     expect((await call<Err>('lab_admin_account_delete', { pw: PW, name: '王業師' })).error).toBe('closed');
+  });
+});
+
+describe('來賓變成業師', () => {
+  it('先用同名來賓登入過的人改成業師：換新密碼、原本的登入失效；給了密碼就用給的', async () => {
+    const g = await call<{ token: string }>('lab_login', { name: '李老師', password: 'TNDA' });
+    const r = await call<{ passwords: { name: string; password: string }[] }>('lab_admin_account_save', {
+      pw: PW, entries: [{ name: '李老師', role: 'mentor' }], apply: true });
+    expect(r.passwords).toHaveLength(1);
+    expect((await call<Err>('lab_me', { token: g.token })).error).toBe('bad_session');
+    expect((await call<Err>('lab_login', { name: '李老師', password: 'TNDA' })).error).toBe('bad_password');
+    expect((await call<{ me: MeState }>('lab_login', { name: '李老師', password: r.passwords[0].password })).me.role).toBe('mentor');
+  });
+
+  it('來賓登入連點兩下：兩個請求都登入成功，先拿到的憑證不會失效', async () => {
+    const [a, b] = await Promise.all([1, 2].map(() => call<{ token: string }>('lab_login', { name: '急來賓', password: 'TNDA' })));
+    for (const t of [a, b]) expect((await call<MeState>('lab_me', { token: t.token })).name).toBe('急來賓');
+  });
+});
+
+describe('到場紀錄（決定沒投完會不會倒扣）', () => {
+  it('還沒開盤、離第一組上台超過 3 小時：只是先上來填互評，不算到場；3 小時內或開盤後才算', async () => {
+    const joined = async () => (await state()).courses.wed.joined;
+    await me('甲');
+    expect(await joined()).toBe(0);
+    await db.pg.exec(`update lab.event set wed_start = now() + interval '3 hours 1 minute' where id = 1`);
+    await me('甲');
+    expect(await joined()).toBe(0);
+    await db.pg.exec(`update lab.event set wed_start = now() + interval '2 hours 59 minutes' where id = 1`);
+    await me('甲');
+    expect(await joined()).toBe(1);
+    // 開盤後不管幾點都算
+    await db.pg.exec(`update lab.event set wed_start = now() + interval '10 days' where id = 1`);
+    await phase('wed', 'open');
+    await me('乙');
+    expect(await joined()).toBe(2);
+    // 前幾天來填過互評、當天沒來的丙：不倒扣
+    await phase('wed', 'close');
+    expect((await adminResults('wed')).groups.find((g) => g.group === '第3組')?.penalty).toBe(0);
   });
 });
 
@@ -1258,7 +922,7 @@ describe('全面檢查（2026-12-08）', () => {
     // 乙本來就在名單上：不能改成業師
     expect((await call<{ ok: boolean }>('lab_admin_account_save', { pw: PW, entries: [{ name: '乙', role: 'mentor' }] })).ok).toBe(false);
     // 先建業師、再匯入有他的名單
-    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '庚', role: 'mentor' }], apply: true });
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '庚', role: 'mentor', password: 'TNDA' }], apply: true });
     const r = await call<{ applied: boolean }>('lab_admin_roster', {
       pw: PW, apply: true, entries: [...ROSTER, { name: '庚', course: 'wed', group: '第2組' }] });
     expect(r.applied).toBe(true);
@@ -1271,7 +935,7 @@ describe('全面檢查（2026-12-08）', () => {
   });
 
   it('重新匯入名單不會清掉業師、來賓的投資', async () => {
-    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '測試業師', role: 'mentor' }], apply: true });
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '測試業師', role: 'mentor', password: 'TNDA' }], apply: true });
     const m = await call<{ token: string }>('lab_login', { name: '測試業師', password: 'TNDA' });
     await phase('wed', 'open');
     await call('lab_invest', { token: m.token, course: 'wed', grp: '第1組', amount: 30 * W });
