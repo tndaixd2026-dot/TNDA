@@ -1,0 +1,86 @@
+/* 共用頁首與分頁（Home.tsx） */
+.app-head {
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+  padding: max(10px, env(safe-area-inset-top)) var(--gutter-r) 10px var(--gutter-l);
+}
+.app-head-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.app-head-title {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.app-head-title strong {
+  font-size: 17px;
+}
+.app-head-title span {
+  font-size: 13px;
+  color: var(--ink-200);
+}
+.app-tabs {
+  display: flex;
+  gap: 4px;
+}
+.app-tab {
+  position: relative;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--ink-200);
+  font-size: 16px;
+  font-weight: 700;
+}
+.app-tab.on {
+  color: var(--tnda-white);
+  border-bottom-color: var(--tnda-orange);
+}
+.app-tab:hover:not(.on) {
+  color: var(--tnda-white);
+}
+.app-tab-dot {
+  position: absolute;
+  top: 9px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tnda-orange);
+}
+.app-head-phase {
+  margin-left: auto;
+}
+.app-head-who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--ink-200);
+}
+.app-head-name {
+  color: var(--tnda-white);
+  font-weight: 700;
+}
+.app-head-who .link-btn {
+  color: var(--ink-200);
+  min-height: 32px;
+}
+@media (max-width: 560px) {
+  .app-head-row {
+    flex-wrap: wrap;
+  }
+  .app-tabs {
+    order: 3;
+    width: 100%;
+  }
+  .app-tab {
+    flex: 1;
+  }
+}
