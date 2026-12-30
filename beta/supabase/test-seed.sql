@@ -142,10 +142,11 @@ $$;
 create or replace function lab.test_scores(c text, upto int, partial boolean) returns void
 language plpgsql volatile set search_path = '' as $$
 begin
-  insert into lab.score (course, grp, name_key, creative, visual, experience, updated_at)
-  select c, u.g, a.name_key, x.v[1], x.v[2], x.v[3], now() - make_interval(mins => (upto - u.o)::int * 20 + 2)
+  insert into lab.score (course, grp, name_key, creative, visual, experience, creative_at, visual_at, experience_at, updated_at)
+  select c, u.g, a.name_key, x.v[1], x.v[2], x.v[3], w.at, w.at, w.at, w.at
   from unnest(lab.present_order(c)) with ordinality as u(g, o)
   cross join lab.account a
+  cross join lateral (select now() - make_interval(mins => (upto - u.o)::int * 20 + 2) as at) w
   cross join lateral (select array(
     select greatest(50, least(100, (array[95, 85, 85, 85, 75, 75])[1 + get_byte(decode(md5(u.g || a.name_key || i), 'hex'), 0) % 6]
              + get_byte(decode(md5(u.g || i), 'hex'), 1) % 7 - 3)) from generate_series(1, 3) i) as v) x
@@ -278,7 +279,8 @@ begin
   update lab.event
      set peer_open_at = date_trunc('day', now() at time zone 'Asia/Taipei') at time zone 'Asia/Taipei' - interval '2 days',
          peer_close_at = date_trunc('day', now() at time zone 'Asia/Taipei') at time zone 'Asia/Taipei' + interval '6 days',
-         break_at = null, end_at = null, official_at = null, test_mode = true
+         -- 互評期間還在彩排；其他情境都是活動當天，正式評分已經開始
+         break_at = null, end_at = null, official_at = case when scene <> 'peer' then wed_start - interval '10 minutes' end, test_mode = true
    where id = 1;
   perform lab.bump();
 end

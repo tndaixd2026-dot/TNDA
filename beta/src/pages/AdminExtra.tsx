@@ -3,7 +3,6 @@ import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
   adoptedPeer,
-  COURSE_GRADE_LABEL,
   courseRoster,
   exportFileName,
   exportGaps,
@@ -16,14 +15,14 @@ import {
   toTaipeiInput,
   type GradeEntry,
 } from '../../shared/export.ts';
-import { COURSE_CSV_LABEL, nameKey, splitGroupLabel } from '../../shared/roster.ts';
+import { nameKey, splitGroupLabel } from '../../shared/roster.ts';
 import { MATERIAL_LABEL, taipeiDateTime, taipeiTime, type AdminMaterials, type EventInfo, type ExportData, type Material, type MaterialKind } from '../../shared/score.ts';
-import { COURSE_IDS, courseLabel, type CourseId } from '../../shared/types.ts';
+import { COURSE_IDS, COURSE_SHORT, courseLabel, type CourseId } from '../../shared/types.ts';
 import { buildXlsx, XLSX_MIME } from '../../shared/xlsx.ts';
 import { rpc, storageGet, storageSet } from '../api.ts';
 import { Card, Eyebrow } from '../ui/common.tsx';
 import type { AdminCtx } from './AdminLive.tsx';
-import { downloadBlob } from './AdminPrep.tsx';
+import { PrepTitle, downloadBlob } from './AdminPrep.tsx';
 
 const message = (err: unknown) => (err instanceof Error ? err.message : '發生錯誤，請再試一次');
 
@@ -46,7 +45,7 @@ function CourseSeg({ value, onChange, label }: { value: CourseId; onChange: (c: 
     <div class="xt-seg" role="group" aria-label={label}>
       {COURSE_IDS.map((c) => (
         <button key={c} type="button" class={`seg${c === value ? ' seg-on' : ''}`} aria-pressed={c === value} onClick={() => onChange(c)}>
-          {COURSE_CSV_LABEL[c]} {COURSE_GRADE_LABEL[c]}
+          {courseLabel(c)}
         </button>
       ))}
     </div>
@@ -58,8 +57,8 @@ function CourseSeg({ value, onChange, label }: { value: CourseId; onChange: (c: 
 type SceneId = 'peer' | 'live' | 'dark' | 'award';
 const SCENES: { id: SceneId; label: string; hint: string }[] = [
   { id: 'peer', label: '互評期間', hint: '還沒開盤，學生可以填互評' },
-  { id: 'live', label: '提報現場', hint: '週三報告到一半' },
-  { id: 'dark', label: '暗盤倒數', hint: '週三全部報完，最後倒數中' },
+  { id: 'live', label: '提報現場', hint: 'VSAI 報告到一半' },
+  { id: 'dark', label: '暗盤倒數', hint: 'VSAI 全部報完，最後倒數中' },
   { id: 'award', label: '準備頒獎', hint: '兩場封盤，等你確認得獎組' },
 ];
 const BAR_KEY = 'lab.admin.testbar';
@@ -186,7 +185,7 @@ function itemError(m: Omit<Material, 'id'>): string | null {
 }
 
 /** 各組資料：業師評分時點開組別會看到（事前準備分頁） */
-export function MaterialsCard({ ctx }: { ctx: AdminCtx }) {
+export function MaterialsCard({ ctx, onLoaded }: { ctx: AdminCtx; /** 讀到或存好時告訴檢查清單 */ onLoaded?: (m: AdminMaterials) => void }) {
   const { pw, ov, notify, ask } = ctx;
   const [course, setCourse] = useState<CourseId>(ov.active);
   const [picked, setPicked] = useState<Partial<Record<CourseId, string>>>({});
@@ -206,6 +205,9 @@ export function MaterialsCard({ ctx }: { ctx: AdminCtx }) {
       return next;
     });
 
+  useEffect(() => {
+    if (saved) onLoaded?.(saved);
+  }, [saved, onLoaded]);
   const load = useCallback(async () => {
     try {
       setSaved(await rpc<AdminMaterials>('lab_admin_materials', { pw }));
@@ -292,7 +294,7 @@ export function MaterialsCard({ ctx }: { ctx: AdminCtx }) {
       setSaved(await rpc<AdminMaterials>('lab_admin_material_save', { pw, course, grp: group, items: body }));
       // 儲存途中又改了：新的內容留著，繼續顯示「還沒儲存」
       setDrafts((d) => (d[key] === sent ? drop(d, key) : d));
-      notify(`${COURSE_CSV_LABEL[course]}${splitGroupLabel(group).short}的資料已儲存`);
+      notify(`${COURSE_SHORT[course]}${splitGroupLabel(group).short}的資料已儲存`);
     } catch (err) {
       notify(message(err), 'error');
     } finally {
@@ -302,9 +304,7 @@ export function MaterialsCard({ ctx }: { ctx: AdminCtx }) {
 
   return (
     <Card id="prep-materials" class="xt">
-      <h2 class="card-title">
-        <Eyebrow>各組資料</Eyebrow>
-      </h2>
+      <PrepTitle id="prep-materials" />
       <p class="muted">業師評分時點開組別就會看到：簡報、作品、過去作業的連結，和之前給過的回饋</p>
       <CourseSeg value={course} onChange={setCourse} label="課堂" />
       {error && (
@@ -369,7 +369,7 @@ export function MaterialsCard({ ctx }: { ctx: AdminCtx }) {
               )}
             </div>
             <p class="xt-note" role="status">
-              {unsaved.length > 0 && `還沒儲存：${unsaved.map(({ c, g }) => `${COURSE_CSV_LABEL[c]}${splitGroupLabel(g).short}`).join('、')}`}
+              {unsaved.length > 0 && `還沒儲存：${unsaved.map(({ c, g }) => `${COURSE_SHORT[c]}${splitGroupLabel(g).short}`).join('、')}`}
             </p>
           </div>
         </div>
@@ -511,9 +511,9 @@ export function EventCard({ ctx }: { ctx: AdminCtx }) {
     if (t[k] === undefined) errors[k] = '時間格式不對';
     else if (t[k] === null && k !== 'breakAt' && k !== 'endAt') errors[k] = '要填時間';
   }
-  if (t.wedStart && t.thuStart && t.thuStart <= t.wedStart) errors.thuStart = '要晚於週三開始';
-  if (t.wedStart && t.breakAt && t.breakAt <= t.wedStart) errors.breakAt = '要晚於週三開始';
-  if (t.thuStart && t.endAt && t.endAt <= t.thuStart) errors.endAt = '要晚於週四開始';
+  if (t.wedStart && t.thuStart && t.thuStart <= t.wedStart) errors.thuStart = '要晚於 VSAI 開始';
+  if (t.wedStart && t.breakAt && t.breakAt <= t.wedStart) errors.breakAt = '要晚於 VSAI 開始';
+  if (t.thuStart && t.endAt && t.endAt <= t.thuStart) errors.endAt = '要晚於跨域開始';
   if (t.peerOpenAt && t.peerCloseAt && t.peerCloseAt <= t.peerOpenAt) errors.peerCloseAt = '要晚於開放時間';
   const valid = Object.keys(errors).length === 0;
 
@@ -568,15 +568,13 @@ export function EventCard({ ctx }: { ctx: AdminCtx }) {
 
   return (
     <Card id="prep-event" class="xt">
-      <h2 class="card-title">
-        <Eyebrow>當天時間與互評期間</Eyebrow>
-      </h2>
+      <PrepTitle id="prep-event" note="與互評期間" />
       <p class="muted">全部都是台灣時間，每組 {ev.slotMin} 分鐘。畫面上方的倒數、學生能不能填互評都照這裡</p>
       <form onSubmit={save}>
         <div class="ev-grid">
-          {field('wedStart', '週三第一組開始')}
+          {field('wedStart', 'VSAI（週三）第一組開始')}
           {field('breakAt', '中場休息', autoHelp('breakAt'))}
-          {field('thuStart', '週四第一組開始')}
+          {field('thuStart', '跨域（週四）第一組開始')}
           {field('endAt', '最後一組結束', autoHelp('endAt'))}
           {field('peerOpenAt', '互評開放')}
           {field('peerCloseAt', '互評截止', <span class="muted">到了這個時間就不能再填</span>)}
@@ -647,7 +645,7 @@ export function ExportCard({ ctx }: { ctx: AdminCtx }) {
       try {
         const name = exportFileName(d.at);
         await downloadBlob(new Blob([buildXlsx(exportSheets(d, ov.roster)) as BlobPart], { type: XLSX_MIME }), name);
-        notify(`已下載 ${name}`);
+        notify(`Excel 做好了：${name}`);
       } catch (err) {
         notify(message(err), 'error');
       }
@@ -704,9 +702,7 @@ function GapList({ c, data, ctx }: { c: CourseId; data: ExportData; ctx: AdminCt
   return (
     <div class="ex-course">
       <div class="ex-course-head">
-        <strong>
-          {COURSE_CSV_LABEL[c]} {COURSE_GRADE_LABEL[c]}
-        </strong>
+        <strong>{courseLabel(c)}</strong>
         <span>
           總分算好 {done}／{list.length} 位
         </span>

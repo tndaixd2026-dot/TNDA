@@ -2,7 +2,7 @@
 // 和 server/db.ts 一樣執行 supabase/*.sql，並模仿 Supabase 的 PostgREST：
 // 每個請求一個交易、切成 anon 角色、帶上 request.headers，逾時也和 Supabase 的 anon 一樣是 3 秒。
 import pg from 'pg';
-import { buildCall, RpcError, SCHEMA_SQL, SIGNATURE_SQL, TEST_SEED_SQL, type RpcContext, type RpcDb, type Signature, type SignatureRow } from './db.ts';
+import { buildCall, headersFor, RpcError, SCHEMA_SQL, SIGNATURE_SQL, TEST_SEED_SQL, type RpcContext, type RpcDb, type Signature, type SignatureRow } from './db.ts';
 
 export interface PgOptions {
   url: string;
@@ -60,7 +60,7 @@ export async function openPg(opts: PgOptions): Promise<RpcDb & { pool: pg.Pool }
 
   async function rpc(fn: string, body: unknown, ctx: RpcContext = {}): Promise<unknown> {
     const { sql, values } = buildCall(signatures, fn, body);
-    const headers = pg.escapeLiteral(JSON.stringify(ctx.ip ? { 'x-forwarded-for': ctx.ip } : {}));
+    const headers = pg.escapeLiteral(headersFor(ctx));
     const conn = await pool.connect();
     let broken = false;
     try {

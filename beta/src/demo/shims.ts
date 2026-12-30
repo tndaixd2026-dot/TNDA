@@ -8,22 +8,42 @@ const PREFIX = 'tnda-demo:';
 type Listener = (key: string | null) => void;
 const listeners = new Set<Listener>();
 
+/** 每個分頁各自記住的：一個分頁是學生、另一個是業師，重新整理後還是各自的身分。新開的分頁接著最近一次的身分 */
+const PER_TAB = ['lab.token'];
+const TAB_PREFIX = `${PREFIX}tab:`;
+
+function realStorage(kind: 'localStorage' | 'sessionStorage'): Storage | null {
+  try {
+    return window[kind];
+  } catch {
+    return null;
+  }
+}
+const session = realStorage('sessionStorage');
+
 function makeStorage(kind: 'localStorage' | 'sessionStorage'): Storage {
   const mem = new Map<string, string>();
-  let real: Storage | null = null;
+  const perTab = kind === 'localStorage' ? PER_TAB : [];
+  let real = realStorage(kind);
   try {
-    real = window[kind];
-    for (let i = 0; i < real.length; i++) {
+    for (let i = 0; real && i < real.length; i++) {
       const k = real.key(i)!;
       if (k.startsWith(PREFIX)) mem.set(k.slice(PREFIX.length), real.getItem(k) ?? '');
+    }
+    for (const k of perTab) {
+      // 空字串＝在這個分頁登出過
+      const v = session?.getItem(TAB_PREFIX + k);
+      if (v) mem.set(k, v);
+      else if (v === '') mem.delete(k);
     }
   } catch {
     real = null;
   }
   const tell = (key: string | null) => listeners.forEach((fn) => fn(key));
-  const attempt = (job: (s: Storage) => void) => {
+  const attempt = (job: (s: Storage) => void, key: string, value: string) => {
     try {
       if (real) job(real);
+      if (perTab.includes(key)) session?.setItem(TAB_PREFIX + key, value);
     } catch {
       // 寫不進去：只留在記憶體
     }
@@ -36,16 +56,16 @@ function makeStorage(kind: 'localStorage' | 'sessionStorage'): Storage {
     getItem: (k) => mem.get(String(k)) ?? null,
     setItem(k, v) {
       mem.set(String(k), String(v));
-      attempt((s) => s.setItem(PREFIX + k, String(v)));
+      attempt((s) => s.setItem(PREFIX + k, String(v)), String(k), String(v));
       tell(String(k));
     },
     removeItem(k) {
       mem.delete(String(k));
-      attempt((s) => s.removeItem(PREFIX + k));
+      attempt((s) => s.removeItem(PREFIX + k), String(k), '');
       tell(String(k));
     },
     clear() {
-      for (const k of [...mem.keys()]) attempt((s) => s.removeItem(PREFIX + k));
+      for (const k of [...mem.keys()]) attempt((s) => s.removeItem(PREFIX + k), k, '');
       mem.clear();
       tell(null);
     },
@@ -155,28 +175,49 @@ URL.revokeObjectURL = (url: string) => {
   revokeUrl(url);
 };
 
-const passThrough = new WeakSet<HTMLAnchorElement>();
-async function saveFile(link: HTMLAnchorElement, blob: Blob) {
-  const { href, download } = link;
+/** 沒有存成的原因。頁面有等結果就自己顯示；沒有等的（void downloadBlob(…)）由下面的 unhandledrejection 顯示 */
+class SaveError extends Error {}
+window.addEventListener('unhandledrejection', (e) => {
+  if (!(e.reason instanceof SaveError)) return;
+  e.preventDefault();
+  notice?.(e.reason.message);
+});
+
+/** 頁面的 downloadBlob()（建置時接過來，見 vite-plugin.ts）：真的存好才算完成，沒存成就丟出原因 */
+export async function saveBlob(blob: Blob, filename: string): Promise<void> {
   const api = await Promise.race([downloads ?? Promise.resolve(null), new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
   if (!api) {
-    // 平台沒有下載功能（或不是放在平台上）：照瀏覽器原本的方式
+    // 嵌在別的頁面裡時，瀏覽器會擋掉下載，而且不會告訴我們
+    if (window.parent !== window) throw new SaveError('這個預覽版不能存檔，正式網站才可以下載');
     const a = document.createElement('a');
-    a.href = blobs.has(href) ? href : createUrl(blob);
-    a.download = download;
+    const url = createUrl(blob);
+    a.href = url;
+    a.download = filename;
     passThrough.add(a);
     document.body.appendChild(a);
     a.click();
     a.remove();
+    setTimeout(() => revokeUrl(url), 10_000);
     return;
   }
   try {
-    await api.save({ filename: download || 'file', data: blob });
+    await api.save({ filename: filename || 'file', data: blob });
   } catch (err) {
     const code = (err as { code?: string } | null)?.code;
-    if (code === 'declined') return;
-    notice?.(code === 'rate_limited' ? '上一個檔案還沒存完，等一下再試' : '這裡不能存檔，請用電腦的瀏覽器打開再試');
+    if (code === 'declined') throw new SaveError('已取消，沒有存檔');
+    throw new SaveError(code === 'rate_limited' ? '上一個檔案還沒存完，等一下再試' : '這裡不能存檔，請用電腦的瀏覽器打開再試');
   }
+}
+const passThrough = new WeakSet<HTMLAnchorElement>();
+
+// 預覽版裡螢幕常亮一定被擋：不去要，免得主控台一直跳錯誤（後台的「螢幕可能會休眠」在 demo.css 藏起來）
+try {
+  const policy = (document as { featurePolicy?: { allowsFeature(name: string): boolean } }).featurePolicy;
+  if ('wakeLock' in navigator && policy && !policy.allowsFeature('screen-wake-lock')) {
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: () => new Promise(() => undefined) } });
+  }
+} catch {
+  // 換不掉就算了
 }
 
 // ---------- 連結 ----------
@@ -209,7 +250,7 @@ document.addEventListener(
       const blob = blobs.get(link.href);
       if (!blob) return;
       e.preventDefault();
-      void saveFile(link, blob);
+      void saveBlob(blob, link.download);
       return;
     }
     if (/^#./.test(href)) {

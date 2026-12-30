@@ -44,6 +44,9 @@ describe('測試情境', () => {
       expect([s, pub.courses.wed.phase, pub.courses.thu.phase]).toEqual([s, ...phases!]);
       expect((await call<MeState & Err>('lab_me', { token: student })).error).toBeUndefined();
       expect((await call<JudgeState & Err>('lab_judge', { token: mentor })).error).toBeUndefined();
+      // 互評期間還在彩排；活動當天的情境都已經開始正式評分
+      const { officialAt, rehearsal } = await scoring();
+      expect([s, officialAt === null, rehearsal]).toEqual([s, s === 'peer', 0]);
       // 每種情境都能試互評
       const p = await call<PeerState>('lab_peer', { token: student });
       expect(p.courses.map((c) => [c.course, c.canEdit, c.submitted])).toEqual([['wed', true, null], ['thu', true, null]]);

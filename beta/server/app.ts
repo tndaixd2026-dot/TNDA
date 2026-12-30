@@ -51,6 +51,14 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
+/** 呼叫者的 IP。只有同一台電腦上的反向代理（通道、壓力測試）帶來的 x-forwarded-for 才算數，其他人自己填的不採用 */
+function clientIp(req: IncomingMessage): string | undefined {
+  const peer = req.socket.remoteAddress;
+  const forwarded = req.headers['x-forwarded-for'];
+  const last = (Array.isArray(forwarded) ? forwarded.join(',') : (forwarded ?? '')).split(',').pop()!.trim();
+  return last && /^(::1|(::ffff:)?127\.)/.test(peer ?? '') ? last : peer;
+}
+
 export function createApp(db: RpcDb, opts: AppOptions): Server {
   function serveStatic(res: ServerResponse, pathname: string, head: boolean) {
     const dir = opts.staticDir;
@@ -113,9 +121,7 @@ export function createApp(db: RpcDb, opts: AppOptions): Server {
         return;
       }
       const body = await readBody(req);
-      const forwarded = req.headers['x-forwarded-for'];
-      const ip = (Array.isArray(forwarded) ? forwarded.join(',') : forwarded) || req.socket.remoteAddress;
-      sendJson(res, 200, await db.rpc(rpc[1], body, { ip }));
+      sendJson(res, 200, await db.rpc(rpc[1], body, { ip: clientIp(req) }));
       return;
     }
     if (method !== 'GET' && method !== 'HEAD') {

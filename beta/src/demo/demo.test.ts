@@ -1,9 +1,13 @@
 // 示範版：瀏覽器裡的後端（core.ts）和跨裝置同步（sync.ts）。兩台「裝置」各有自己的 PGlite，共用一個假的文件庫。
+import { gzipSync } from 'node:zlib';
 import { PGlite } from '@electric-sql/pglite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fromBase64, unboxWasm } from './assets.ts';
 import { openCore, type Core, type CoreInit } from './core.ts';
 import { createFakeStore } from './fake-db.ts';
-import { createSync, type SyncState } from './sync.ts';
+import { inflateGzip } from './inflate.ts';
+import { createSync, STALE_MS, type SyncState } from './sync.ts';
+import { wasmBox } from './vite-plugin.ts';
 
 type J = Record<string, any>;
 // 每台「裝置」都要開一個資料庫，電腦忙的時候會慢一點
@@ -18,18 +22,18 @@ afterEach(async () => {
 });
 
 let n = 0;
-async function device(opts: { scene?: string; saved?: CoreInit['saved']; state?: SyncState | null } = {}) {
+async function device(opts: { scene?: string; saved?: CoreInit['saved']; restart?: string; state?: SyncState | null; now?: () => number } = {}) {
   const pg = new PGlite();
   await pg.waitReady;
   const dev = ++n;
-  const core: Core = await openCore(pg, { dev, scene: opts.scene ?? 'live', saved: opts.saved ?? null });
+  const core: Core = await openCore(pg, { dev, scene: opts.scene ?? 'live', saved: opts.saved ?? null, restart: opts.restart });
   let replaced = 0;
-  const sync = createSync({ engine: core, schema: core.schema, dev: `d${dev}`, state: opts.state, flushMs: 10, onReplaced: () => replaced++ });
+  const sync = createSync({ engine: core, schema: core.schema, dev: `d${dev}`, state: opts.state, now: opts.now, flushMs: 10, onReplaced: () => replaced++ });
   opened.push({ pg, stop: sync.stop });
   // 和 engine.ts 的 demoFetch 一樣的接法
   async function call(fn: string, args: J = {}): Promise<J> {
     const res = await core.rpc(fn, args);
-    if (res.reset) sync.startRound();
+    if (res.reset) sync.startRound(String(args.scene));
     else if (res.dirty) void sync.local();
     return JSON.parse(res.body) as J;
   }
@@ -53,7 +57,7 @@ async function device(opts: { scene?: string; saved?: CoreInit['saved']; state?:
 }
 type Device = Awaited<ReturnType<typeof device>>;
 
-async function until(check: () => Promise<boolean> | boolean, what: string, ms = 8000) {
+async function until(check: () => Promise<boolean> | boolean, what: string, ms = 30_000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (await check()) return;
@@ -72,7 +76,8 @@ const orderOf = async (d: Device, c: 'wed' | 'thu' = 'wed') => (await d.call('la
 const total = async (d: Device, grp: string) =>
   ((await d.call('lab_state')).courses.wed.groups as J[]).find((g) => g.id === grp)!.total as number;
 
-describe('瀏覽器裡的後端', () => {
+// 每個裝置都要開一個 PGlite：機器忙的時候會慢好幾倍
+describe('瀏覽器裡的後端', { timeout: 90_000 }, () => {
   it('錯誤和 PostgREST 一樣：沒有這個函式、多的參數是 404；規則的錯誤是 200＋error', async () => {
     const d = await device();
     expect((await d.core.rpc('lab_nothing', {})).status).toBe(404);
@@ -120,9 +125,49 @@ describe('瀏覽器裡的後端', () => {
     const c = await device({ saved: { schema: 'old', tables } });
     expect(c.core.restored).toBe(false);
   });
+
+  it('放太久再打開：同一個情境重新開始，登入還在，台上那組的時間重新算', async () => {
+    const a = await device();
+    const token = await a.login('業師A', 'A1234');
+    const grp = (await orderOf(a))[2];
+    await a.call('lab_judge_save', { token, course: 'wed', grp, item: 'creative', value: 88 });
+    // 上台時間退回三小時前
+    await a.pg.exec(`update lab.course set presenting_at = presenting_at - interval '3 hours' where presenting_at is not null`);
+    const tables = JSON.parse(JSON.stringify(await a.core.dump(true)));
+    const b = await device({ saved: { schema: a.core.schema, tables }, restart: 'live' });
+    expect(b.core.restored).toBe(true);
+    const s = await b.call('lab_state');
+    expect(s.now - s.courses.wed.presenting.startedAt).toBeLessThan(10 * 60_000);
+    const me = await b.call('lab_judge', { token });
+    expect(me).not.toHaveProperty('error');
+    expect(me.courses.wed.scores[grp]?.creative ?? null).toBeNull();
+    // 重新開始是這台自己的事，不算有人改過資料
+    expect(await b.core.drain()).toEqual([]);
+  });
 });
 
-describe('跨裝置同步', () => {
+describe('下載的檔案', () => {
+  const text = Buffer.from('這個殼以！'.repeat(20_000) + Array.from({ length: 50_000 }, (_, i) => (i * 7919) % 977).join(','));
+  it('自己寫的解壓縮和 zlib 一樣（舊的 iPhone 用）', () => {
+    for (const level of [0, 1, 9]) {
+      for (const src of [text, Buffer.from('a'), Buffer.alloc(0)]) {
+        expect(Buffer.compare(Buffer.from(inflateGzip(gzipSync(src, { level }), src.length)), src)).toBe(0);
+      }
+    }
+  });
+  it('包成 .wasm 再取出來是同一份，而且是合法的 .wasm', () => {
+    for (const n of [0, 100, 5000, text.length]) {
+      const box = wasmBox(text.subarray(0, n));
+      expect(WebAssembly.validate(new Uint8Array(box))).toBe(true);
+      expect(Buffer.compare(Buffer.from(unboxWasm(box)), text.subarray(0, n))).toBe(0);
+    }
+    for (const n of [1, 2, 3, 200_000]) {
+      expect(Buffer.compare(Buffer.from(fromBase64(Buffer.from(text.subarray(0, n).toString('base64')))), text.subarray(0, n))).toBe(0);
+    }
+  });
+});
+
+describe('跨裝置同步', { timeout: 90_000 }, () => {
   async function pair() {
     const store = createFakeStore();
     const [a, b] = [await device(), await device()];
@@ -253,6 +298,37 @@ describe('跨裝置同步', () => {
     await b.call('lab_admin_test_scene', { pw: PW, scene: 'peer' });
     await until(async () => (await a.call('lab_state')).courses.thu.phase === 'pending', 'A 換回互評情境');
     await converged(a, b);
+  });
+
+  it('別台裝置放了很久的那一輪不接；最近有人在用的才接', async () => {
+    const store = createFakeStore();
+    const a = await device();
+    a.sync.connect(store.client().db);
+    await a.call('lab_admin_test_scene', { pw: PW, scene: 'award' });
+    await until(() => [...store.docs.keys()].some((k) => k.endsWith('/a/now') || /demo\/[^/]+$/.test(k)), 'A 推出去');
+    a.sync.stop();
+    // 十分鐘後打開：跟著 A
+    const b = await device({ now: () => Date.now() + STALE_MS / 2 });
+    b.sync.connect(store.client().db);
+    await b.sync.settled;
+    expect(b.sync.adopted()).toBe(true);
+    expect(b.sync.scene()).toBe('award');
+    b.sync.stop();
+    // 隔天打開：自己的新情境，而且操作後別人跟著這一份
+    const late = () => Date.now() + 10 * STALE_MS;
+    const c = await device({ now: late });
+    c.sync.connect(store.client().db);
+    await c.sync.settled;
+    expect(c.sync.adopted()).toBe(false);
+    expect(c.replaced()).toBe(0);
+    expect((await c.call('lab_state')).courses.wed.phase).toBe('open');
+    const grp = (await orderOf(c))[2];
+    await c.call('lab_invest', { token: await c.login('王小明', '0101'), course: 'wed', grp, amount: 300000 });
+    const d = await device({ now: late });
+    d.sync.connect(store.client().db);
+    await until(() => d.sync.adopted(), 'D 跟著 C');
+    await converged(c, d);
+    expect(d.sync.scene()).toBe('live');
   });
 
   it('斷線時照樣能用，恢復後補送；重新打開後接著同步', async () => {

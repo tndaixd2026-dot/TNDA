@@ -8,9 +8,19 @@ import type { DemoFile } from './assets.ts';
 
 type Enc = DemoFile['enc'];
 
-/** 讀出 PGlite 的三個檔案，依 enc 轉好格式；檔名帶內容雜湊，瀏覽器可以放心快取。
- *  dataAsWasm：內容不變，只把 pglite.data 取名成 .wasm（發佈的地方收 .wasm、不收 .data 時用） */
-export function demoFiles(root: string, enc: Enc, dataAsWasm = false) {
+/** 把任意內容包成合法的 .wasm：空的模組＋一個自訂區段，內容放在區段裡（取出見 assets.ts 的 unboxWasm） */
+export function wasmBox(body: Buffer): Buffer {
+  const name = Buffer.from('demo');
+  const len: number[] = [];
+  for (let n = 1 + name.length + body.length; ; n >>>= 7) {
+    len.push(n > 127 ? (n & 127) | 128 : n);
+    if (n <= 127) break;
+  }
+  return Buffer.concat([Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 0, ...len, name.length]), name, body]);
+}
+
+/** 讀出 PGlite 的三個檔案，依 enc 轉好格式；檔名帶內容雜湊，下載過就不用再下載 */
+export function demoFiles(root: string, enc: Enc) {
   const dist = join(root, 'node_modules/@electric-sql/pglite/dist');
   return (
     [
@@ -20,11 +30,12 @@ export function demoFiles(root: string, enc: Enc, dataAsWasm = false) {
     ] as const
   ).map(([key, name]) => {
     const raw = readFileSync(join(dist, name));
-    const body = enc === 'raw' ? raw : Buffer.from((enc === 'gzip' ? gzipSync(raw, { level: 9 }) : raw).toString('base64'), 'latin1');
+    const small = enc === 'raw' ? raw : gzipSync(raw, { level: 9 });
+    const body = enc === 'raw' ? raw : enc === 'text' ? Buffer.from(small.toString('base64'), 'latin1') : wasmBox(small);
     const tag = createHash('sha256').update(body).digest('hex').slice(0, 8);
     const [base, ext] = name.split('.');
-    const url = enc === 'raw' ? dataAsWasm && ext === 'data' ? `assets/${base}-data-${tag}.wasm` : `assets/${base}-${tag}.${ext}` : `assets/${base}-${ext}-${enc}-${tag}.txt`;
-    return { key, body, file: { url, size: body.length, enc } satisfies DemoFile };
+    const url = enc === 'raw' ? `assets/${base}-${tag}.${ext}` : `assets/${base}-${ext}-${tag}.${enc === 'text' ? 'txt' : 'wasm'}`;
+    return { key, body, file: { url, size: body.length, raw: raw.length, enc } satisfies DemoFile };
   });
 }
 
@@ -50,16 +61,16 @@ const FONTS =
   'https://fonts.googleapis.com/css2?family=Archivo:wght@400..900&family=Michroma&family=Noto+Sans+TC:wght@300..900&family=Silkscreen&display=swap';
 
 /** 把 PGlite 的檔案放進輸出；字型改用 Google Fonts（省下一百多個檔案） */
-export function demoAssets(files: ReturnType<typeof demoFiles>, localFonts: boolean, publicUrl: string): Plugin {
+export function demoAssets(files: ReturnType<typeof demoFiles>, localFonts: boolean): Plugin {
   return {
     name: 'demo-assets',
     enforce: 'pre',
     transform(code, id) {
-      if (publicUrl && /src\/pages\/Screen\.tsx$/.test(id)) {
-        // 大螢幕的 QR code：頁面在沙盒裡不知道自己公開的網址，要在建置時給（DEMO_URL）
-        const next = code.replace(/new URL\('\.\.\/', `\$\{location\.origin\}\$\{location\.pathname\}`\)\.href/, () => JSON.stringify(publicUrl));
-        if (next === code) this.error('Screen.tsx 的 joinUrl 寫法變了，DEMO_URL 沒有套用到');
-        return { code: next, map: null };
+      if (/src\/pages\/AdminPrep\.tsx$/.test(id)) {
+        // 下載改走平台的功能，真的存好才回報（見 shims.ts 的 saveBlob）
+        const next = code.replace(/(export async function downloadBlob\((\w+): Blob, (\w+): string\)[^{]*\{)/, (_, head, blob, name) => `${head}\n  if (blob) return saveBlob(${blob}, ${name});`);
+        if (next === code) this.error('AdminPrep.tsx 的 downloadBlob 寫法變了，示範版的下載沒有接上');
+        return { code: `import { saveBlob } from '../demo/shims.ts';\n${next}`, map: null };
       }
       if (localFonts || !/src\/styles\.css($|\?)/.test(id)) return null;
       return { code: code.replace(/@import\s+['"][^'"]*brand\/fonts\.css['"];?/, ''), map: null };

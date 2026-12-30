@@ -30,24 +30,19 @@ export function Sparkle({
   );
 }
 
-/** 舊式作業系統的視窗標題列：像素字標題＋三個方塊按鈕（裝飾用）。 */
+/** 舊式作業系統的視窗標題列：像素字標題（裝飾用，不畫按鈕，免得有人去按）。 */
 export function WinBar({ title, tone = 'black' }: { title: string; tone?: 'black' | 'orange' | 'white' }) {
   return (
     <div class={`win-bar win-bar-${tone}`} aria-hidden="true">
       <span class="win-title">{title}</span>
-      <span class="win-btns">
-        <i>_</i>
-        <i class="win-max" />
-        <i>×</i>
-      </span>
     </div>
   );
 }
 
-/** 跑馬燈：內容重複兩次，無縫循環。 */
+/** 跑馬燈：內容重複兩次，無縫循環。裡面的字畫面上都有，報讀軟體跳過。 */
 export function Ticker({ items, speed = 90, class: cls }: { items: ComponentChildren[]; speed?: number; class?: string }) {
-  const row = (hidden: boolean) => (
-    <span class="ticker-run" aria-hidden={hidden ? 'true' : undefined}>
+  const row = () => (
+    <span class="ticker-run">
       {items.map((it, i) => (
         <span class="ticker-item" key={i}>
           {it}
@@ -59,10 +54,10 @@ export function Ticker({ items, speed = 90, class: cls }: { items: ComponentChil
   // 速度以「每個項目的秒數」換算，項目多就跑久一點
   const seconds = Math.max(18, (items.length * 600) / speed);
   return (
-    <div class={`ticker${cls ? ` ${cls}` : ''}`}>
+    <div class={`ticker${cls ? ` ${cls}` : ''}`} aria-hidden="true">
       <div class="ticker-track" style={{ animationDuration: `${seconds}s` }}>
-        {row(false)}
-        {row(true)}
+        {row()}
+        {row()}
       </div>
     </div>
   );

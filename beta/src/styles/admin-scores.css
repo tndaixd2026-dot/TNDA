@@ -2,7 +2,7 @@
    助教後台：③ 業師評分（ads-）、④ 學生互評（adp-）、業師名單（adj-）
    ===================================================================== */
 
-/* 頁首撐滿，內容置中（和其他分頁相同的做法） */
+/* 頁首撐滿，內容置中（和其他分頁相同的做法）。頁首本身的樣式在 admin-extra.css */
 .admin.admin-tab-scores,
 .admin.admin-tab-peers {
   max-width: none;
@@ -14,28 +14,6 @@
   margin-right: auto;
 }
 
-/* 手機：五個分頁擠在一行會超出畫面，改成上面編號、下面名稱；頁首不固定，留給內容 */
-@media (max-width: 640px) {
-  .admin-tabs {
-    gap: 2px;
-  }
-  .admin-tab {
-    flex: 1 1 0;
-    flex-direction: column;
-    justify-content: center;
-    gap: 0;
-    min-width: 0;
-    padding: 4px 0;
-    font-size: 14px;
-    line-height: 1.3;
-    white-space: nowrap;
-  }
-}
-@media (max-width: 359px) {
-  .admin-tab {
-    font-size: 13px;
-  }
-}
 /* 手機看「當天現場」：大字和倒數會換行，不把畫面撐寬 */
 @media (max-width: 1100px) {
   .live {
@@ -63,17 +41,23 @@
   .now-dark .now-clock {
     font-size: 3.6rem;
   }
+  /* 時段列：三段一樣寬、只寫名稱，字才放得下 */
+  .now-track li {
+    flex: 1 1 0 !important; /* 蓋掉照分鐘數分配的寬度 */
+    min-width: 44px;
+  }
+  .now-min {
+    display: none;
+  }
   .now-seg {
+    width: 100%;
     padding: 4px;
-    font-size: 0.78rem;
+    font-size: 0.95rem;
+    text-align: center;
   }
-}
-@media (max-width: 640px), (max-height: 500px) {
-  .admin-header {
-    position: static;
-  }
-  .offline-banner {
-    top: 0;
+  .now-jump.armed .arm-text {
+    font-size: 0.85rem;
+    letter-spacing: 0;
   }
 }
 
@@ -321,7 +305,10 @@
   font-weight: 900;
 }
 .ads-scroll {
+  position: relative;
   overflow-x: auto;
+  /* 用 Tab 走分數時，不要躲在固定的組別欄後面 */
+  scroll-padding-left: 240px;
   -webkit-overflow-scrolling: touch;
 }
 .ads-table {
@@ -435,16 +422,16 @@
   border-color: var(--tnda-black);
   color: var(--tnda-white);
 }
-/* 還沒輪到、正在台上：橘字提示；該評完了還沒評：整格橘色；整堂還沒開始：灰字 */
+/* 還沒上台、正在台上：灰字，不用催；該評完了還沒評：整格橘色 */
 .ads-none,
 .ads-part {
   font-size: 15px;
-  font-weight: 700;
-  color: var(--orange-700);
-}
-.ads-idle .ads-none {
   font-weight: 500;
   color: var(--ink-500);
+}
+.ads-part {
+  font-weight: 700;
+  color: var(--ink-700);
 }
 .ads-due {
   background: var(--tnda-orange);
@@ -678,6 +665,9 @@
 }
 
 /* 開始正式評分 */
+.ads-ready {
+  margin-bottom: 28px;
+}
 .ads-start {
   display: flex;
   flex-wrap: wrap;
@@ -692,6 +682,16 @@
   flex: 1 1 320px;
   display: grid;
   gap: 2px;
+}
+/* 還有彩排留下的分數：一定要看到 */
+.ads-start-todo {
+  border: var(--border-bold) solid var(--tnda-orange);
+  background: var(--orange-100);
+}
+.live-main > .ads-start,
+.card > .ads-start,
+.card > .ads-started {
+  margin-bottom: 0;
 }
 .ads-started {
   margin: 0 0 20px;
@@ -780,11 +780,8 @@
   align-items: center;
   gap: 0 18px;
   min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
 }
-.adj-ticks legend {
+.adj-ticks-title {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -860,9 +857,9 @@
 .adj-add-grid .adj-field {
   flex: 1 1 200px;
 }
-.adj-add .adj-ticks legend {
+.adj-add .adj-ticks-title {
   position: static;
-  width: auto;
+  width: 100%;
   height: auto;
   overflow: visible;
   clip: auto;
@@ -957,7 +954,7 @@
 .adp-cols {
   /* 名單很長：欄名跟著頁首固定 */
   position: sticky;
-  top: 76px;
+  top: var(--admin-head);
   z-index: 5;
   background: var(--tnda-white);
   padding: 8px 0;
@@ -1000,6 +997,10 @@
 }
 .adp-students > li {
   border-bottom: 1px solid var(--ink-300);
+}
+.adp-students button,
+.adp-students input {
+  scroll-margin-top: 48px;
 }
 .adp-students > li.adp-open {
   box-shadow: inset 6px 0 0 var(--tnda-orange);
@@ -1193,6 +1194,12 @@
     flex-wrap: wrap;
   }
 }
+/* 平板直拿：最後一欄會超出畫面，告訴他可以滑 */
+@media (max-width: 830px) {
+  .ads-swipe {
+    display: inline;
+  }
+}
 @media (max-width: 900px) {
   .adj-row-head {
     display: none;
@@ -1207,16 +1214,14 @@
   .adj-row .adj-ticks {
     grid-column: 1 / -1;
   }
-  .adj-row .adj-ticks legend {
+  .adj-row .adj-ticks-title {
     position: static;
-    float: left;
     width: 6em;
     height: auto;
     overflow: visible;
     clip: auto;
     padding: 0;
     font-size: 15px;
-    line-height: 44px;
   }
   .adj-acts {
     grid-column: 2;
@@ -1225,6 +1230,9 @@
   .ads-table .ads-col-group {
     width: auto;
     min-width: 150px;
+  }
+  .ads-scroll {
+    scroll-padding-left: 160px;
   }
   .ads-table .ads-col-avg {
     min-width: 92px;
@@ -1238,17 +1246,11 @@
   }
 }
 @media (max-width: 640px) {
-  .adj-row .adj-long {
-    display: none;
-  }
   .adj-row .adj-ticks {
     gap: 0 12px;
   }
-  .adj-row .adj-ticks legend {
+  .adj-row .adj-ticks-title {
     width: 5.2em;
-  }
-  .ads-swipe {
-    display: inline;
   }
   .ads-manual-row {
     grid-template-columns: minmax(0, 1fr);
@@ -1262,6 +1264,9 @@
   }
   .ads-remind-all {
     margin-left: 0;
+  }
+  .ads-scroll {
+    scroll-padding-left: 142px;
   }
   .ads-table .ads-col-group {
     min-width: 118px;

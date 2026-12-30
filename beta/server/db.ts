@@ -53,7 +53,7 @@ export const SIGNATURE_SQL = `
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname = 'public' and p.proname like 'lab\\_%'`;
 
-/** 呼叫的人（只有真正的 Postgres 會用到：模仿 PostgREST 帶進資料庫的標頭） */
+/** 呼叫的人（模仿 PostgREST 帶進資料庫的標頭；後台密碼錯太多次時，只鎖那個 IP） */
 export interface RpcContext {
   ip?: string;
 }
@@ -80,6 +80,9 @@ export function buildCall(signatures: Map<string, Signature>, fn: string, body: 
   }
   return { sql: `select public.${fn}(${parts.join(', ')}) as r`, values };
 }
+
+/** 資料庫裡 lab.client_ip() 讀的標頭 */
+export const headersFor = (ctx: RpcContext) => JSON.stringify(ctx.ip ? { 'x-forwarded-for': ctx.ip } : {});
 
 export type Db = Awaited<ReturnType<typeof openDb>>;
 
@@ -143,9 +146,16 @@ export async function openDb(opts: DbOptions) {
   const signatures = new Map<string, Signature>();
   for (const r of sigRows.rows) signatures.set(r.name, { args: r.args ?? [], types: r.types });
 
-  async function rpc(fn: string, body: unknown): Promise<unknown> {
+  async function rpc(fn: string, body: unknown, ctx: RpcContext = {}): Promise<unknown> {
     const { sql, values } = buildCall(signatures, fn, body);
     try {
+      // 後台函式要知道是誰呼叫的（密碼鎖）；其他的省下這幾趟
+      if (ctx.ip && signatures.get(fn)!.args.includes('pw')) {
+        return await pg.transaction(async (tx) => {
+          await tx.query(`select set_config('request.headers', $1, true)`, [headersFor(ctx)]);
+          return (await tx.query<{ r: unknown }>(sql, values)).rows[0]?.r ?? null;
+        });
+      }
       const { rows } = await pg.query<{ r: unknown }>(sql, values);
       return rows[0]?.r ?? null;
     } catch (err) {

@@ -51,6 +51,10 @@ create table if not exists lab.score (
   primary key (course, grp, name_key)
 );
 create index if not exists score_judge on lab.score (name_key, course);
+-- 每一格最後一次按下去的時間（清掉也算）：斷線後才送到的舊分數，不會蓋掉另一台裝置後來改的
+alter table lab.score add column if not exists creative_at timestamptz;
+alter table lab.score add column if not exists visual_at timestamptz;
+alter table lab.score add column if not exists experience_at timestamptz;
 
 -- 每一次改分都留紀錄（彩排分數清掉時也留一筆 reset）
 create table if not exists lab.score_log (
@@ -160,13 +164,13 @@ language sql immutable set search_path = '' as $$
   select left(btrim(regexp_replace(coalesce(s, ''), '[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]', '', 'g'), E' \t\r\n'), max_len)
 $$;
 
--- 每位業師在兩場都有一列；新業師預設兩場都參與評審、還沒指定屬於哪堂課
+-- 每位業師在兩場都有一列；新業師預設兩場都參與評審（已經封盤的那場不參與）、還沒指定屬於哪堂課
 create or replace function lab.ensure_judges() returns void
 language sql volatile set search_path = '' as $$
-  insert into lab.judge (name_key, course)
-  select a.name_key, c.course from lab.account a cross join (values ('wed'), ('thu')) as c(course)
+  insert into lab.judge (name_key, course, judging)
+  select a.name_key, co.course, co.phase <> 'closed' from lab.account a cross join lab.course co
   where a.role = 'mentor'
-  order by a.name_key, c.course
+  order by a.name_key, co.course
   on conflict do nothing
 $$;
 
@@ -181,7 +185,15 @@ begin
 end
 $$;
 
--- 重新匯入名單時改了組名：消失的舊組 → 過半數組員所在的新組（新名單才有的組名）
+-- 陣列裡的組名換掉；兩組併成一組時只留最前面那一個
+create or replace function lab.rename_item(list jsonb, v_from text, v_to text) returns jsonb
+language sql immutable set search_path = '' as $$
+  select coalesce(jsonb_agg(u.g order by u.o), '[]'::jsonb)
+  from (select case when e.g = v_from then v_to else e.g end as g, min(e.o) as o
+        from jsonb_array_elements_text(list) with ordinality as e(g, o) group by 1) u
+$$;
+
+-- 重新匯入名單時改了組名：消失的舊組 → 過半數組員所在的新組（新名單才有的組名）；依上台順序排
 create or replace function lab.group_moves(c text, entries jsonb)
 returns table (old_grp text, new_grp text)
 language sql stable set search_path = '' as $$
@@ -194,6 +206,7 @@ language sql stable set search_path = '' as $$
     having count(*) * 2 > (select count(*) from lab.roster m where m.course = c and m.grp = g.grp)
     limit 1)
   from gone g
+  order by array_position(lab.present_order(c), g.grp)
 $$;
 
 create or replace function lab.move_groups(c text, entries jsonb) returns void
@@ -201,6 +214,7 @@ language plpgsql volatile set search_path = '' as $$
 declare
   m record;
 begin
+  perform set_config('lab.moving', 'on', true); -- 投資照原本的加權整筆搬，不當成重新下單
   for m in select * from lab.group_moves(c, entries) mv where mv.new_grp is not null loop
     -- 兩個舊組併成一組時，第二組搬不過去就留在原地（不會蓋掉第一組的分數）
     update lab.score s set grp = m.new_grp where s.course = c and s.grp = m.old_grp
@@ -209,11 +223,140 @@ begin
     update lab.material t set grp = m.new_grp where t.course = c and t.grp = m.old_grp;
     update lab.group_info g set grp = m.new_grp where g.course = c and g.grp = m.old_grp
        and not exists (select 1 from lab.group_info o where o.course = c and o.grp = m.new_grp);
+    insert into lab.alloc as al (course, name_key, grp, amount)
+    select a.course, a.name_key, m.new_grp, a.amount from lab.alloc a where a.course = c and a.grp = m.old_grp
+    on conflict on constraint alloc_pkey do update set amount = al.amount + excluded.amount;
+    delete from lab.alloc a where a.course = c and a.grp = m.old_grp;
+    update lab.lot lt set grp = m.new_grp where lt.course = c and lt.grp = m.old_grp;
+    update lab.history h
+       set totals = (h.totals - m.old_grp)
+                    || jsonb_build_object(m.new_grp, (h.totals ->> m.old_grp)::numeric + coalesce((h.totals ->> m.new_grp)::numeric, 0))
+     where h.course = c and h.totals ? m.old_grp;
+    -- 台上的組、報告過的紀錄、手動選的得獎組、上台順序
     update lab.course co
-       set present_order = (select coalesce(jsonb_agg(case when e.g = m.old_grp then m.new_grp else e.g end order by e.o), '[]'::jsonb)
-                            from jsonb_array_elements_text(co.present_order) with ordinality as e(g, o))
+       set presenting = case when co.presenting = m.old_grp then m.new_grp else co.presenting end,
+           presented = case when co.presented ? m.old_grp
+                            then jsonb_build_object(m.new_grp, co.presented -> m.old_grp) || (co.presented - m.old_grp)
+                            else co.presented end,
+           angel = lab.rename_item(co.angel, m.old_grp, m.new_grp),
+           present_order = lab.rename_item(co.present_order, m.old_grp, m.new_grp)
      where co.course = c;
   end loop;
+  perform set_config('lab.moving', 'off', true);
+end
+$$;
+
+-- 名單上的一位學生改名：帳號、密碼、登入、投資、互評、成績都跟著搬（兩堂課一起）。
+-- 新名字剛好有來賓帳號時（本人先用正確的名字登入過），以名單上的帳號為準；只有來賓那邊投過的場次，投資留著
+create or replace function lab.rename_student(k_old text, k_new text, new_name text) returns void
+language plpgsql volatile set search_path = '' as $$
+declare
+  r record;
+begin
+  -- 同組的人（包含自己）還沒送出的草稿是用姓名記的
+  for r in select ro.course, ro.name from lab.roster ro where ro.name_key = k_old loop
+    update lab.peer_form f
+       set draft = f.draft
+         || jsonb_build_object('scores', (f.draft -> 'scores') - r.name || jsonb_build_object(new_name, f.draft -> 'scores' -> r.name))
+         || case when f.draft -> 'notes' ? r.name
+                 then jsonb_build_object('notes', (f.draft -> 'notes') - r.name || jsonb_build_object(new_name, f.draft -> 'notes' -> r.name))
+                 else '{}'::jsonb end
+     where f.course = r.course and f.draft -> 'scores' ? r.name;
+  end loop;
+
+  delete from lab.session s where s.name_key = k_new;
+  delete from lab.judge j where j.name_key = k_new;
+  delete from lab.account a where a.name_key = k_new;
+  delete from lab.alloc a where a.name_key = k_new and exists (select 1 from lab.alloc o where o.name_key = k_old and o.course = a.course);
+  delete from lab.presence n where n.name_key = k_new and exists (select 1 from lab.presence o where o.name_key = k_old and o.course = n.course);
+  delete from lab.attendance n where n.name_key = k_new and exists (select 1 from lab.attendance o where o.name_key = k_old and o.course = n.course);
+  delete from lab.peer_form n where n.name_key = k_new and exists (select 1 from lab.peer_form o where o.name_key = k_old and o.course = n.course);
+  delete from lab.peer_adjust n where n.name_key = k_new and exists (select 1 from lab.peer_adjust o where o.name_key = k_old and o.course = n.course);
+  delete from lab.extra_grade n where n.name_key = k_new and exists (select 1 from lab.extra_grade o where o.name_key = k_old and o.course = n.course);
+  delete from lab.peer_item n where n.rater = k_new and exists (select 1 from lab.peer_item o where o.rater = k_old and o.course = n.course);
+  delete from lab.peer_item n where n.target = k_new
+     and exists (select 1 from lab.peer_item o where o.target = k_old and o.course = n.course and o.rater = n.rater);
+
+  perform set_config('lab.moving', 'on', true);
+  update lab.alloc a set name_key = k_new where a.name_key = k_old;
+  update lab.lot lt set name_key = k_new where lt.name_key = k_old;
+  perform set_config('lab.moving', 'off', true);
+  update lab.roster ro set name_key = k_new, name = new_name where ro.name_key = k_old;
+  update lab.account a set name_key = k_new, name = new_name where a.name_key = k_old;
+  update lab.session s set name_key = k_new where s.name_key = k_old;
+  update lab.presence p set name_key = k_new where p.name_key = k_old;
+  update lab.attendance a set name_key = k_new where a.name_key = k_old;
+  update lab.peer_form f set name_key = k_new where f.name_key = k_old;
+  update lab.peer_adjust a set name_key = k_new where a.name_key = k_old;
+  update lab.extra_grade g set name_key = k_new where g.name_key = k_old;
+  update lab.peer_item i
+     set rater = case when i.rater = k_old then k_new else i.rater end,
+         target = case when i.target = k_old then k_new else i.target end
+   where k_old in (i.rater, i.target);
+end
+$$;
+
+-- 匯入名單前要讓助教先看到的事（不擋匯入）。entries 是新名單；cmp 相同，但改名的人 key 用現在的；renames 是這次有寫的改名
+create or replace function lab.roster_warnings(v_courses text[], entries jsonb, cmp jsonb, renames jsonb) returns text[]
+language plpgsql stable set search_path = '' as $$
+declare
+  res text[] := '{}';
+  c text;
+  g record;
+  t text;
+begin
+  foreach c in array v_courses loop
+    -- 少了的人：同一組剛好少一個、多一個從來沒看過的，多半是改名
+    for g in
+      with mv as (select * from lab.group_moves(c, cmp)),
+      nw as (select x ->> 'key' as k, x ->> 'name' as name, x ->> 'group' as grp from jsonb_array_elements(cmp) x where x ->> 'course' = c),
+      old as (select r.name_key as k, r.name, coalesce(mv.new_grp, r.grp) as grp from lab.roster r left join mv on mv.old_grp = r.grp where r.course = c),
+      gone as (select old.*, count(*) over (partition by old.grp) as n from old where not exists (select 1 from nw where nw.k = old.k)),
+      came as (select nw.*, count(*) over (partition by nw.grp) as n from nw where not exists (select 1 from old where old.k = nw.k)),
+      pair as (select gone.*, (select came.name from came where came.grp = gone.grp and came.n = 1 and gone.n = 1
+                                  and not exists (select 1 from lab.roster r where r.name_key = came.k)) as new_name from gone)
+      -- 改名是兩堂課一起改：看兩堂的資料，同一個人才不會提醒兩次
+      select gone.name, gone.new_name,
+             concat_ws('、',
+               case when exists (select 1 from lab.peer_item i where (i.course = c or gone.new_name is not null) and gone.k in (i.rater, i.target)) then '互評' end,
+               case when exists (select 1 from lab.extra_grade x where (x.course = c or gone.new_name is not null) and x.name_key = gone.k) then '個人成績' end,
+               case when exists (select 1 from lab.peer_adjust x where (x.course = c or gone.new_name is not null) and x.name_key = gone.k) then '調整過的分數' end) as had,
+             exists (select 1 from lab.account a where a.name_key = gone.k and a.pw_hash is not null) as has_pw
+      from pair gone order by (select came.k from came where came.grp = gone.grp limit 1) is null, gone.grp collate "C", gone.name collate "C"
+    loop
+      t := case
+        when g.new_name is not null and g.had <> '' then
+          format('「%1$s」已經有%2$s，改名後對不上。和「%3$s」是同一個人的話，姓名寫成「%1$s→%3$s」再匯入，資料會一起搬過去', g.name, g.had, g.new_name)
+        when g.new_name is not null and g.has_pw then
+          format('「%1$s」換成了「%2$s」。是同一個人的話，姓名寫成「%1$s→%2$s」再匯入，密碼才會一起搬過去', g.name, g.new_name)
+        when g.had <> '' then format('%s的新名單沒有「%s」，他的%s不會採計', lab.course_label(c), g.name, g.had) end;
+      if t is not null and not (t = any (res)) then res := res || t; end if;
+    end loop;
+    -- 換組的人：原本的組員互評不算了
+    res := res || array(
+      select format('「%s」換到「%s」，之前送出的互評要重填', x ->> 'name', x ->> 'group')
+      from jsonb_array_elements(cmp) with ordinality as e(x, o)
+      join lab.roster r on r.course = c and r.name_key = x ->> 'key'
+      join lab.peer_form f on f.course = c and f.name_key = r.name_key and f.submitted_at is not null
+      left join lab.group_moves(c, cmp) mv on mv.old_grp = r.grp
+      where x ->> 'course' = c and x ->> 'group' <> coalesce(mv.new_grp, r.grp) order by e.o);
+    -- 兩組併成一組
+    res := res || array(
+      select format('「%s」併成「%s」，同一位業師的分數只留「%s」的', array_to_string(m.olds, '」和「'), m.new_grp, m.olds[1])
+      from (select mv.new_grp, array_agg(mv.old_grp order by mv.o) as olds
+            from lab.group_moves(c, cmp) with ordinality as mv(old_grp, new_grp, o)
+            where mv.new_grp is not null and exists (select 1 from lab.score s where s.course = c and s.grp = mv.old_grp
+                                                       and num_nonnulls(s.creative, s.visual, s.experience) > 0)
+            group by mv.new_grp having count(*) > 1) m);
+  end loop;
+  -- 和業師、來賓同名：匯入後變成學生（見 ensure_student_accounts）
+  res := res || array(
+    select distinct case a.role when 'mentor' then format('「%s」是業師，匯入後會變成學生，不能再評分，也要重新設定密碼', a.name)
+                                else format('「%s」用來賓身分登入過，匯入後會變成學生，要重新設定密碼', a.name) end
+    from jsonb_array_elements(entries) x join lab.account a on a.name_key = x ->> 'key'
+    where a.role = 'mentor' or (a.role = 'guest' and not renames ? (x ->> 'key')));
+  if array_length(res, 1) > 30 then res := res[1:30] || format('另外還有 %s 項', array_length(res, 1) - 30); end if;
+  return res;
 end
 $$;
 
@@ -246,10 +389,17 @@ language sql stable set search_path = '' as $$
                             'total', lab.weighted(s.creative, s.visual, s.experience), 'at', lab.ms(s.updated_at))
 $$;
 
+-- 現在是哪一輪評分：正式評分開始的毫秒；還在彩排是 0
+create or replace function lab.score_round() returns bigint
+language sql stable set search_path = '' as $$
+  select coalesce(lab.ms(e.official_at), 0) from lab.event e where e.id = 1
+$$;
+
 create or replace function lab.judge_state(k text) returns jsonb
 language sql stable set search_path = '' as $$
   select jsonb_build_object(
     'name', (select a.name from lab.account a where a.name_key = k),
+    'round', lab.score_round(),
     'courses', (
       select jsonb_object_agg(co.course, jsonb_build_object(
         'course', co.course,
@@ -277,8 +427,12 @@ begin
 end
 $$;
 
--- 存一項分數（每按一次存一次）。value 是 null 表示清掉這一項
-create or replace function public.lab_judge_save(token text, course text, grp text, item text, value numeric default null) returns jsonb
+-- 存一項分數（每按一次存一次）。value 是 null 表示清掉這一項。
+-- at＝按下去的時間（伺服器時間，毫秒）：這一格後來又改過（別台裝置）就不存，回傳現在的分數和 stale
+-- round＝按的時候是哪一輪（lab_judge 給的）：彩排時沒送出去的分數，不會混進正式評分
+drop function if exists public.lab_judge_save(text, text, text, text, numeric);
+create or replace function public.lab_judge_save(token text, course text, grp text, item text, value numeric default null,
+                                                 at numeric default null, round numeric default null) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   v_key text := lab.session_key(token);
@@ -286,6 +440,10 @@ declare
   v_grp text := grp;
   v_item text := item;
   v_value numeric := value;
+  v_press numeric := $6;
+  v_round numeric := $7;
+  v_at timestamptz;
+  v_last timestamptz;
   v_phase text;
   v_confirmed timestamptz;
   j lab.judge;
@@ -309,6 +467,9 @@ begin
   else
     select co.phase, co.angel_confirmed_at into v_phase, v_confirmed from lab.course co where co.course = v_course for update;
   end if;
+  if v_round is not null and v_round <> lab.score_round() then
+    return lab.err('old_round', '這是彩排時的分數，沒有存進正式評分');
+  end if;
   select * into j from lab.judge ju where ju.name_key = v_key and ju.course = v_course;
   if not coalesce(j.judging, false) then return lab.err('not_judging', '這一場沒有請你評分，有問題請找助教'); end if;
   if v_phase = 'closed' and not j.reopened then return lab.err('locked', '已封盤，分數鎖定了'); end if;
@@ -317,18 +478,28 @@ begin
   insert into lab.score as sc (course, grp, name_key) values (v_course, v_grp, v_key) on conflict do nothing;
   select * into old from lab.score sc where sc.course = v_course and sc.grp = v_grp and sc.name_key = v_key for update;
   v_old := case v_item when 'creative' then old.creative when 'visual' then old.visual else old.experience end;
+  v_last := case v_item when 'creative' then old.creative_at when 'visual' then old.visual_at else old.experience_at end;
+  -- 裝置的時鐘快了一點（比現在還晚）、或沒有給：當成現在
+  v_at := clock_timestamp();
+  if v_press between 0 and 4102444800000 then v_at := least(v_at, to_timestamp(v_press / 1000.0)); end if;
+  if v_at < v_last then
+    return jsonb_build_object('course', v_course, 'group', v_grp, 'score', lab.score_json(old), 'stale', true);
+  end if;
+  update lab.score sc
+     set creative = case when v_item = 'creative' then v_value::int else sc.creative end,
+         visual = case when v_item = 'visual' then v_value::int else sc.visual end,
+         experience = case when v_item = 'experience' then v_value::int else sc.experience end,
+         creative_at = case when v_item = 'creative' then v_at else sc.creative_at end,
+         visual_at = case when v_item = 'visual' then v_at else sc.visual_at end,
+         experience_at = case when v_item = 'experience' then v_at else sc.experience_at end,
+         updated_at = case when v_old is distinct from v_value::int then clock_timestamp() else sc.updated_at end
+   where sc.course = v_course and sc.grp = v_grp and sc.name_key = v_key
+  returning * into s;
   if v_old is distinct from v_value::int then
-    update lab.score sc
-       set creative = case when v_item = 'creative' then v_value::int else sc.creative end,
-           visual = case when v_item = 'visual' then v_value::int else sc.visual end,
-           experience = case when v_item = 'experience' then v_value::int else sc.experience end,
-           updated_at = clock_timestamp()
-     where sc.course = v_course and sc.grp = v_grp and sc.name_key = v_key;
     insert into lab.score_log (course, grp, name_key, item, old_value, new_value)
     values (v_course, v_grp, v_key, v_item, v_old, v_value::int);
     if v_confirmed is not null then perform lab.angel_unconfirm(v_course); end if;
   end if;
-  select * into s from lab.score sc where sc.course = v_course and sc.grp = v_grp and sc.name_key = v_key;
   return jsonb_build_object('course', v_course, 'group', v_grp, 'score', lab.score_json(s));
 end
 $$;
@@ -450,15 +621,28 @@ begin
 end
 $$;
 
-create or replace function public.lab_peer_draft(token text, course text, form jsonb) returns jsonb
+-- 存草稿。base＝這台裝置最後看到的 draftAt、submittedAt 比較晚的那個（都沒有是 0）：
+-- 伺服器上有比它新的內容（別台裝置寫的）就不存，回傳 conflict 和現在的樣子，讓前端合併後再存
+drop function if exists public.lab_peer_draft(text, text, jsonb);
+create or replace function public.lab_peer_draft(token text, course text, form jsonb, base numeric default null) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   v_key text := lab.session_key(token);
   v_course text := course;
+  v_base numeric := base;
   v_err jsonb := lab.peer_check(v_key, course, form);
-  v_at timestamptz := clock_timestamp();
+  v_at timestamptz;
 begin
   if v_err is not null then return v_err; end if;
+  if v_base is not null then
+    -- 先有一列才鎖得住：兩台裝置同時存第一次草稿時，後到的那台也會知道有衝突
+    insert into lab.peer_form as f (course, name_key) values (v_course, v_key) on conflict do nothing;
+    if (select lab.ms(greatest(f.draft_at, f.submitted_at)) from lab.peer_form f
+        where f.course = v_course and f.name_key = v_key for update) > v_base then
+      return jsonb_build_object('conflict', true, 'state', lab.peer_state(v_key));
+    end if;
+  end if;
+  v_at := clock_timestamp();
   insert into lab.peer_form as f (course, name_key, draft, draft_at)
   values (v_course, v_key, lab.peer_clean(v_course, v_key, form), v_at)
   on conflict on constraint peer_form_pkey do update set draft = excluded.draft, draft_at = excluded.draft_at;
@@ -665,11 +849,14 @@ begin
   return jsonb_build_object(
     'now', lab.ms(now()),
     'officialAt', (select lab.ms(e.official_at) from lab.event e where e.id = 1),
+    -- 還沒開始正式評分時已經有幾筆（彩排留下的，開始時會清掉）
+    'rehearsal', case when lab.score_round() = 0 then
+                   (select count(*) from lab.score s where num_nonnulls(s.creative, s.visual, s.experience) > 0) else 0 end,
     'judges', (
       select coalesce(jsonb_agg(jsonb_build_object(
         'name', a.name,
         'hasPassword', a.pw_hash is not null,
-        'loggedIn', exists (select 1 from lab.session s where s.name_key = a.name_key),
+        'loggedIn', a.login_at is not null,
         'courses', (select jsonb_object_agg(j.course, jsonb_build_object(
                       'home', j.home, 'judging', j.judging, 'reopened', j.reopened,
                       'done', (select count(*) from lab.score s where s.course = j.course and s.name_key = j.name_key
@@ -733,6 +920,8 @@ begin
   foreach c in array array['wed', 'thu'] loop
     o := v_courses -> c;
     if o is null or jsonb_typeof(o) <> 'object' then continue; end if;
+    -- 封盤之後才新增的業師不參與那一場（不然已經確認的得獎組會作廢）；真的要他補評，再到名單上勾選
+    if v_new and exists (select 1 from lab.course co where co.course = c and co.phase = 'closed') then o := o - 'judging'; end if;
     select * into j from lab.judge ju where ju.name_key = v_key and ju.course = c;
     if coalesce((o ->> 'judging')::boolean, j.judging) <> j.judging
        or coalesce((o ->> 'reopened')::boolean, j.reopened) <> j.reopened then
@@ -796,17 +985,19 @@ begin
 end
 $$;
 
--- 開始正式評分：清掉彩排的業師分數（紀錄留在 score_log），只能按一次。互評不受影響
+-- 開始正式評分：清掉彩排的業師分數（紀錄留在 score_log），互評不受影響。
+-- 還沒有任何一堂確認得獎組之前都可以按，盤開了也可以。開始過之後就不能再清，除非兩場都還原成未開盤（又彩排了一次）
 create or replace function public.lab_admin_scores_start(pw text) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 begin
   if not lab.check_admin(pw) then return lab.admin_denied(); end if;
+  -- 正在存分數的業師先存完；之後存的會看到新的一輪
   perform 1 from lab.course co order by co.course for update;
-  if (select e.official_at from lab.event e where e.id = 1) is not null then
-    return lab.err('already_started', '已經開始正式評分了，不能再清一次');
+  if exists (select 1 from lab.course co where co.angel_confirmed_at is not null) then
+    return lab.err('angel_confirmed', '已經確認得獎組了，不能清掉分數');
   end if;
-  if exists (select 1 from lab.course co where co.phase <> 'pending') then
-    return lab.err('bad_phase', '請先把兩場都還原成未開盤');
+  if lab.score_round() > 0 and exists (select 1 from lab.course co where co.phase <> 'pending') then
+    return lab.err('already_started', '已經開始正式評分了，不能再清一次');
   end if;
   insert into lab.score_log (course, grp, name_key, item, old_value, new_value)
   select s.course, s.grp, s.name_key, i.item, i.v, null
@@ -1074,8 +1265,8 @@ declare
 begin
   select exists (select 1 from pg_roles where rolname = 'anon') into has_role;
   foreach fn in array array[
-    'lab_judge(text)', 'lab_judge_save(text, text, text, text, numeric)', 'lab_judge_group(text, text, text)',
-    'lab_peer(text)', 'lab_peer_draft(text, text, jsonb)', 'lab_peer_submit(text, text, jsonb)',
+    'lab_judge(text)', 'lab_judge_save(text, text, text, text, numeric, numeric, numeric)', 'lab_judge_group(text, text, text)',
+    'lab_peer(text)', 'lab_peer_draft(text, text, jsonb, numeric)', 'lab_peer_submit(text, text, jsonb)',
     'lab_admin_scoring(text)', 'lab_admin_judge_save(text, text, jsonb, text, boolean)',
     'lab_admin_angel_confirm(text, text, text)', 'lab_admin_angel_cancel(text, text)', 'lab_admin_scores_start(text)',
     'lab_admin_event(text, jsonb)', 'lab_admin_peer(text)', 'lab_admin_peer_raw(text, text)',

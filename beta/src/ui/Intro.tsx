@@ -4,7 +4,7 @@
 //
 // 資料：lab_intro_board()（目前場次；管理員可在後台關閉）。沒有資料或連不上時，只播很短的標題。
 // 體驗與安全：
-// - 隨時可以按「Skip」或點畫面跳過；每個分頁只播一次
+// - 隨時可以按「跳過」、Esc 或點畫面跳過；每個分頁只播一次
 // - 系統設定「減少動態效果」時不播；漲跌只用文字顏色和淡淡的底色，不會整片高對比閃爍
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { splitGroupLabel } from '../../shared/roster.ts';
@@ -92,6 +92,14 @@ export function Intro({ onDone }: { onDone: () => void }) {
     setStage('out');
     setTimeout(onDone, 520);
   }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') finish();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // 1. 取得看板資料（最多等 2.5 秒）
   useEffect(() => {
@@ -239,7 +247,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
           finish();
         }}
       >
-        Skip →
+        跳過
       </button>
     </div>
   );

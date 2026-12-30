@@ -35,9 +35,12 @@ export interface RpcReply {
 export interface CoreInit {
   /** 0～4095，這次打開網頁的裝置編號 */
   dev: number;
+  /** 沒有上次的資料時，從哪個情境開始 */
   scene: string;
   /** 上次存在這台裝置的資料；SQL 換過版本就不用它 */
   saved: { schema: string; tables: Tables } | null;
+  /** 上次的情境已經過了：留著帳號和登入狀態，照這個情境重新開始 */
+  restart?: string;
 }
 
 export interface Core {
@@ -51,6 +54,8 @@ export interface Core {
   apply(rows: Row[]): Promise<void>;
   dump(local: boolean): Promise<Tables>;
   restore(tables: Tables): Promise<void>;
+  /** 重新開始一個情境（時間從現在算起），登入狀態留著 */
+  restart(scene: string): Promise<void>;
 }
 
 function hash(text: string): string {
@@ -111,6 +116,16 @@ export async function openCore(pg: PGlite, init: CoreInit): Promise<Core> {
   async function restore(tables: Tables) {
     await pg.query('select demo.restore($1::jsonb)', [JSON.stringify(unpack(tables))]);
   }
+  /** 切換情境會動到上千列：不一列一列記，改成整份重來 */
+  async function muted<T>(job: () => Promise<T>): Promise<T> {
+    await pg.exec(`select set_config('demo.mute', 'on', false)`);
+    try {
+      return await job();
+    } finally {
+      await pg.exec(`select set_config('demo.mute', 'off', false)`);
+    }
+  }
+  const play = (scene: string) => muted(() => pg.query('select lab.test_scene($1)', [scene])).then(() => pg.exec('delete from demo.outbox where true')).then(() => undefined);
 
   let restored = false;
   if (init.saved && init.saved.schema === SCHEMA) {
@@ -121,11 +136,8 @@ export async function openCore(pg: PGlite, init: CoreInit): Promise<Core> {
       // 存的資料壞了：重新開始
     }
   }
-  if (!restored) {
-    await pg.exec(`select set_config('demo.mute', 'on', false)`);
-    await pg.query('select lab.test_scene($1)', [init.scene]);
-    await pg.exec(`select set_config('demo.mute', 'off', false)`);
-  }
+  if (!restored) await play(init.scene);
+  else if (init.restart) await play(init.restart);
 
   // PGlite 只有一條連線：所有動作排隊，一個做完再做下一個
   let tail: Promise<unknown> = Promise.resolve();
@@ -148,18 +160,17 @@ export async function openCore(pg: PGlite, init: CoreInit): Promise<Core> {
       values.push(v === null || v === undefined ? null : typeof v === 'object' ? JSON.stringify(v) : String(v));
       parts.push(`${key} => $${values.length}::${s.types[i]}`);
     }
-    // 切換情境會動到上千列：不一列一列記，改成整份重來
     const scene = fn === 'lab_admin_test_scene';
-    if (scene) await pg.exec(`select set_config('demo.mute', 'on', false)`);
+    const call = () => one<string | null>(`select public.${fn}(${parts.join(', ')})::text as r`, values);
     try {
-      const body = (await one<string | null>(`select public.${fn}(${parts.join(', ')})::text as r`, values)) ?? 'null';
+      const body = (await (scene ? muted(call) : call())) ?? 'null';
       const reset = scene && !('error' in (JSON.parse(body) as Json));
       const dirty = await one<boolean>('select exists (select 1 from demo.outbox) as r');
       return { status: 200, body, dirty, reset };
     } catch (err) {
+      // 有 SQL 錯誤代碼＝規則或參數不對；沒有＝資料庫本身壞了（例如記憶體不夠），要重開
+      if ((err as { code?: unknown }).code === undefined) throw err;
       return fail(400, (err as Error).message);
-    } finally {
-      if (scene) await pg.exec(`select set_config('demo.mute', 'off', false)`);
     }
   }
 
@@ -175,5 +186,6 @@ export async function openCore(pg: PGlite, init: CoreInit): Promise<Core> {
       }),
     dump: (local) => queued(async () => pack(await one<Record<string, Json[]>>('select demo.dump($1) as r', [local]))),
     restore: (tables) => queued(() => restore(tables)),
+    restart: (scene) => queued(() => play(scene)),
   };
 }

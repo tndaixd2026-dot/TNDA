@@ -34,8 +34,8 @@ async function judge(name: string, courses: { wed?: Flags; thu?: Flags } = {}): 
   judgeTokens.set(name, l.token);
   return l.token;
 }
-const save = (name: string, grp: string, item: ScoreItem, value: unknown, course = 'wed') =>
-  call<JudgeSaved & Err>('lab_judge_save', { token: judgeTokens.get(name), course, grp, item, value });
+const save = (name: string, grp: string, item: ScoreItem, value: unknown, course = 'wed', more: { at?: number; round?: number } = {}) =>
+  call<JudgeSaved & Err>('lab_judge_save', { token: judgeTokens.get(name), course, grp, item, value, ...more });
 async function saveAll(name: string, grp: string, v: [number, number, number], course = 'wed') {
   await save(name, grp, 'creative', v[0], course);
   await save(name, grp, 'visual', v[1], course);
@@ -172,6 +172,63 @@ describe('存分數', () => {
     const { token } = await call<{ token: string }>('lab_login', { name: '新業師', password: 'abcd' });
     judgeTokens.set('新業師', token);
     expect((await save('新業師', W1, 'creative', 80)).error).toBeUndefined();
+  });
+});
+
+describe('斷線後補送', () => {
+  const judgeState = (name: string) => call<JudgeState>('lab_judge', { token: judgeTokens.get(name) });
+  const logs = async () => (await db.pg.query<{ v: number | null }>('select new_value as v from lab.score_log order by id')).rows.map((r) => r.v);
+
+  it('以最後按下的那一次為準：比較早按、晚到的不存，回傳現在的分數和 stale', async () => {
+    await start();
+    await judge('陳');
+    const t = Date.now() - 60_000;
+    // 筆電後來改成 75，斷線的手機才把更早按的 95 送出來
+    expect((await save('陳', W1, 'creative', 75, 'wed', { at: t + 5000 })).stale).toBeUndefined();
+    const late = await save('陳', W1, 'creative', 95, 'wed', { at: t });
+    expect(late).toMatchObject({ course: 'wed', group: W1, stale: true, score: { creative: 75 } });
+    expect((await wedGroup(W1)).cells['陳'].creative).toBe(75);
+    expect(await logs()).toEqual([75]);
+    // 清掉也算一次改動；同一格才比，別的項目、別的組不受影響
+    expect((await save('陳', W1, 'creative', null, 'wed', { at: t + 9000 })).stale).toBeUndefined();
+    expect(await save('陳', W1, 'creative', 60, 'wed', { at: t + 8000 })).toMatchObject({ stale: true, score: { creative: null } });
+    expect((await save('陳', W1, 'visual', 61, 'wed', { at: t })).score).toMatchObject({ creative: null, visual: 61 });
+    expect((await save('陳', W2, 'creative', 62, 'wed', { at: t })).score.creative).toBe(62);
+    // 同一筆重送（逾時、其實有存到）：不算比較舊，也不會多一筆紀錄
+    expect((await save('陳', W2, 'creative', 62, 'wed', { at: t })).stale).toBeUndefined();
+    expect(await logs()).toEqual([75, null, 61, 62]);
+    // 後來又按了一次一樣的分數：中間那台晚到的還是比較舊
+    await save('陳', W2, 'creative', 62, 'wed', { at: t + 3000 });
+    expect((await save('陳', W2, 'creative', 99, 'wed', { at: t + 2000 })).stale).toBe(true);
+  });
+
+  it('時鐘快的裝置：當成現在，不會讓之後每一次都存不進去；沒給時間就照收到的順序', async () => {
+    await start();
+    await judge('陳');
+    const now = Date.now();
+    expect((await save('陳', W1, 'creative', 70, 'wed', { at: now + 3600_000 })).stale).toBeUndefined();
+    await sleep(5);
+    expect((await save('陳', W1, 'creative', 80, 'wed', { at: now + 3600_000 })).score.creative).toBe(80);
+    expect((await save('陳', W1, 'creative', 81)).score.creative).toBe(81);
+    await sleep(5);
+    expect((await save('陳', W1, 'creative', 82, 'wed', { at: Date.now() + 0.5 })).score.creative).toBe(82);
+    // 奇怪的時間當成沒給
+    for (const at of [-5, 1e30]) expect((await save('陳', W1, 'creative', 83, 'wed', { at })).stale).toBeUndefined();
+    expect((await save('陳', W1, 'creative', 84, 'wed', { at: 1000 })).stale).toBe(true);
+  });
+
+  it('彩排時沒送出去的分數，不會混進正式評分', async () => {
+    await start();
+    await judge('陳');
+    expect((await judgeState('陳')).round).toBe(0);
+    expect((await save('陳', W1, 'creative', 50, 'wed', { round: 0, at: Date.now() })).error).toBeUndefined();
+    const { officialAt } = await call<AdminScoring>('lab_admin_scores_start', { pw: PW });
+    const late = await save('陳', W1, 'creative', 50, 'wed', { round: 0, at: Date.now() });
+    expect(late).toEqual({ error: 'old_round', message: '這是彩排時的分數，沒有存進正式評分' });
+    expect((await wedGroup(W1)).cells).toEqual({});
+    const { round } = await judgeState('陳');
+    expect(round).toBe(officialAt);
+    expect((await save('陳', W1, 'creative', 90, 'wed', { round, at: Date.now() })).score.creative).toBe(90);
   });
 });
 
@@ -377,12 +434,30 @@ describe('天使投資獎', () => {
     expect((await call<Err>('lab_admin_reset', { pw: PW, course: 'wed' })).error).toBeUndefined();
   });
 
+  it('封盤之後才新增的業師不參與那一場，已經確認的得獎組不受影響；真的勾選他才作廢', async () => {
+    await scored();
+    await phase('wed', 'close');
+    await confirmAngel(W1);
+    const flags = { judging: true, home: true };
+    const r = await saveJudge('王老師', { wed: flags, thu: flags });
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '李老師', role: 'mentor' }], apply: true });
+    let s = await scoring();
+    for (const name of ['王老師', '李老師']) {
+      expect([name, s.judges.find((j) => j.name === name)?.courses.wed.judging, s.judges.find((j) => j.name === name)?.courses.thu.judging]).toEqual([name, false, true]);
+    }
+    expect(r.scoring.judges.find((j) => j.name === '王老師')?.courses.wed.home).toBe(true);
+    expect(s.courses.wed).toMatchObject({ angel: [W1], judges: 2, missing: [] });
+    expect(s.courses.wed.confirmedAt).toBeGreaterThan(0);
+    s = (await saveJudge('王老師', { wed: { judging: true, reopened: true } })).scoring;
+    expect(s.courses.wed).toMatchObject({ angel: [], confirmedAt: null, judges: 3, canConfirm: false });
+  });
+
   it('頒獎走到天使投資獎那一步才公開；公開後改分數會收回', async () => {
     await scored();
     await phase('wed', 'close');
     await confirmAngel(W2);
     const labels = (await stage('awards')).stage.awardLabels;
-    const i = labels.indexOf('上半場・週三：TNDA 天使投資獎');
+    const i = labels.indexOf('VSAI（週三）：TNDA 天使投資獎');
     await stage('goto', i - 1);
     expect((await state()).courses.wed.angel).toBeNull();
     await stage('next');
@@ -462,28 +537,54 @@ describe('彩排與正式評分', () => {
     expect((await wedGroup(W1)).cells['陳'].total).toBe(80);
   });
 
-  it('開始正式評分：兩場都還原才能按；清掉彩排分數（留紀錄）、收回重新開放、互評不受影響、只能按一次', async () => {
+  it('開始正式評分：盤開了也能按；清掉彩排分數（留紀錄）、收回重新開放、互評和投資不受影響', async () => {
     await start();
     await db.pg.exec(`update lab.event set peer_open_at = now() - interval '1 day', peer_close_at = now() + interval '1 day' where id = 1`);
     await judge('陳', { wed: { reopened: true } });
     await saveAll('陳', W1, [80, 81, 82]);
     const form = { scores: { 甲: [5, 5, 5], 乙: [4, 4, 4] }, notes: { 乙: '很可靠' }, role: '程式', thanks: '謝謝' };
     await call('lab_peer_submit', { token: (await login('甲')).token, course: 'wed', form });
-    await phase('thu', 'open');
-    expect((await call<Err>('lab_admin_scores_start', { pw: PW })).error).toBe('bad_phase');
-    await call('lab_admin_reset', { pw: PW, course: 'thu' });
+    await phase('wed', 'open');
+    await invest('甲', W2, 10 * W);
+    expect(await scoring()).toMatchObject({ officialAt: null, rehearsal: 1 });
+    await save('陳', W2, 'creative', 80);
+    await save('陳', W3, 'creative', 80);
+    await save('陳', W3, 'creative', null); // 按過又清掉：不算
+    expect((await scoring()).rehearsal).toBe(2);
     const s = await call<AdminScoring & Err>('lab_admin_scores_start', { pw: PW });
     expect(s.error).toBeUndefined();
+    expect(s.rehearsal).toBe(0);
+    expect((await me('甲')).courses.wed?.invested).toBe(10 * W);
     expect(s.officialAt).toBeGreaterThan(0);
     expect(s.courses.wed.groups.every((g) => Object.keys(g.cells).length === 0 && g.angelAvg === null)).toBe(true);
     expect(s.judges[0].courses.wed.reopened).toBe(false);
-    const wiped = await db.pg.query('select item, old_value, new_value from lab.score_log order by id desc limit 3');
+    const wiped = await db.pg.query('select item, old_value, new_value from lab.score_log order by id desc limit 4');
     expect(wiped.rows).toContainEqual({ item: 'experience', old_value: 82, new_value: null });
     const peer = await call<{ courses: { wed: { name: string; score: number | null }[] } }>('lab_admin_peer', { pw: PW });
     expect(peer.courses.wed.find((p) => p.name === '乙')?.score).toBe(90);
-    expect((await call<Err>('lab_admin_scores_start', { pw: PW })).error).toBe('already_started');
-    // 正式評分照常
+    // 正式評分照常；開始之後的分數不算彩排，也不能再清
     expect((await save('陳', W1, 'creative', 99)).error).toBeUndefined();
+    expect((await scoring()).rehearsal).toBe(0);
+    expect((await call<Err>('lab_admin_scores_start', { pw: PW })).error).toBe('already_started');
+    expect((await wedGroup(W1)).cells['陳'].creative).toBe(99);
+  });
+
+  it('確認得獎組之後不能清；兩場都還原成未開盤（又彩排了一次）才能再清一次', async () => {
+    await start();
+    await judge('陳', { thu: { judging: false } });
+    for (const g of [W1, W2, W3]) await saveAll('陳', g, [80, 80, 80]);
+    await phase('wed', 'open');
+    await phase('wed', 'close');
+    await confirmAngel(W1);
+    expect((await call<Err>('lab_admin_scores_start', { pw: PW })).error).toBe('angel_confirmed');
+    await call('lab_admin_angel_cancel', { pw: PW, course: 'wed' });
+    const first = await call<AdminScoring & Err>('lab_admin_scores_start', { pw: PW });
+    expect(first.error).toBeUndefined();
+    await call('lab_admin_reset', { pw: PW, course: 'wed' });
+    await save('陳', W1, 'creative', 70);
+    const second = await call<AdminScoring & Err>('lab_admin_scores_start', { pw: PW });
+    expect(second.officialAt).toBeGreaterThan(first.officialAt!);
+    expect(second.courses.wed.groups.every((g) => Object.keys(g.cells).length === 0)).toBe(true);
   });
 });
 
@@ -498,7 +599,13 @@ describe('業師名單', () => {
     // 只改勾選：密碼不動、不登出
     expect((await saveJudge('王 老師', { thu: { judging: false } })).password).toBeNull();
     expect((await call<Err>('lab_judge', { token: l.token })).error).toBeUndefined();
+    // 登出之後還是「登入過」；重設密碼才歸零
+    const loggedIn = async () => (await scoring()).judges[0].loggedIn;
+    const l2 = await call<{ token: string }>('lab_login', { name: '王 老師', password: r.password });
+    await call('lab_logout', { token: l2.token });
+    expect(await loggedIn()).toBe(true);
     const again = await saveJudge('王 老師', {}, { reset_password: true });
+    expect(await loggedIn()).toBe(false);
     expect(again.password).toMatch(/^[A-HJKMNP-Z2-9]{6}$/);
     expect(again.password).not.toBe(r.password);
     expect((await call<Err>('lab_judge', { token: l.token })).error).toBe('bad_session');

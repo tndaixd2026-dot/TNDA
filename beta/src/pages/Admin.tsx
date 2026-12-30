@@ -1,15 +1,16 @@
 // 助教後台：事前準備 → 當天現場 → 業師評分 → 學生互評 → 結算輸出。
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { AdminMaterials } from '../../shared/score.ts';
 import { COURSE_IDS, type AdminOverview } from '../../shared/types.ts';
 import { AccountsCard, GroupsCard, SlidesCard } from './AdminEvent.tsx';
 import { LiveTab, useWakeLock, type AdminCtx } from './AdminLive.tsx';
-import { BoardCard, Checklist, OrderCard, ResetCard, RosterCard } from './AdminPrep.tsx';
+import { BoardCard, Checklist, OfficialCard, OrderCard, ResetCard, RosterCard } from './AdminPrep.tsx';
 import { EventCard, ExportCard, MaterialsCard, TestBar } from './AdminExtra.tsx';
 import { PeersTab } from './AdminPeers.tsx';
 import { ResultsTab } from './AdminResults.tsx';
-import { JudgesCard, ScoresTab } from './AdminScores.tsx';
+import { JudgesCard, ScoresTab, useScoring } from './AdminScores.tsx';
 import { ApiError, rpc, storageGet, storageSet, useLive, useNow } from '../api.ts';
-import { ConnectionDot, Eyebrow, Logo, useToast } from '../ui/common.tsx';
+import { ConnectionDot, Logo, useToast } from '../ui/common.tsx';
 import { useConfirm } from '../ui/confirm.tsx';
 
 const PW_KEY = 'lab.admin';
@@ -65,13 +66,20 @@ export function Admin() {
 function AdminLogin({ onOk }: { onOk: (pw: string) => void }) {
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   async function submit(e: Event) {
     e.preventDefault();
+    if (busy || !value) return;
+    setBusy(true);
+    setError(null);
     try {
       await rpc('lab_admin_check', { pw: value });
       onOk(value);
     } catch (err) {
-      setError((err as Error).message);
+      setError(err instanceof ApiError && err.code === 'unauthorized' ? '密碼不對，再試一次' : (err as Error).message);
+      setBusy(false);
+      input.current?.select();
     }
   }
   return (
@@ -79,23 +87,32 @@ function AdminLogin({ onOk }: { onOk: (pw: string) => void }) {
       <header class="admin-header">
         <Logo tone="white" size={36} />
       </header>
-      <form class="card login-card" onSubmit={submit}>
-        <Eyebrow>Admin · 管理員</Eyebrow>
-        <h1 class="card-title">管理員登入</h1>
-        <input
-          class="text-input"
-          type="password"
-          value={value}
-          onInput={(e) => setValue((e.target as HTMLInputElement).value)}
-          placeholder="管理員密碼"
-          autocomplete="current-password"
-          autoFocus
-        />
-        {error && <p class="form-error">{error}</p>}
-        <button class="btn btn-primary btn-block" type="submit" disabled={!value}>
-          登入
-        </button>
-      </form>
+      <main>
+        <form class="card login-card" onSubmit={submit}>
+          <h1 class="login-card-title">助教後台</h1>
+          <label class="field-label" for="admin-pw">
+            後台密碼
+          </label>
+          <input
+            ref={input}
+            id="admin-pw"
+            class="text-input"
+            type="password"
+            value={value}
+            onInput={(e) => setValue((e.target as HTMLInputElement).value)}
+            autocomplete="current-password"
+            aria-invalid={error !== null}
+            aria-describedby="admin-pw-error"
+            autoFocus
+          />
+          <p id="admin-pw-error" class="form-error" role="alert">
+            {error}
+          </p>
+          <button class="btn btn-primary btn-lg btn-block" type="submit" disabled={!value || busy}>
+            {busy ? '登入中…' : '登入'}
+          </button>
+        </form>
+      </main>
     </div>
   );
 }
@@ -134,22 +151,33 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
     const saved = storageGet(TAB_KEY);
     return TABS.find((t) => t.id === saved)?.id ?? 'live';
   });
+  const main = useRef<HTMLElement>(null);
   const setTab = (t: Tab) => {
     setTabState(t);
     storageSet(TAB_KEY, t);
     window.scrollTo(0, 0);
   };
+  // 頁首固定在上面：往回按 Tab 時，焦點不能躲在它後面（admin-extra.css 的 .admin-root）
+  useLayoutEffect(() => {
+    document.documentElement.classList.add('admin-root');
+    return () => document.documentElement.classList.remove('admin-root');
+  }, []);
   // 其他地方的按鈕要換分頁（例如「到業師評分確認得獎組」）
   useEffect(() => {
     const onTab = (e: Event) => {
       const want = (e as CustomEvent<unknown>).detail ?? storageGet(TAB_KEY);
       const t = TABS.find((x) => x.id === want);
-      if (t) setTab(t.id);
+      if (!t) return;
+      setTab(t.id);
+      // 按的那顆按鈕已經不在畫面上：焦點放到新的內容開頭
+      main.current?.focus({ preventScroll: true });
     };
     window.addEventListener('lab-admin-tab', onTab);
     return () => window.removeEventListener('lab-admin-tab', onTab);
   }, []);
-  const wake = useWakeLock(tab === 'live');
+  // 示範版的沙盒不給用螢幕常亮，也不用提醒
+  const canWake = import.meta.env.MODE !== 'demo';
+  const wake = useWakeLock(canWake && tab === 'live');
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 上一次抓管理員資料失敗：下面的計時器會一直重試，直到成功（不用等公開狀態變動）
   const stale = useRef(true);
@@ -206,7 +234,9 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
   if (!live.pub || !ov) {
     return (
       <div class="admin">
-        <div class="loading">{loadError ? `${loadError}（自動重試中…）` : '載入中…'}</div>
+        <main class="loading" role="status">
+          {loadError ? `${loadError}（自動重試中…）` : '載入中…'}
+        </main>
       </div>
     );
   }
@@ -228,64 +258,82 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
       <header class="admin-header">
         <div class="admin-brand">
           <Logo tone="white" size={32} />
-          <span class="admin-title">管理員</span>
+          <span class="admin-title">助教後台</span>
         </div>
-        <nav class="admin-tabs" aria-label="階段">
+        <nav class="admin-tabs" aria-label="後台分頁">
           {TABS.map((t) => (
             <button key={t.id} type="button" class={`admin-tab${tab === t.id ? ' on' : ''}`} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
-              <span class="admin-tab-num">{t.num}</span>
+              <span class="admin-tab-num" aria-hidden="true">
+                {t.num}
+              </span>
               {t.label}
             </button>
           ))}
         </nav>
-        <nav class="admin-links">
+        <nav class="admin-links" aria-label="其他畫面">
           <a href="../" target="_blank" rel="noreferrer">
-            學生端 →
+            學生端
           </a>
           <a href="../screen/" target="_blank" rel="noreferrer">
-            大螢幕 →
+            大螢幕
           </a>
-          {tab === 'live' && (
-            <span class={`wake wake-${wake}`} title="當天頁面保持螢幕不休眠">
-              {wake === 'on' ? '螢幕常亮' : wake === 'off' ? '螢幕可能會休眠' : '不支援螢幕常亮'}
-            </span>
-          )}
           <ConnectionDot connected={live.connected} />
-          <button class="link-btn" onClick={onLogout}>
+          <button type="button" class="link-btn" onClick={onLogout}>
             登出
           </button>
         </nav>
       </header>
-      {!live.connected && <div class="offline-banner">連線中斷，重新連線中…（按鈕先不要連按）</div>}
+      {!live.connected && (
+        <div class="offline-banner" role="alert">
+          連線中斷，重新連線中…（按鈕先不要連按）
+        </div>
+      )}
 
       <TestBar ctx={ctx} />
 
-      {tab === 'prep' && (
-        <>
-          <Checklist ctx={ctx} />
-          <RosterCard ov={ov} pw={pw} onApplied={(next) => setOv(next)} notify={toast.show} />
-          <AccountsCard ov={ov} pw={pw} onChanged={refresh} notify={toast.show} />
-          <JudgesCard ctx={ctx} />
-          <EventCard ctx={ctx} />
-          <OrderCard ctx={ctx} />
-          <GroupsCard ov={ov} act={act} busy={busy} notify={toast.show} />
-          <MaterialsCard ctx={ctx} />
-          <BoardCard ov={ov} pw={pw} onChanged={(next) => setOv(next)} notify={toast.show} />
-          <SlidesCard ov={ov} act={act} busy={busy} notify={toast.show} />
-          <ResetCard ctx={ctx} />
-        </>
-      )}
-      {tab === 'live' && <LiveTab ctx={ctx} />}
-      {tab === 'scores' && <ScoresTab ctx={ctx} />}
-      {tab === 'peers' && <PeersTab ctx={ctx} />}
-      {tab === 'results' && (
-        <>
-          <ExportCard ctx={ctx} />
-          <ResultsTab ctx={ctx} />
-        </>
-      )}
+      <main ref={main} class="admin-main" tabIndex={-1}>
+        <h1 class="ads-sr">助教後台：{TABS.find((t) => t.id === tab)?.label}</h1>
+        {tab === 'prep' && <PrepTab ctx={ctx} pw={pw} setOv={setOv} refresh={refresh} />}
+        {tab === 'live' && (
+          <>
+            {canWake && (wake === 'off' || wake === 'unsupported') && <p class="wake-note">螢幕可能會休眠，請到系統設定關掉自動鎖定</p>}
+            <LiveTab ctx={ctx} />
+          </>
+        )}
+        {tab === 'scores' && <ScoresTab ctx={ctx} />}
+        {tab === 'peers' && <PeersTab ctx={ctx} />}
+        {tab === 'results' && (
+          <>
+            <ExportCard ctx={ctx} />
+            <ResultsTab ctx={ctx} />
+          </>
+        )}
+      </main>
       {confirm.node}
       {toast.node}
     </div>
+  );
+}
+
+/** ① 事前準備：檢查清單和卡片用同一份業師評分、各組資料，數字才會一致 */
+function PrepTab({ ctx, pw, setOv, refresh }: { ctx: AdminCtx; pw: string; setOv: (next: AdminOverview) => void; refresh: () => Promise<void> }) {
+  const { ov, act, busy, notify } = ctx;
+  const poll = useScoring(ctx, 5000);
+  const [materials, setMaterials] = useState<AdminMaterials | null>(null);
+  return (
+    <>
+      <Checklist ctx={ctx} sc={poll.data} materials={materials} />
+      <RosterCard ov={ov} pw={pw} onApplied={setOv} notify={notify} />
+      <AccountsCard ov={ov} pw={pw} onChanged={refresh} notify={notify} />
+      <JudgesCard ctx={ctx} poll={poll} />
+      <EventCard ctx={ctx} />
+      <OrderCard ctx={ctx} />
+      <GroupsCard ov={ov} act={act} busy={busy} notify={notify} />
+      <MaterialsCard ctx={ctx} onLoaded={setMaterials} />
+      <BoardCard ov={ov} pw={pw} onChanged={setOv} notify={notify} />
+      <SlidesCard ov={ov} act={act} busy={busy} notify={notify} />
+      <ResetCard ctx={ctx} poll={poll} />
+      <OfficialCard ctx={ctx} poll={poll} />
+    </>
   );
 }

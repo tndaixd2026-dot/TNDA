@@ -3,9 +3,18 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { clockTime, countdown, wan } from '../../shared/format.ts';
+import { longCountdown, taipeiDateTime } from '../../shared/score.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
-import { multiplierForRank } from '../../shared/rules.ts';
-import { courseLabel, type CourseId, type HistoryPoint, type PublicCourse } from '../../shared/types.ts';
+import { multiplierForRank, PRESENT_STAGES } from '../../shared/rules.ts';
+import {
+  COURSE_IDS,
+  COURSE_SHORT,
+  courseLabel,
+  type CourseId,
+  type HistoryPoint,
+  type PublicCourse,
+  type PublicState,
+} from '../../shared/types.ts';
 import { useLive, useNow } from '../api.ts';
 import { Chart } from '../ui/Chart.tsx';
 import { Eyebrow, GroupName, Logo, PhaseBadge, QrCode, Swatch, THEME, ThemeTag, groupIndexMap, pad2 } from '../ui/common.tsx';
@@ -15,6 +24,13 @@ import { PresentingBar, presentingNow } from '../ui/Presenting.tsx';
 import { GroupCarousel } from '../ui/Showcase.tsx';
 import { AwardsView, SlideView } from '../ui/Stage.tsx';
 import { Count, Sparkle, Ticker, Wan, WinBar } from '../ui/y2k.tsx';
+
+/** 示範版建置時代入正式的分享網址（沒有就是空字串）；其他版本沒有這個值 */
+declare const __DEMO_URL__: string;
+
+/** 學生頁的網址（QR code 用）：在大螢幕頁的上一層（/…/screen/ → /…/）。示範版沒有可以分享的網址時是 null */
+const JOIN_URL: string | null =
+  import.meta.env.MODE === 'demo' ? __DEMO_URL__ || null : new URL('../', `${location.origin}${location.pathname}`).href;
 
 export function Screen() {
   useEffect(() => {
@@ -28,19 +44,23 @@ export function Screen() {
   const now = useNow(live.offset, 250);
   const forced = new URLSearchParams(location.search).get('course');
 
-  if (!live.pub) return <div class="screen screen-loading">連線中…</div>;
+  if (!live.pub)
+    return (
+      <main class="screen screen-loading">
+        <h1>連線中…</h1>
+      </main>
+    );
 
   const course: CourseId = forced === 'wed' || forced === 'thu' ? forced : live.pub.active;
   const pc = live.pub.courses[course];
   const points = live.history?.[course] ?? [];
-  // 學生頁在大螢幕頁的上一層（/…/screen/ → /…/）
-  const joinUrl = new URL('../', `${location.origin}${location.pathname}`).href;
 
   // 頒獎與業師總結：同一個網址，由管理員頁切換
   const stage = live.pub.stage;
   if (stage.mode !== 'market') {
     const sc = stage.scene;
-    const title = stage.mode === 'awards' ? 'Awards · 頒獎典禮' : 'Summary · 業師總結';
+    const ranking = stage.mode === 'awards' && stage.scene.kind === 'ranking' ? stage.scene.course : null;
+    const title = stage.mode === 'awards' ? '頒獎典禮' : '業師總結';
     return (
       <div class={`screen screen-stage stage-mode-${stage.mode} scene-${sc.kind}`}>
         <header class="screen-header">
@@ -48,7 +68,7 @@ export function Screen() {
             <Logo tone="white" size={56} />
             <span class="screen-title-text">
               <span class="screen-kicker">期末提報「{THEME}」</span>
-              <span class="screen-course">{title}</span>
+              {ranking ? <h1 class="screen-course">{courseLabel(ranking)}排名</h1> : <span class="screen-course">{title}</span>}
             </span>
           </div>
           <div class="screen-stats">
@@ -59,13 +79,8 @@ export function Screen() {
             {!live.connected && <span class="screen-offline">重新連線中…</span>}
           </div>
         </header>
-        {stage.mode === 'awards' && stage.scene.kind === 'ranking' ? (
-          <ResultsView
-            key={stage.step}
-            pc={live.pub.courses[stage.scene.course]}
-            points={live.history?.[stage.scene.course] ?? []}
-            now={now}
-          />
+        {ranking ? (
+          <ResultsView key={stage.step} pc={live.pub.courses[ranking]} points={live.history?.[ranking] ?? []} now={now} />
         ) : stage.mode === 'awards' ? (
           <AwardsView key={stage.step} scene={stage.scene} pub={live.pub} />
         ) : (
@@ -84,7 +99,12 @@ export function Screen() {
             <span class="screen-kicker">
               期末提報「{THEME}」 · PitchMarket
             </span>
-            <span class="screen-course">{courseLabel(course)}</span>
+            {/* 未開盤的大標題是 PitchMarket，其他畫面用場次當標題 */}
+            {pc.phase === 'pending' ? (
+              <span class="screen-course">{courseLabel(course)}</span>
+            ) : (
+              <h1 class="screen-course">{courseLabel(course)}</h1>
+            )}
           </span>
         </div>
         <PhaseBadge phase={pc.phase} remainingMs={pc.darkEndsAt ? pc.darkEndsAt - now : undefined} />
@@ -108,17 +128,39 @@ export function Screen() {
         </div>
       </header>
 
-      {pc.phase === 'pending' && <PendingView pc={pc} joinUrl={joinUrl} darkMs={live.pub.darkMs} />}
-      {pc.phase === 'open' && <LiveView pc={pc} points={points} now={now} offset={live.offset} joinUrl={joinUrl} />}
-      {pc.phase === 'dark' && <DarkView pc={pc} now={now} joinUrl={joinUrl} />}
+      {pc.phase === 'pending' && <PendingView pub={live.pub} pc={pc} now={now} />}
+      {pc.phase === 'open' && <LiveView pc={pc} points={points} now={now} offset={live.offset} />}
+      {pc.phase === 'dark' && <DarkView pc={pc} now={now} />}
       {pc.phase === 'closed' && pc.revealed && <ResultsView pc={pc} points={points} now={now} />}
-      {pc.phase === 'closed' && !pc.revealed && <WaitingView pc={pc} />}
+      {pc.phase === 'closed' && !pc.revealed && <WaitingView pub={live.pub} pc={pc} now={now} />}
       {pc.phase !== 'closed' && <ScreenTicker pc={pc} />}
     </div>
   );
 }
 
-const PAYOUT_TICKER = ['簡報 ×1.4', '演示 ×1.2', '講評 ×1.1', '第 1 名 ×3', '第 2 名 ×2', '第 3 名 ×1.5'];
+const PAYOUT_TICKER = [
+  ...PRESENT_STAGES.map((s) => `${s.label} ×${s.weight}`),
+  ...[1, 2, 3].map((r) => `第 ${r} 名 ×${multiplierForRank(r)}`),
+];
+
+/** 某一場預定幾點開始：「15:00」；不是今天就連日期一起寫。沒有設定時間、或已經到了回傳 null */
+function startsAt(pub: PublicState, course: CourseId, now: number): { time: string; leftMs: number } | null {
+  const at = pub.event.startAt[course];
+  if (at === null || at <= now) return null;
+  const today = taipeiDateTime(at).split(' ')[0] === taipeiDateTime(now).split(' ')[0];
+  return { time: today ? clockTime(at) : taipeiDateTime(at), leftMs: at - now };
+}
+
+/** 「VSAI 開始」「跨域開始」：英文簡稱後面空一格 */
+function courseText(course: CourseId, text: string): string {
+  const short = COURSE_SHORT[course];
+  return `${short}${/[A-Za-z]$/.test(short) ? ' ' : ''}${text}`;
+}
+
+/** 中場休息時接下來的那一場：這一場封盤了、另一場還沒開盤 */
+function nextAfterBreak(pub: PublicState, closed: CourseId): CourseId | null {
+  return COURSE_IDS.find((c) => c !== closed && pub.courses[c].phase === 'pending') ?? null;
+}
 
 /** 底部跑馬燈：未開盤跑規則、開盤中跑各組金額、暗盤只跑提示（不含任何金額） */
 function ScreenTicker({ pc }: { pc: PublicCourse }) {
@@ -133,38 +175,48 @@ function ScreenTicker({ pc }: { pc: PublicCourse }) {
     ));
     items.push(...PAYOUT_TICKER);
   } else if (pc.phase === 'dark') {
-    items = ['Dark Mode', '暗盤中', '金額隱藏', '倒數結束自動封盤', '快投完', ...PAYOUT_TICKER];
+    items = ['暗盤中', '金額隱藏', '倒數結束自動封盤', '快投完', ...PAYOUT_TICKER];
   } else {
-    items = ['PitchMarket', '掃碼加入', '每人 100 萬', '只能投別組', '可以 all in', ...PAYOUT_TICKER, '等待開盤'];
+    items = ['PitchMarket', ...(JOIN_URL ? ['掃碼加入'] : []), '每人 100 萬', '只能投別組', '可以 all in', ...PAYOUT_TICKER, '等待開盤'];
   }
   return <Ticker items={items} class={`screen-ticker ticker-${pc.phase}`} />;
 }
 
-function JoinBox({ joinUrl, big }: { joinUrl: string; big?: boolean }) {
+function JoinBox({ big }: { big?: boolean }) {
+  if (!JOIN_URL) return null;
   return (
     <div class={`join${big ? ' join-big' : ''}`}>
       {big && <WinBar title="JOIN.EXE" />}
-      <QrCode text={joinUrl} label="掃碼加入" />
+      <QrCode text={JOIN_URL} label="掃碼加入" />
       <div class="join-text">
         <div class="join-title">手機掃碼加入</div>
-        <div class="join-url">{joinUrl.replace(/^https?:\/\//, '').replace(/\/$/, '')}</div>
+        <div class="join-url">{JOIN_URL.replace(/^https?:\/\//, '').replace(/\/$/, '')}</div>
         <div class="join-hint">姓名＋生日四碼（來賓：TNDA）</div>
       </div>
     </div>
   );
 }
 
-function PendingView({ pc, joinUrl, darkMs }: { pc: PublicCourse; joinUrl: string; darkMs: number }) {
+function PendingView({ pub, pc, now }: { pub: PublicState; pc: PublicCourse; now: number }) {
   const idx = groupIndexMap(pc);
+  const { darkMs } = pub;
+  const start = startsAt(pub, pc.course, now);
+  // 上一場剛封盤、已經切到這一場：現在是中場休息
+  const isBreak = COURSE_IDS.some((c) => c !== pc.course && pub.courses[c].phase === 'closed');
   const dark = darkMs % 60_000 === 0 ? `${darkMs / 60_000} 分鐘` : `${Math.round(darkMs / 1000)} 秒`;
   return (
-    <main class="screen-pending">
+    <main class={`screen-pending${JOIN_URL ? '' : ' no-join'}`}>
       <Sparkle class="deco-spark p1" size="5rem" color="#fff" />
       <Sparkle class="deco-spark p2" size="2.4rem" color="#000" />
       <Sparkle class="deco-spark p3" size="3.2rem" color="#fff" />
       <div class="pending-head">
         <ThemeTag size="lg" />
-        <div class="pending-kicker">Standby · 等待開盤</div>
+        <div class="pending-kicker">
+          {isBreak ? '中場休息' : start ? '' : '等待開盤'}
+          {isBreak && start && '，'}
+          {start && `${start.time} ${courseText(pc.course, '開始')}`}
+          {start && start.leftMs < 12 * 3600_000 && <span class="pending-left-time">還有 {longCountdown(start.leftMs)}</span>}
+        </div>
       </div>
       <h1 class="pending-title">
         <span class="display">PitchMarket</span>
@@ -195,7 +247,7 @@ function PendingView({ pc, joinUrl, darkMs }: { pc: PublicCourse; joinUrl: strin
         </div>
         <PayoutTable size="screen" />
       </div>
-      <JoinBox joinUrl={joinUrl} big />
+      <JoinBox big />
     </main>
   );
 }
@@ -215,13 +267,11 @@ function LiveView({
   points,
   now,
   offset,
-  joinUrl,
 }: {
   pc: PublicCourse;
   points: HistoryPoint[];
   now: number;
   offset: number;
-  joinUrl: string;
 }) {
   const idx = groupIndexMap(pc);
   const boardRef = useRef<HTMLOListElement>(null);
@@ -240,7 +290,7 @@ function LiveView({
       <aside class="screen-board">
         <WinBar title="RANKING.EXE" tone="orange" />
         <h2 class="board-title">
-          <Eyebrow>Ranking · 目前排行</Eyebrow>
+          <Eyebrow>目前排行</Eyebrow>
         </h2>
         <div class="board-head" aria-hidden="true">
           <span>名次</span>
@@ -258,8 +308,8 @@ function LiveView({
                 <span class="board-name">
                   <Swatch index={idx.get(g.id) ?? 0} />
                   <span class="group-short">{name.short}</span>
-                  {/* 金額位數多、放不下時不放標籤（上方「報告中」橫條已經寫了組別與倍率） */}
-                  {live?.group === g.id && live.weight > 1 && !long && <span class="board-live">報告中 ×{live.weight}</span>}
+                  {/* 金額位數多、放不下時不放標籤（上方「現在台上」橫條已經寫了組別與倍率） */}
+                  {live?.group === g.id && !long && <span class="board-live">台上</span>}
                 </span>
                 {/* 時段加權會出現小數（如 71.70464 萬），位數多時字縮小，不壓到組名 */}
                 <span class={`board-total${long ? ' board-total-long' : ''}`}>
@@ -275,21 +325,19 @@ function LiveView({
             );
           })}
         </ol>
-        <JoinBox joinUrl={joinUrl} />
+        <JoinBox />
       </aside>
     </main>
   );
 }
 
-function DarkView({ pc, now, joinUrl }: { pc: PublicCourse; now: number; joinUrl: string }) {
+function DarkView({ pc, now }: { pc: PublicCourse; now: number }) {
   const left = pc.darkEndsAt ? pc.darkEndsAt - now : 0;
   return (
     <main class="screen-dark">
       <div class="dark-main">
         <Sparkle class="dark-spark" size="3rem" color="var(--tnda-orange)" />
-        <div class="dark-kicker">
-          <span class="display">Dark</span> 暗盤中 · 金額隱藏
-        </div>
+        <div class="dark-kicker">暗盤中 · 金額隱藏</div>
         <div class={`dark-countdown${left <= 10_000 ? ' dark-final' : ''}`} role="timer" aria-live="off">
           <span key={Math.ceil(left / 1000)} class="tick">
             {countdown(left)}
@@ -297,24 +345,38 @@ function DarkView({ pc, now, joinUrl }: { pc: PublicCourse; now: number; joinUrl
         </div>
         <div class="dark-hint">倒數結束自動封盤</div>
         {presentingNow(pc, now) ? <PresentingBar pc={pc} now={now} size="screen" /> : <PayoutTable size="screen" compact />}
-        <JoinBox joinUrl={joinUrl} />
+        <JoinBox />
       </div>
       <GroupCarousel pc={pc} />
     </main>
   );
 }
 
-/** 封盤後、頒獎揭曉前：不顯示任何金額，輪播各組作品 */
-function WaitingView({ pc }: { pc: PublicCourse }) {
+/** 封盤後、頒獎揭曉前：不顯示任何金額，輪播各組作品。另一場還沒開盤就是中場休息，寫幾點回來 */
+function WaitingView({ pub, pc, now }: { pub: PublicState; pc: PublicCourse; now: number }) {
+  const next = nextAfterBreak(pub, pc.course);
+  const start = next && startsAt(pub, next, now);
   return (
     <main class="screen-dark screen-waiting">
       <div class="dark-main">
         <Sparkle class="dark-spark" size="3rem" color="var(--tnda-orange)" />
-        <div class="dark-kicker">
-          <span class="display">Closed</span> 已封盤
-        </div>
-        <div class="waiting-title">等待頒獎揭曉</div>
-        <div class="dark-hint">{courseLabel(pc.course)} · 封盤時間 {pc.closedAt ? clockTime(pc.closedAt) : '—'}</div>
+        {next ? (
+          <>
+            <div class="waiting-title">中場休息</div>
+            <div class="break-next">{start ? `${start.time} ${courseText(next, '開始')}` : courseText(next, '即將開始')}</div>
+            {start && start.leftMs < 12 * 3600_000 && (
+              <div class="break-left" role="timer" aria-live="off">
+                還有 <span>{longCountdown(start.leftMs)}</span>
+              </div>
+            )}
+            <div class="dark-hint">{courseText(pc.course, '的結果，頒獎時公布')}</div>
+          </>
+        ) : (
+          <>
+            <div class="waiting-title">等待頒獎揭曉</div>
+            {pc.closedAt && <div class="dark-hint">{clockTime(pc.closedAt)} 封盤</div>}
+          </>
+        )}
       </div>
       <GroupCarousel pc={pc} />
     </main>

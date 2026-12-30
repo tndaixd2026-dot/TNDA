@@ -1,7 +1,8 @@
 // 示範版：npm run build:demo → dist-demo/（一個 index.html，整個資料庫跑在瀏覽器裡）
 //   DEMO_URL=https://…     發佈後的網址，大螢幕的 QR code 用；沒有給就不顯示 QR code（沙盒裡不知道自己的網址）
-//   DEMO_ASSETS=wasm       發佈的地方收 .wasm、不收 .data 時：.data 改名成 .wasm，內容不變
-//   DEMO_ASSETS=text|gzip  發佈的地方不收 .wasm、.data 時，改存成 .txt（gzip 的下載量最小，但瀏覽器要新一點）
+//   DEMO_ASSETS=wasm       資料庫的檔案怎麼放（預設）：壓縮後包成合法的 .wasm。發佈的地方不收 .data，也不會幫忙壓縮
+//   DEMO_ASSETS=text       連 .wasm 都不收時：壓縮後存成 .txt（大三分之一）
+//   DEMO_ASSETS=raw        原本的 .wasm、.data（只能放在自己的網站）
 //   DEMO_FONTS=local       字型放在一起（多一百多個檔案），不用 Google Fonts
 //   DEMO_OUT=<資料夾>      換輸出位置
 import { readdirSync, readFileSync, statSync } from 'node:fs';

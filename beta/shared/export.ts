@@ -1,13 +1,9 @@
 // 期末成績的 Excel：把後台的資料整理成 6 張工作表；另外處理「貼上其他成績」和台灣時間的輸入框。
 // 都是純函式。分數照資料庫給的原值，不先四捨五入（顯示幾位小數交給 Excel 的格式）。
-import { COURSE_CSV_LABEL, groupNumber, nameKey, normalizeName } from './roster.ts';
+import { groupNumber, nameKey, normalizeName } from './roster.ts';
 import { weightedTotal, type AdminPeerStudent, type ExportData, type ExtraGrade } from './score.ts';
-import { COURSE_IDS, type CourseId, type RosterEntry } from './types.ts';
+import { COURSE_IDS, COURSE_SHORT, courseLabel, type CourseId, type RosterEntry } from './types.ts';
 import { excelTaipeiDate, type XlsxCell, type XlsxSheet } from './xlsx.ts';
-
-/** 成績表上的課名 */
-export const COURSE_GRADE_LABEL: Record<CourseId, string> = { wed: 'VSAI', thu: '跨域' };
-const courseCell = (c: CourseId) => `${COURSE_CSV_LABEL[c]} ${COURSE_GRADE_LABEL[c]}`;
 
 export const TODO_TEXT = '待補';
 const NOT_SCORED = '未評';
@@ -52,7 +48,7 @@ function semesterSheet(d: ExportData, roster: readonly RosterEntry[], course: Co
   const w = WEIGHTS[course];
   const heads = course === 'wed' ? ['出缺席 25%', '作業 25%', '期末專題 50%'] : ['個人 30%', '團隊 40%', '自評互評 30%'];
   return {
-    name: `${COURSE_GRADE_LABEL[course]} 學期成績`,
+    name: `${COURSE_SHORT[course]} 學期成績`,
     columns: [
       { header: '姓名', width: 14 },
       { header: '組別', width: 30 },
@@ -82,7 +78,7 @@ function rawScoreSheet(d: ExportData): XlsxSheet {
         const n = rows.length + 2;
         const role = j.courses?.[c];
         rows.push([
-          courseCell(c),
+          courseLabel(c),
           g.group,
           j.name,
           yesNo(role?.home ?? false),
@@ -129,7 +125,7 @@ function angelSheet(d: ExportData): XlsxSheet {
     // 依名次排；還沒有分數的放最後
     list.sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999));
     for (const { g, rank } of list) {
-      rows.push([courseCell(c), g.group, g.angelAvg ?? NOT_SCORED, g.angelAvg === null ? NOT_SCORED : g.angelN, rank, co.angel.includes(g.group) ? '是' : null]);
+      rows.push([courseLabel(c), g.group, g.angelAvg ?? NOT_SCORED, g.angelAvg === null ? NOT_SCORED : g.angelN, rank, co.angel.includes(g.group) ? '是' : null]);
     }
   }
   return {
@@ -153,7 +149,7 @@ function peerRawSheet(d: ExportData): XlsxSheet {
       const items = f.items.length ? f.items : [null];
       items.forEach((it, i) => {
         rows.push([
-          courseCell(c),
+          courseLabel(c),
           f.group,
           f.rater,
           it ? it.target : null,
@@ -198,7 +194,7 @@ function peerScoreSheet(d: ExportData, roster: readonly RosterEntry[]): XlsxShee
       const s = byName.get(r.name);
       const n = rows.length + 2;
       rows.push([
-        courseCell(c),
+        courseLabel(c),
         r.group,
         r.name,
         s && s.raters > 0 ? s.raters : NOT_SCORED,

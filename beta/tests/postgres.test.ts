@@ -4,7 +4,7 @@
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openPg } from '../server/pg.ts';
-import type { AdminScoring, JudgeSaved } from '../shared/score.ts';
+import type { AdminScoring, JudgeSaved, JudgeState, PeerState } from '../shared/score.ts';
 import type { AdminOverview, MeState, PublicState } from '../shared/types.ts';
 import type { Err } from './kit.ts';
 
@@ -233,6 +233,127 @@ describe.skipIf(!ADMIN_URL)('真正的 Postgres', () => {
       expect(failures).toEqual([]);
     }, 30_000);
 
+    it('同一格同時送到很多次（斷線後補送、兩台裝置）：不管誰先到，留下的都是最後按的那一次', async () => {
+      await scene('live');
+      const [token] = await judgeTokens();
+      const grp = (await call<AdminOverview>('lab_admin_overview', { pw: PW })).courses.wed.order[0];
+      let stale = 0;
+      for (let turn = 0; turn < 40; turn++) {
+        const t = Date.now() - 1000;
+        const r = await Promise.all(Array.from({ length: 12 }, (_, i) => i).sort(() => Math.random() - 0.5).map((i) =>
+          call<JudgeSaved & Err>('lab_judge_save', { token, course: 'wed', grp, item: 'creative', value: i, at: t + i })));
+        stale += r.filter((x) => x.stale).length;
+        const { rows } = await owner.query(`select creative from lab.score where course = 'wed' and grp = $1 and name_key = '業師a'`, [grp]);
+        expect([turn, rows[0].creative]).toEqual([turn, 11]);
+      }
+      expect(stale).toBeGreaterThan(0);
+      expect(failures).toEqual([]);
+    }, 30_000);
+
+    it('大家正在按分數時開始正式評分：彩排的分數一筆都不會混進來', async () => {
+      const tokens = await judgeTokens();
+      let old = 0;
+      for (let turn = 0; turn < 20; turn++) {
+        await scene('live');
+        for (const c of ['wed', 'thu']) await call('lab_admin_reset', { pw: PW, course: c });
+        await owner.query('update lab.event set official_at = null where id = 1');
+        const order = (await call<AdminOverview>('lab_admin_overview', { pw: PW })).courses.wed.order;
+        const { round } = await call<JudgeState>('lab_judge', { token: tokens[0] });
+        expect(round).toBe(0);
+        let stop = false;
+        const judges = tokens.map(async (token, i) => {
+          for (let n = 0; !stop; n++) {
+            const r = await call<JudgeSaved & Err>('lab_judge_save', { token, course: 'wed', grp: order[(n + i) % 5], item: 'visual', value: 50, at: Date.now(), round });
+            if (r.error) expect(r.error).toBe('old_round');
+            if (r.error) old++;
+          }
+        });
+        await new Promise((r) => setTimeout(r, Math.random() * 15));
+        expect((await call<AdminScoring & Err>('lab_admin_scores_start', { pw: PW })).error).toBeUndefined();
+        await new Promise((r) => setTimeout(r, 5));
+        stop = true;
+        await Promise.all(judges);
+        expect((await owner.query('select 1 from lab.score where creative is not null or visual is not null or experience is not null')).rows).toEqual([]);
+        // 換成新的一輪就能存
+        const now = await call<JudgeState>('lab_judge', { token: tokens[0] });
+        expect(now.round).toBeGreaterThan(0);
+        expect((await call<Err>('lab_judge_save', { token: tokens[0], course: 'wed', grp: order[0], item: 'visual', value: 60, at: Date.now(), round: now.round })).error).toBeUndefined();
+      }
+      expect(old).toBeGreaterThan(0);
+      expect(failures).toEqual([]);
+    }, 60_000);
+
+    it('兩台裝置同時存互評草稿：只有一台成功，另一台拿到對方的內容', async () => {
+      await scene('peer');
+      const { rows: empty } = await owner.query<{ name: string }>(`select r.name from lab.roster r where r.course = 'wed'
+        and not exists (select 1 from lab.peer_form f where f.course = 'wed' and f.name_key = r.name_key) order by r.name limit 5`);
+      expect(empty.length).toBeGreaterThan(0);
+      for (const { name } of empty) {
+        const token = await login(name, '0101');
+        let base = 0;
+        // 第一輪連那一列都還沒有，之後是改同一列
+        for (let turn = 0; turn < 10; turn++) {
+          type R = { draftAt?: number; conflict?: boolean; state?: PeerState };
+          const r = await Promise.all([1, 2, 3, 4].map((d) =>
+            call<R>('lab_peer_draft', { token, course: 'wed', form: { scores: {}, notes: {}, role: `第 ${turn} 輪、裝置 ${d}`, thanks: '' }, base })));
+          const ok = r.flatMap((x, i) => (x.draftAt ? [{ at: x.draftAt, device: i + 1 }] : []));
+          expect([name, turn, ok.length]).toEqual([name, turn, 1]);
+          for (const x of r.filter((y) => y.conflict)) {
+            expect(x.state!.courses.find((c) => c.course === 'wed')).toMatchObject({ draftAt: ok[0].at, draft: { role: `第 ${turn} 輪、裝置 ${ok[0].device}` } });
+          }
+          base = ok[0].at;
+        }
+      }
+      expect(failures).toEqual([]);
+    }, 30_000);
+
+    it('業師、學生正在存的時候改組名、改姓名：不會鎖死，分數、投資、互評都還在', async () => {
+      await scene('live');
+      const tokens = await judgeTokens();
+      const student = await login('王小明', '0101');
+      const start = await call<AdminOverview>('lab_admin_overview', { pw: PW });
+      const mine = start.roster.find((r) => r.name === '王小明' && r.course === 'wed')!.group;
+      const [first] = start.courses.wed.order;
+      const target = start.courses.wed.order.find((g) => g !== mine && g !== first)!;
+      await call('lab_admin_present', { pw: PW, course: 'wed', grp: target });
+      let [grp, person] = [target, '王小明'];
+      let stop = false;
+      const saved = new Map<number, number>();
+      const work = Promise.all([
+        ...tokens.map(async (token, i) => {
+          for (let n = 0; !stop; n++) {
+            const r = await call<JudgeSaved & Err>('lab_judge_save', { token, course: 'wed', grp, item: 'creative', value: n % 101, at: Date.now() });
+            if (r.error) expect(r.error).toBe('unknown_group'); // 剛好改到一半：用舊組名送的
+            else saved.set(i, n % 101);
+          }
+        }),
+        (async () => {
+          for (let n = 1; !stop; n++) await call('lab_invest', { token: student, course: 'wed', grp, amount: (n % 30) * 10_000 });
+        })(),
+      ]);
+      for (let turn = 1; turn <= 12; turn++) {
+        const [g2, p2] = [`改名後的組 ${turn}`, `王大明${turn}`];
+        const { roster } = await call<AdminOverview>('lab_admin_overview', { pw: PW });
+        const entries = roster.map((r) => ({ ...r, group: r.course === 'wed' && r.group === grp ? g2 : r.group, name: r.name === person ? `${person}→${p2}` : r.name }));
+        const r = await call<{ applied: boolean; errors: string[] } & Err>('lab_admin_roster', { pw: PW, entries, apply: true });
+        expect([r.applied, r.errors]).toEqual([true, []]);
+        [grp, person] = [g2, p2];
+        await new Promise((x) => setTimeout(x, 20));
+      }
+      stop = true;
+      await work;
+      expect((await call<PublicState>('lab_state')).courses.wed.presenting?.group).toBe(grp);
+      const cells = (await scoring()).courses.wed.groups.find((g) => g.group === grp)!.cells;
+      for (const [i, v] of saved) expect(cells[`業師${'ABCDEFG'[i]}`]?.creative).toBe(v);
+      const m = await call<MeState>('lab_me', { token: student });
+      expect(m.name).toBe(person);
+      const { rows } = await owner.query(`select a.name_key, a.grp, a.amount from lab.alloc a where (select coalesce(sum(l.amount), 0) from lab.lot l
+        where l.course = a.course and l.name_key = a.name_key and l.grp = a.grp) <> a.amount`);
+      expect(rows).toEqual([]);
+      expect(failures).toEqual([]);
+      await scene('live');
+    }, 60_000);
+
     it('後台亂按、大家同時操作 8 秒：沒有鎖死、沒有逾時、沒有伺服器錯誤', async () => {
       await scene('award');
       const mentors = await judgeTokens();
@@ -271,6 +392,8 @@ describe.skipIf(!ADMIN_URL)('真正的 Postgres', () => {
           () => ['lab_admin_account_save', { pw: PW, entries: [{ name: '臨時業師', role: 'mentor', password: 'abcd' }], apply: true }],
           () => ['lab_admin_account_delete', { pw: PW, name: pick(['臨時業師', '來賓1', '來賓2']) }],
           () => ['lab_admin_roster', { pw: PW, entries: ov.roster, apply: true }],
+          () => ['lab_admin_roster', { pw: PW, entries: ov.roster.map((r) => (r.course === c && r.group === groups[c][0] ? { ...r, group: '臨時改的組名' } : r)), apply: true }],
+          () => ['lab_admin_roster', { pw: PW, entries: ov.roster.map((r) => (r.name === '王小明' ? { ...r, name: '王小明→王大明' } : r)), apply: true }],
           () => ['lab_admin_scores_start', { pw: PW }],
           () => ['lab_admin_export', { pw: PW }],
           () => ['lab_admin_test_scene', { pw: PW, scene: pick(['live', 'dark', 'award', 'peer']) }],
@@ -281,11 +404,12 @@ describe.skipIf(!ADMIN_URL)('真正的 Postgres', () => {
       const blank = { scores: {}, notes: {}, role: 'x', thanks: 'y' };
       await Promise.all([
         ...Array.from({ length: 4 }, () => loop(10, admin)),
-        ...mentors.map((token) => loop(20, () => { const c = course(); return ['lab_judge_save', { token, course: c, grp: pick(groups[c]), item: pick(['creative', 'visual', 'experience']), value: rnd(101) }]; })),
+        ...mentors.map((token) => loop(20, () => { const c = course(); return ['lab_judge_save', { token, course: c, grp: pick(groups[c]), item: pick(['creative', 'visual', 'experience']), value: rnd(101), at: Date.now() - rnd(3000) }]; })),
         ...students.map((token) => loop(40, () => { const c = course(); return pick<[string, Record<string, unknown>]>([
           ['lab_invest', { token, course: c, grp: pick(groups[c]), amount: rnd(40) * 10_000 }],
           ['lab_me', { token }],
           ['lab_peer_draft', { token, course: c, form: blank }],
+          ['lab_peer_draft', { token, course: c, form: blank, base: Date.now() - rnd(3000) }],
           ['lab_peer', { token }],
         ]); })),
         ...Array.from({ length: 6 }, () => loop(20, () => pick<[string, Record<string, unknown>]>([['lab_state', {}], ['lab_history', {}], ['lab_login', { name: pick(['來賓1', '來賓2', '臨時業師']), password: pick(['TNDA', 'abcd']) }]]))),

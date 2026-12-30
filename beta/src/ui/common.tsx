@@ -79,20 +79,9 @@ export function GroupName({ id, index, stacked }: { id: string; index?: number; 
   );
 }
 
-const PHASE_EN: Record<Phase, string> = {
-  pending: 'Standby',
-  open: 'Live',
-  dark: 'Dark',
-  closed: 'Closed',
-};
-
 export function PhaseBadge({ phase, remainingMs }: { phase: Phase; remainingMs?: number }) {
   return (
     <span class={`phase-badge phase-${phase}`}>
-      <span class="phase-en">{PHASE_EN[phase]}</span>
-      <span class="phase-dot" aria-hidden="true">
-        ·
-      </span>
       {PHASE_LABEL[phase]}
       {phase === 'dark' && remainingMs !== undefined && <span class="phase-timer">{countdown(remainingMs)}</span>}
     </span>

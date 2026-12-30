@@ -1,5 +1,5 @@
 // 業師：評分＋投資。評分的資料與儲存在 use-judge.ts（每按一次就存，斷網會留著補送）。
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { countdown } from '../../shared/format.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import {
@@ -14,30 +14,57 @@ import {
   type EventInfo,
   type ScoreValues,
 } from '../../shared/score.ts';
-import { COURSE_IDS, COURSE_INFO, type CourseId, type PublicState } from '../../shared/types.ts';
-import { useJudge, type Judge } from '../use-judge.ts';
+import { COURSE_IDS, COURSE_SHORT, courseLabel, type CourseId, type PublicState } from '../../shared/types.ts';
+import { useJudge, useLost, type Judge } from '../use-judge.ts';
 import type { PendingScore } from '../save-queue.ts';
 import { Logo, useToast } from '../ui/common.tsx';
 import { useConfirm } from '../ui/confirm.tsx';
 import { presentingNow, type PresentingNow } from '../ui/Presenting.tsx';
 import { CriterionCard } from '../ui/score/CriterionCard.tsx';
 import { GroupInfo, useJudgeGroup } from '../ui/score/GroupInfo.tsx';
-import { COURSE_NAME, GroupList, samePick, type Pick } from '../ui/score/GroupList.tsx';
+import { GroupList, samePick, type Pick } from '../ui/score/GroupList.tsx';
 import { Icon } from '../ui/score/icons.tsx';
 import type { PageProps } from './Home.tsx';
 import { Market } from './Student.tsx';
 
-const STAGE_LABEL: Record<string, string> = { pitch: '簡報', demo: '演示', review: '講評' };
+/** 手機橫拿：畫面很矮，換組後直接捲到評分的地方 */
+const FLAT = '(min-width: 640px) and (max-height: 500px)';
 /** 倒數剩這麼多就變醒目 */
 const SOON_MS = 5 * 60_000;
 
 const shortOf = (group: string) => splitGroupLabel(group).short;
-/** 後面要接中文字時用：組名是英文或數字結尾就空一格 */
-const named = (group: string) => shortOf(group).replace(/([A-Za-z0-9])$/, '$1 ');
+/** 後面要接中文字時用：英文或數字結尾就空一格 */
+const spaced = (text: string) => text.replace(/([A-Za-z0-9])$/, '$1 ');
+const named = (group: string) => spaced(shortOf(group));
+/** 兩堂都有「第2組」：不是現在這堂的就加上堂課名稱 */
+const namedFrom = (p: Pick, cur: Pick) => (p.course === cur.course ? '' : spaced(COURSE_SHORT[p.course])) + named(p.group);
+/** 動詞＋組名：「看第2組」「看 VSAI 第2組」 */
+const verb = (v: string, name: string) => v + (/^[A-Za-z0-9]/.test(name) ? ' ' : '') + name;
 const minSec = (ms: number) => {
   const s = Math.max(0, Math.ceil(ms / 1000));
   return s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`;
 };
+
+/** 頁首的倒數：離中場休息多久、休息到幾點、離最後一組結束多久。short 給手機用 */
+function headMark(pub: PublicState, now: number, busy: boolean): { label: string; short: string; value: string | null; soon: boolean } | null {
+  const ev = pub.event;
+  const { wed, thu } = pub.courses;
+  const back = ev.startAt.thu;
+  // 下半場有組上過台了＝休息結束。照實際進度走：提早結束就提早算休息，還有組在台上就不算
+  const second = Object.keys(thu.presented).length > 0;
+  const rest = wed.phase === 'closed' || (wed.phase !== 'dark' && ev.breakAt !== null && now >= ev.breakAt);
+  if (rest && !busy && !second && back !== null && now < back) {
+    return { label: '中場休息中', short: '休息中', value: `${taipeiTime(back)} 繼續`, soon: back - now <= SOON_MS };
+  }
+  const m = nextMark(second ? { ...ev, breakAt: null } : ev, now);
+  if (!m) return null;
+  return {
+    label: m.label,
+    short: { start: '離開始', break: '離休息', end: '離結束', over: m.label }[m.kind],
+    value: m.kind === 'over' ? null : longCountdown(m.leftMs),
+    soon: (m.kind === 'break' || m.kind === 'end') && m.leftMs <= SOON_MS,
+  };
+}
 
 export function Mentor(props: PageProps) {
   const { token, live, now, onLogout } = props;
@@ -47,22 +74,27 @@ export function Mentor(props: PageProps) {
   const confirm = useConfirm();
   const [tab, setTab] = useState<'score' | 'invest'>('score');
   const [picked, setPicked] = useState<Pick | null>(null);
-  // 伺服器不收的分數（例如斷網時改的，連上時已經封盤）：留在畫面上，直到按掉
-  const [lost, setLost] = useState<PendingScore[]>([]);
+  // 伺服器不收的分數：留在畫面上，直到按掉
+  const losses = useLost(me.name);
 
   const phaseKey = COURSE_IDS.map((c) => `${pub.courses[c].phase}:${pub.courses[c].closedAt ?? ''}`).join('|');
   const judge = useJudge({
     token,
     name: me.name,
+    offset: live.offset,
     phaseKey,
-    onError: (message, p) => {
+    onError: (message, p, code) => {
+      if (code === 'old_round') return toast.show('這是彩排時的分數，沒有存進正式評分', 'error');
       toast.show(`${named(p.group)}沒存到：${message}`, 'error');
-      setLost((l) => [...l.filter((x) => !(x.course === p.course && x.group === p.group && x.item === p.item)), p]);
+      losses.add(p);
     },
     onSession: (message) => onLogout(message),
   });
   const latest = useRef(judge);
   latest.current = judge;
+  // 正式評分開始了，彩排時沒存到的就不用管了
+  const round = judge.state?.round;
+  const lost = losses.lost.filter((p) => round === undefined || p.round === undefined || p.round === round);
 
   const event = pub.event;
   const stage: Record<CourseId, PresentingNow | null> = { wed: presentingNow(pub.courses.wed, now), thu: presentingNow(pub.courses.thu, now) };
@@ -75,31 +107,49 @@ export function Mentor(props: PageProps) {
     const pc = pub.courses[c];
     return pc.phase !== 'closed' && !(pc.phase === 'dark' && pc.darkEndsAt !== null && now >= pc.darkEndsAt);
   };
-  const judging: Record<CourseId, boolean> = {
-    wed: judge.state?.courses.wed.judging ?? false,
-    thu: judge.state?.courses.thu.judging ?? false,
-  };
+  const both = <T,>(f: (c: CourseId) => T): Record<CourseId, T> => ({ wed: f('wed'), thu: f('thu') });
+  const judging = both((c) => judge.state?.courses[c].judging ?? false);
+  const locked = both((c) => judging[c] && !canEdit(c));
+  const reopened = both((c) => judging[c] && pub.courses[c].phase === 'closed' && judge.state!.courses[c].reopened);
   const missing = (c: CourseId, g: string) => missingItems(judge.scoreOf(c, g));
-  const todo = (c: CourseId, g: string) => canEdit(c) && missing(c, g) > 0;
+  const todo = (p: Pick) => canEdit(p.course) && missing(p.course, p.group) > 0;
 
   const all: Pick[] = COURSE_IDS.flatMap((course) => event.orders[course].map((group) => ({ course, group })));
+  // 台上那組剛好被改名、刪掉時，等下一次更新
   const onStage: Pick | null = (() => {
-    const c = stage[pub.active] ? pub.active : COURSE_IDS.find((x) => stage[x]);
+    const up = (x: CourseId) => !!stage[x] && event.orders[x].includes(stage[x]!.group);
+    const c = up(pub.active) ? pub.active : COURSE_IDS.find(up);
     return c ? { course: c, group: stage[c]!.group } : null;
   })();
-  // 下一組：正在台上的優先，再來照順序找還沒評完的（找到最後一組再繞回來）
-  const nextOf = (from: Pick | null): Pick | null => {
-    if (onStage && !samePick(onStage, from) && todo(onStage.course, onStage.group)) return onStage;
+  /** 上過台了沒（助教沒按上台時，照預定的時間算） */
+  const wasUp = (p: Pick): boolean => {
+    const pc = pub.courses[p.course];
+    if (pc.phase === 'dark' || pc.phase === 'closed') return true;
+    if (pc.phase === 'pending') return false;
+    if (pc.presented[p.group]) return true;
+    const slot = slotOf(event, p.course, p.group);
+    return !onStage && slot !== null && now >= slot.from;
+  };
+  // 評完之後看哪一組：正在台上、還沒評完的 → 上過台、漏評的。台上那組剛評完就等下一組上台，不叫他回頭或先評還沒上台的
+  const nextOf = (from: Pick): Pick | null => {
+    if (onStage && !samePick(onStage, from) && todo(onStage)) return onStage;
+    if (samePick(onStage, from) && pub.courses[from.course].phase === 'open') return null;
     const i = all.findIndex((p) => samePick(p, from));
-    return [...all.slice(i + 1), ...all.slice(0, Math.max(0, i))].find((p) => todo(p.course, p.group)) ?? null;
+    return [...all.slice(i + 1), ...all.slice(0, Math.max(0, i))].find((p) => todo(p) && wasUp(p)) ?? null;
   };
 
-  // 第一次進來：正在台上的組 → 第一個沒評完的 → 第一組。之後台上換組不會自動切走
+  // 助教開放補改的那堂：沒評完的組優先，都評完就從第一組
+  const openAgain = COURSE_IDS.filter((c) => reopened[c] && event.orders[c].length > 0).map((course) => {
+    const groups = all.filter((p) => p.course === course);
+    return groups.find(todo) ?? groups[0];
+  });
+  // 第一次進來：正在台上的組 → 助教又開放的 → 第一個沒評完的 → 第一組。之後台上換組不會自動切走
   const valid = picked && event.orders[picked.course].includes(picked.group) ? picked : null;
   const first =
     judge.state && !valid
       ? ((onStage && judging[onStage.course] ? onStage : null) ??
-        all.find((p) => todo(p.course, p.group)) ??
+        openAgain[0] ??
+        all.find(todo) ??
         onStage ??
         all.find((p) => p.course === pub.active) ??
         all[0] ??
@@ -113,23 +163,35 @@ export function Mentor(props: PageProps) {
   const info = useJudgeGroup(token, cur?.course ?? null, cur?.group ?? null, (m) => onLogout(m));
 
   const main = useRef<HTMLElement>(null);
-  function go(p: Pick) {
+  const title = useRef<HTMLHeadingElement>(null);
+  const toTitle = useRef(false);
+  /** 換組。focus：按的按鈕換組後會不見（或變成別組的），焦點移到新的組名，也會唸出來 */
+  function go(p: Pick, focus = true) {
+    toTitle.current = focus && !samePick(p, cur);
     setPicked(p);
     // 捲到很下面看資料時換組：回到這一組的最上面
     const el = main.current;
-    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start' });
+    if (el && (el.getBoundingClientRect().top < 0 || matchMedia(FLAT).matches)) el.scrollIntoView({ block: 'start' });
   }
+  useLayoutEffect(() => {
+    if (toTitle.current) title.current?.focus({ preventScroll: true });
+    toTitle.current = false;
+  }, [cur?.course, cur?.group]);
 
   async function logout() {
-    if (latest.current.pending > 0) {
+    // 打到一半的數字先收下來，再把還沒存的送完
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    if (latest.current.pending > 0 && (latest.current.status === 'offline' || !(await latest.current.flush()))) {
       const ok = await confirm.ask({
         title: `還有 ${latest.current.pending} 筆分數沒存到`,
         body: <p>先不要登出，連上網路就會自動送出。現在登出的話，要在這台裝置重新登入才會補送</p>,
-        ok: '還是要登出',
+        ok: '照樣登出',
+        cancel: '先不要',
         tone: 'danger',
       });
       if (!ok) return;
     }
+    // 伺服器上的這個登入由 Home 作廢（lab_logout）
     onLogout();
   }
 
@@ -140,11 +202,12 @@ export function Mentor(props: PageProps) {
 
   // 分數送不出去就是沒連上，不用等定時查詢也失敗
   const connected = live.connected && judge.status !== 'offline';
-  const mark = nextMark(event, now);
-  const soon = mark !== null && (mark.kind === 'break' || mark.kind === 'end') && mark.leftMs <= SOON_MS;
+  // 開放補改的是另一堂：上面多一條「去改」
+  const elsewhere = openAgain.filter((p) => p.course !== cur?.course);
+  const mark = headMark(pub, now, onStage !== null);
 
   return (
-    <div class="mentor">
+    <div class={`mentor${tab === 'score' ? ' is-score' : ''}`}>
       <header class="mx-head">
         <span class="mx-head-logo">
           <Logo tone="white" size={30} wordmark={false} />
@@ -159,25 +222,18 @@ export function Mentor(props: PageProps) {
           </button>
         </nav>
         {mark && (
-          <div class={`mx-mark${soon ? ' is-soon' : ''}`}>
+          <div class={`mx-mark${mark.soon ? ' is-soon' : ''}`}>
             <Icon name="clock" size={22} />
-            <span>
-              {mark.kind === 'break' || mark.kind === 'end' ? (
-                <>
-                  <span class="mx-mark-far">距離</span>
-                  {mark.label.replace(/^距離/, '')}
-                </>
-              ) : (
-                mark.label
-              )}
-            </span>
-            {mark.kind !== 'over' && <strong>{longCountdown(mark.leftMs)}</strong>}
+            <span class="mx-long">{mark.label}</span>
+            <span class="mx-short">{mark.short}</span>
+            {mark.value && <strong>{mark.value}</strong>}
           </div>
         )}
-        <div class="mx-me">
-          <span class={`mx-conn${connected ? '' : ' is-off'}`} role="status">
+        <div class={`mx-me${connected ? '' : ' is-off'}`}>
+          <span class="mx-conn" role="status">
             <i aria-hidden="true" />
-            <span>{connected ? '已連線' : '重新連線中'}</span>
+            <span class="mx-long">{connected ? '已連線' : '重新連線中'}</span>
+            <span class="mx-short">{connected ? '已連線' : '離線'}</span>
           </span>
           <span class="mx-name">
             <Icon name="person" size={20} />
@@ -203,16 +259,40 @@ export function Mentor(props: PageProps) {
           <GroupList
             event={event}
             cur={cur}
-            live={{ wed: stage.wed?.group ?? null, thu: stage.thu?.group ?? null }}
+            live={both((c) => stage[c]?.group ?? null)}
             judging={judging}
+            locked={locked}
+            reopened={reopened}
             missing={missing}
-            onPick={go}
+            onPick={(p) => go(p, false)}
           />
-          <main class={`mx-main${COURSE_IDS.some((c) => judging[c] && pub.courses[c].phase === 'dark') ? ' is-dark' : ''}`} ref={main}>
+          <main class={`mx-main${elsewhere.length > 0 || COURSE_IDS.some((c) => judging[c] && pub.courses[c].phase === 'dark') ? ' is-tight' : ''}`} ref={main}>
+            {elsewhere.map((p) => (
+              <section key={p.course} class="mx-again" role="status">
+                <Icon name="unlock" size={24} />
+                <p>
+                  {verb('助教開放了', COURSE_SHORT[p.course])}，<span class="mx-nobr">可以改分數</span>
+                </p>
+                <button type="button" onClick={() => go(p)}>
+                  去改
+                  <Icon name="arrow" size={20} />
+                </button>
+              </section>
+            ))}
             {COURSE_IDS.map((c) => (
               <DarkBar key={c} course={c} pub={pub} now={now} show={judging[c]} cur={cur} missing={missing} onPick={go} />
             ))}
-            <GroupHead cur={cur} pub={pub} event={event} onStage={onStage} stage={onStage ? stage[onStage.course] : null} onPick={go} />
+            <GroupHead
+              cur={cur}
+              pub={pub}
+              event={event}
+              onStage={onStage}
+              stage={onStage ? stage[onStage.course] : null}
+              stageTodo={onStage !== null && (todo(onStage) || !judging[onStage.course])}
+              wasUp={wasUp(cur)}
+              title={title}
+              onPick={go}
+            />
             <div class="mx-work">
               <ScorePanel
                 key={`${cur.course}|${cur.group}`}
@@ -222,9 +302,10 @@ export function Mentor(props: PageProps) {
                 closed={pub.courses[cur.course].phase === 'closed'}
                 editable={canEdit(cur.course)}
                 next={nextOf(cur)}
+                more={all.some((p) => !samePick(p, cur) && todo(p))}
+                undone={all.filter((p) => p.course === cur.course && missing(p.course, p.group) > 0).length}
                 lost={lost}
-                onClearLost={() => setLost([])}
-                onBad={() => toast.show('分數要是 0 到 100 的整數', 'error')}
+                onSaved={losses.drop}
                 onPick={go}
               />
               <GroupInfo data={info.data} failed={info.failed} />
@@ -253,7 +334,7 @@ function DarkBar({ course, pub, now, show, cur, missing, onPick }: {
   const left = pc.darkEndsAt - now;
   const rest = pub.event.orders[course].filter((g) => missing(course, g) > 0);
   return (
-    <section class="mx-dark" aria-label={`${COURSE_NAME[course]}快要鎖定分數`}>
+    <section class="mx-dark" aria-label={`${courseLabel(course)}快要鎖定分數`}>
       <p class="mx-dark-time">
         <Icon name="lock" size={26} />
         {left > 0 ? (
@@ -264,7 +345,7 @@ function DarkBar({ course, pub, now, show, cur, missing, onPick }: {
         ) : (
           <span>正在鎖定分數</span>
         )}
-        <small>{COURSE_NAME[course]}</small>
+        <small>{COURSE_SHORT[course]}</small>
       </p>
       {rest.length === 0 ? (
         <p class="mx-dark-ok">
@@ -286,24 +367,43 @@ function DarkBar({ course, pub, now, show, cur, missing, onPick }: {
   );
 }
 
+/** 台上換組時唸一次「第N組上台了」；自己換到別組看不會再唸 */
+function useStageNews(onStage: Pick | null): string {
+  const key = onStage ? `${onStage.course}|${onStage.group}` : '';
+  const last = useRef(key);
+  const [news, setNews] = useState('');
+  useEffect(() => {
+    if (last.current === key) return;
+    last.current = key;
+    setNews(onStage ? `${spaced(COURSE_SHORT[onStage.course])}${named(onStage.group)}上台了` : '');
+  }, [key]);
+  return news;
+}
+
 /** 組名、題目、組員、現在台上是哪一組 */
-function GroupHead({ cur, pub, event, onStage, stage, onPick }: {
+function GroupHead({ cur, pub, event, onStage, stage, stageTodo, wasUp, title, onPick }: {
   cur: Pick;
   pub: PublicState;
   event: EventInfo;
   onStage: Pick | null;
   stage: PresentingNow | null;
+  /** 台上那組還沒評完（或不用評，但可以跟著看） */
+  stageTodo: boolean;
+  /** 現在看的這組上過台了 */
+  wasUp: boolean;
+  title: { current: HTMLHeadingElement | null };
   onPick: (p: Pick) => void;
 }) {
   const g = pub.courses[cur.course].groups.find((x) => x.id === cur.group);
   const { short, nick } = splitGroupLabel(cur.group);
   const slot = slotOf(event, cur.course, cur.group);
   const here = samePick(cur, onStage);
+  const news = useStageNews(onStage);
   const part = stage && (
     <span class="mx-stage-part">
       {stage.stage ? (
         <>
-          {STAGE_LABEL[stage.stage.key] ?? stage.stage.label} 剩 <b>{countdown(stage.leftMs)}</b>
+          {stage.stage.label} 剩 <b>{countdown(stage.leftMs)}</b>
         </>
       ) : (
         '講評時間到'
@@ -313,36 +413,55 @@ function GroupHead({ cur, pub, event, onStage, stage, onPick }: {
   return (
     <header class="mx-group">
       <div class="mx-group-name">
-        <h1>
+        <h1 ref={title} tabIndex={-1}>
           {nick && <span class="mx-no">{short}</span>}
           {nick || short}
         </h1>
         {g?.slogan && <p class="mx-slogan">{g.slogan}</p>}
         <p class="mx-group-meta">
           <span>
-            {COURSE_NAME[cur.course]}
+            {courseLabel(cur.course)}
             {slot && ` ${taipeiTime(slot.from)} 上台`}
           </span>
           {g && g.memberNames.length > 0 && <span>{g.memberNames.join('、')}</span>}
         </p>
       </div>
-      {onStage && !here ? (
+      {here ? (
+        <div class="mx-stage is-here">
+          <Icon name="mic" size={22} />
+          <strong>正在台上</strong>
+          {part}
+        </div>
+      ) : onStage && stageTodo ? (
         <button type="button" class="mx-stage is-other" onClick={() => onPick(onStage)}>
           <Icon name="mic" size={22} />
-          <strong>{named(onStage.group)}上台了，切過去</strong>
+          <strong>
+            {namedFrom(onStage, cur)}上台了，<span class="mx-nobr">切過去</span>
+          </strong>
           {part}
           <Icon name="arrow" size={20} />
         </button>
-      ) : here || pub.courses[pub.active].phase === 'open' ? (
-        <div class={`mx-stage${here ? ' is-here' : ''}`}>
+      ) : !wasUp ? (
+        <div class="mx-stage">
+          <Icon name="clock" size={22} />
+          <strong>這組還沒上台</strong>
+          <span class="mx-stage-part">{onStage ? verb('台上是', namedFrom(onStage, cur)) : slot && `${taipeiTime(slot.from)} 開始`}</span>
+        </div>
+      ) : onStage ? (
+        <button type="button" class="mx-stage" onClick={() => onPick(onStage)}>
           <Icon name="mic" size={22} />
-          <strong>{here ? '正在台上' : '現在沒有人在台上'}</strong>
-          {here && part}
+          <strong>{namedFrom(onStage, cur)}還在台上</strong>
+          {part}
+        </button>
+      ) : pub.courses[pub.active].phase === 'open' ? (
+        <div class="mx-stage">
+          <Icon name="mic" size={22} />
+          <strong>現在沒有人在台上</strong>
         </div>
       ) : null}
       {/* 倒數每秒會變，不放進即時朗讀；只在換組時唸一次 */}
       <span class="mx-sr" role="status">
-        {onStage && !here ? `${named(onStage.group)}上台了` : ''}
+        {news}
       </span>
     </header>
   );
@@ -359,16 +478,21 @@ function useAfter(on: boolean, ms: number): boolean {
   return on && past;
 }
 
-function ScorePanel({ cur, judge, latest, closed, editable, next, lost, onClearLost, onBad, onPick }: {
+function ScorePanel({ cur, judge, latest, closed, editable, next, more, undone, lost, onSaved, onPick }: {
   cur: Pick;
   judge: Judge;
   latest: { current: Judge };
   closed: boolean;
   editable: boolean;
+  /** 評完之後要看的組；沒有就是 null */
   next: Pick | null;
+  /** 還有別組沒評完（包含還沒上台的） */
+  more: boolean;
+  /** 這堂還有幾組沒評完 */
+  undone: number;
   lost: PendingScore[];
-  onClearLost: () => void;
-  onBad: () => void;
+  /** 這一格重新存了、或看過提示了（不給就是全部）：從「沒存到」拿掉 */
+  onSaved: (p?: { course: CourseId; group: string; item: PendingScore['item'] }) => void;
   onPick: (p: Pick) => void;
 }) {
   const { course, group } = cur;
@@ -385,11 +509,11 @@ function ScorePanel({ cur, judge, latest, closed, editable, next, lost, onClearL
         <strong>這 {lost.length} 筆沒存到，請告訴助教</strong>
         {lost.map((p) => (
           <span key={`${p.course}${p.group}${p.item}`}>
-            {COURSE_NAME[p.course]} {shortOf(p.group)} {CRITERIA.find((c) => c.key === p.item)?.label} {p.value ?? '清空'}
+            {COURSE_SHORT[p.course]} {shortOf(p.group)} {CRITERIA.find((c) => c.key === p.item)?.label} {p.value ?? '清空'}
           </span>
         ))}
       </p>
-      <button type="button" aria-label="知道了，關掉這個提示" onClick={onClearLost}>
+      <button type="button" aria-label="知道了，關掉這個提示" onClick={() => onSaved()}>
         <Icon name="close" size={20} />
       </button>
     </div>
@@ -404,9 +528,9 @@ function ScorePanel({ cur, judge, latest, closed, editable, next, lost, onClearL
           <p>可以看這一組的資料</p>
         </div>
         {next && (
-          <button type="button" class="mx-next" onClick={() => onPick(next)}>
+          <button type="button" class="mx-next is-go" onClick={() => onPick(next)}>
             <span class="mx-next-label">
-              去評{COURSE_INFO[next.course].day}{shortOf(next.group)}
+              {verb('去評', namedFrom(next, cur))}
               <Icon name="arrow" size={20} />
             </span>
           </button>
@@ -421,23 +545,37 @@ function ScorePanel({ cur, judge, latest, closed, editable, next, lost, onClearL
     if (lack) {
       const el = document.getElementById(`crit-${lack.key}`);
       el?.scrollIntoView({ block: 'center' });
-      el?.querySelector('input')?.focus({ preventScroll: true });
+      // 手機不要自己跳出鍵盤：焦點放在第一個等級
+      el?.querySelector<HTMLElement>(matchMedia('(pointer: coarse)').matches ? '.mx-grade' : 'input')?.focus({ preventScroll: true });
       return;
     }
     if (next) onPick(next);
   }
 
-  const label = editable && left > 0 ? `還有 ${left} 項沒評` : !next ? (editable ? '全部評完了' : '分數已鎖定') : !editable ? '看下一組' : offline ? '還沒存到，看下一組' : slow ? '正在存，看下一組' : '已儲存，看下一組';
-  const idle = !next && (left === 0 || !editable);
+  const lack = editable && left > 0;
+  const idle = !lack && !next;
+  const saved = !offline && !slow;
+  const label = lack
+    ? `還有 ${left} 項沒評`
+    : next
+      ? verb('看', namedFrom(next, cur))
+      : !editable
+        ? '分數已鎖定'
+        : more
+          ? '等下一組上台'
+          : '全部評完了';
 
   return (
     <section class="mx-score" id="score" tabIndex={-1} aria-label="評分">
       {lostBar}
-      <div class={`mx-save is-${!editable ? 'locked' : offline ? 'offline' : slow ? 'saving' : closed ? 'reopened' : 'saved'}`} role="status">
+      <div class={`mx-save is-${!editable ? 'locked' : offline ? 'offline' : slow ? 'saving' : closed ? 'reopened' : left === CRITERIA.length ? 'new' : 'saved'}`} role="status">
         {!editable ? (
           <>
             <Icon name="lock" size={22} />
-            {closed ? '已封盤，分數鎖定' : '正在鎖定分數'}
+            <span>
+              {closed ? '已封盤，分數鎖定' : '正在鎖定分數'}
+              {closed && undone > 0 && <small>還有 {undone} 組沒評完，請助教重新開放</small>}
+            </span>
           </>
         ) : offline ? (
           <>
@@ -454,7 +592,7 @@ function ScorePanel({ cur, judge, latest, closed, editable, next, lost, onClearL
         ) : closed ? (
           <>
             <Icon name="unlock" size={22} />
-            <span>助教重新開放你補評分</span>
+            <span>助教重新開放，可以改分數</span>
             {left < CRITERIA.length && (
               <span class="mx-save-ok">
                 <Icon name="check" size={18} stroke={3} />
@@ -463,10 +601,7 @@ function ScorePanel({ cur, judge, latest, closed, editable, next, lost, onClearL
             )}
           </>
         ) : left === CRITERIA.length ? (
-          <>
-            <Icon name="check" size={22} />
-            按了就自動儲存
-          </>
+          '按了就自動儲存'
         ) : (
           <>
             <Icon name="check" size={22} stroke={3} />
@@ -481,18 +616,24 @@ function ScorePanel({ cur, judge, latest, closed, editable, next, lost, onClearL
           value={s[c.key]}
           read={() => latest.current.scoreOf(course, group)[c.key]}
           disabled={!editable}
-          onSave={(v) => latest.current.save(course, group, c.key, v)}
-          onBad={onBad}
+          onSave={(v) => {
+            onSaved({ course, group, item: c.key });
+            latest.current.save(course, group, c.key, v);
+          }}
         />
       ))}
-      <button type="button" class="mx-next" aria-disabled={idle ? 'true' : undefined} onClick={pressNext}>
+      <button type="button" class={`mx-next${lack ? ' is-lack' : idle ? ' is-idle' : ' is-go'}`} aria-disabled={idle ? 'true' : undefined} onClick={pressNext}>
         <span class="mx-total">
           <span class="mx-sr">加權總分 </span>
           {scoreText(weightedTotal(s), '––')}
         </span>
         <span class="mx-next-label">
-          {label}
-          {idle ? <Icon name={editable ? 'check' : 'lock'} size={20} /> : left === 0 || !editable ? <Icon name="arrow" size={20} /> : null}
+          {idle && <Icon name={editable ? 'check' : 'lock'} size={20} stroke={editable ? 3 : 2} />}
+          <span>
+            {idle && editable && more && saved && '已儲存，'}
+            <span class="mx-nobr">{label}</span>
+          </span>
+          {!lack && !idle && <Icon name="arrow" size={20} />}
         </span>
       </button>
     </section>

@@ -1,8 +1,10 @@
 // 投資規則：用 PGlite 跑真正的 supabase/schema.sql，透過和 Supabase 相同的 RPC 網址驗證所有規則。
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { SCHEMA_SQL } from '../server/db.ts';
 import { BUDGET } from '../shared/rules.ts';
 import type { AdminOverview, MeState, PublicState } from '../shared/types.ts';
-import { W, STUDENT_PW, PW, ROSTER, db, reset, call, state, me, reveal, invest, phase, adminResults, sleep, present, presentAt, lotsByName, type Err, useInvestServer } from './kit.ts';
+import { W, STUDENT_PW, PW, ROSTER, base, db, reset, call, state, me, reveal, invest, phase, adminResults, sleep, present, presentAt, lotsByName, type Err, useInvestServer } from './kit.ts';
 
 useInvestServer();
 
@@ -253,7 +255,7 @@ describe('報告時段加權', () => {
   const MIN = 60_000;
   const totals = async () => Object.fromEntries((await state()).courses.wed.groups.map((g) => [g.id, g.total]));
 
-  it('按「開始報告」後投給報告中的組：簡報 ×1.4、Demo ×1.2、講評 ×1.1、之後 ×1；別組 ×1', async () => {
+  it('按「開始報告」後投給報告中的組：簡報 ×1.4、演示 ×1.2、講評 ×1.1、之後 ×1；別組 ×1', async () => {
     expect((await present('wed', '第2組')).error).toBeUndefined();
     const pub = (await state()).courses.wed;
     expect(pub.presenting?.group).toBe('第2組');
@@ -265,7 +267,7 @@ describe('報告時段加權', () => {
     // 同時投給沒在報告的第3組 ×1
     await invest('甲', '第3組', 10 * W);
     expect((await totals())['第3組']).toBe(10 * W);
-    // Demo（4 分鐘）、講評（12 分鐘）、結束後（17 分鐘）
+    // 演示（4 分鐘）、講評（12 分鐘）、結束後（17 分鐘）
     await presentAt('第2組', 4 * MIN);
     await invest('甲', '第2組', 20 * W); // +10 萬 ×1.2
     await presentAt('第2組', 12 * MIN);
@@ -323,7 +325,7 @@ describe('報告時段加權', () => {
     await presentAt('B', 100_000);
     await invest('慢', 'B', BUDGET); // 簡報 100 秒時，也是 ×1.4
     await presentAt('C', 5 * MIN);
-    await invest('乙', 'C', BUDGET); // Demo ×1.2
+    await invest('乙', 'C', BUDGET); // 演示 ×1.2
     await invest('丙', 'B', BUDGET); // B 沒在報告 ×1
     await phase('wed', 'close');
     const r = await adminResults('wed');
@@ -366,7 +368,7 @@ describe('報告時段加權', () => {
     expect(pub.presented).toEqual({});
   });
 
-  it('跳時段：直接跳到 Demo／業師講評（也能跳回簡報），之後下單用新時段加權；已下的單不變', async () => {
+  it('跳時段：直接跳到演示／講評（也能跳回簡報），之後下單用新時段加權；已下的單不變', async () => {
     const jump = (stage: string, course = 'wed') => call<AdminOverview & Err>('lab_admin_present_jump', { pw: PW, course, stage });
     const elapsed = async () => {
       const s = await state();
@@ -627,6 +629,88 @@ describe('帳號與密碼', () => {
   });
 });
 
+describe('登入憑證', () => {
+  const loginToken = async (name: string) => (await call<{ token: string }>('lab_login', { name, password: STUDENT_PW })).token;
+  const works = async (token: string) => (await call<Err>('lab_me', { token })).error === undefined;
+
+  it('資料庫只存 SHA-256；拿資料庫裡的值不能登入；60 天後失效，再登入一次就清掉過期的', async () => {
+    const token = await loginToken('甲');
+    const { rows } = await db.pg.query<{ h: string }>('select token_hash as h from lab.session');
+    expect(rows).toEqual([{ h: createHash('sha256').update(token).digest('hex') }]);
+    expect(await works(token)).toBe(true);
+    expect(await works(rows[0].h)).toBe(false);
+    await db.pg.exec(`update lab.session set created_at = now() - interval '59 days 23 hours' where true`);
+    expect(await works(token)).toBe(true);
+    await db.pg.exec(`update lab.session set created_at = now() - interval '60 days 1 minute' where true`);
+    expect((await call<Err>('lab_me', { token })).error).toBe('bad_session');
+    await loginToken('甲');
+    expect((await db.pg.query('select 1 from lab.session')).rows).toHaveLength(1);
+  });
+
+  it('登出：這台馬上失效，別台不受影響；亂給憑證也回 ok，不會動到別人', async () => {
+    const [a, b, other] = [await loginToken('甲'), await loginToken('甲'), await loginToken('乙')];
+    expect(await call('lab_logout', { token: a })).toEqual({ ok: true });
+    expect([await works(a), await works(b), await works(other)]).toEqual([false, true, true]);
+    for (const token of [a, '', null, 'x'.repeat(64), '%']) expect(await call('lab_logout', { token })).toEqual({ ok: true });
+    expect([await works(b), await works(other)]).toEqual([true, true]);
+  });
+
+  it('舊版的資料表直接存憑證：重新執行 SQL 檔會換成雜湊，登入中的人不用重新登入', async () => {
+    const token = await loginToken('甲');
+    await db.pg.exec(`alter table lab.session rename column token_hash to token`);
+    await db.pg.query('update lab.session set token = $1 where true', [token]);
+    await db.pg.exec(SCHEMA_SQL);
+    expect(await works(token)).toBe(true);
+    expect((await db.pg.query<{ h: string }>('select token_hash as h from lab.session')).rows[0].h).not.toBe(token);
+    await db.pg.exec(SCHEMA_SQL); // 再執行一次：不會重複雜湊
+    expect(await works(token)).toBe(true);
+  });
+
+  it('密碼不對的提示說得出下一步：學生是生日、來賓是 TNDA、業師找助教', async () => {
+    const wrong = async (name: string) => (await call<Err>('lab_login', { name, password: 'nope' })).message;
+    await call('lab_login', { name: '林來賓', password: 'TNDA' });
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '王業師', role: 'mentor' }], apply: true });
+    expect(await wrong('甲')).toBe('密碼不對，請輸入生日四碼，例如 0403');
+    expect(await wrong('林來賓')).toBe('密碼不對，來賓密碼是 TNDA');
+    expect(await wrong('王業師')).toBe('密碼不對，請用助教給你的那組');
+  });
+});
+
+describe('來賓後來進了學生名單', () => {
+  type Roster = { applied: boolean; warnings: string[]; dropped: { name: string; course: string; reason: string }[] };
+  const imp = (apply: boolean) =>
+    call<Roster>('lab_admin_roster', { pw: PW, apply, entries: [...ROSTER.filter((r) => r.course === 'wed'), { name: '插班生', course: 'wed', group: '第2組' }] });
+
+  it('先用這個名字以來賓登入過的人：登入和密碼都失效；預覽會提醒，助教看得到還沒有密碼', async () => {
+    const g = await call<{ token: string }>('lab_login', { name: '插班生', password: 'TNDA' });
+    await phase('wed', 'open');
+    await phase('thu', 'open');
+    const inv = (course: string, grp: string) => call<Err>('lab_invest', { token: g.token, course, grp, amount: 10 * W });
+    for (const [c, grp] of [['wed', '第1組'], ['wed', '第2組'], ['thu', '第1組']]) expect((await inv(c, grp)).error).toBeUndefined();
+
+    const p = await imp(false);
+    expect(p.warnings).toEqual(['「插班生」用來賓身分登入過，匯入後會變成學生，要重新設定密碼']);
+    // 投給自己組的、沒有修的那一堂的都退回，而且預覽就看得到
+    expect(p.dropped.map((d) => [d.name, d.course])).toEqual([['插班生', 'wed'], ['插班生', 'thu']]);
+    expect((await call<MeState>('lab_me', { token: g.token })).role).toBe('guest'); // 預覽不會改資料
+
+    expect((await imp(true)).applied).toBe(true);
+    expect((await call<Err>('lab_me', { token: g.token })).error).toBe('bad_session');
+    for (const password of ['TNDA', STUDENT_PW, '']) expect((await call<Err>('lab_login', { name: '插班生', password })).error).toBe('no_password');
+    const account = async () => (await call<AdminOverview>('lab_admin_overview', { pw: PW })).accounts.find((a) => a.name === '插班生');
+    expect(await account()).toMatchObject({ role: 'student', hasPassword: false });
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '插班生', role: 'student', password: '0403' }], apply: true });
+    expect(await account()).toMatchObject({ hasPassword: true });
+    const l = await call<{ me: MeState }>('lab_login', { name: '插班生', password: '0403' });
+    expect(l.me.courses.wed?.alloc).toEqual({ 第1組: 10 * W });
+    expect((await db.pg.query(`select 1 from lab.alloc where course = 'thu'`)).rows).toEqual([]);
+    // 再匯入同一份：已經是學生，密碼不動
+    const again = await imp(true);
+    expect([again.applied, again.warnings]).toEqual([true, []]);
+    expect(await account()).toMatchObject({ hasPassword: true });
+  });
+});
+
 describe('來賓變成業師', () => {
   it('先用同名來賓登入過的人改成業師：換新密碼、原本的登入失效；給了密碼就用給的', async () => {
     const g = await call<{ token: string }>('lab_login', { name: '李老師', password: 'TNDA' });
@@ -735,13 +819,13 @@ describe('頒獎與業師總結（大螢幕舞台）', () => {
 
     const st = await stageAct('awards');
     const labels = st.stage.awardLabels;
-    const i = labels.indexOf('上半場・週三：TNDA 天使投資獎');
+    const i = labels.indexOf('VSAI（週三）：TNDA 天使投資獎');
     // 每場只頒第 1 名：開場 → 天使投資獎 → 一飛沖天獎 → 股神獎
     expect(labels.slice(i - 1, i + 3)).toEqual([
-      '上半場・週三：開場',
-      '上半場・週三：TNDA 天使投資獎',
-      '上半場・週三：一飛沖天獎',
-      '上半場・週三：股神獎',
+      'VSAI（週三）：開場',
+      'VSAI（週三）：TNDA 天使投資獎',
+      'VSAI（週三）：一飛沖天獎',
+      'VSAI（週三）：股神獎',
     ]);
     // 走到該場開場：天使投資獎還沒公開
     await stageAct('goto', i - 1);
@@ -792,13 +876,13 @@ describe('頒獎與業師總結（大螢幕舞台）', () => {
     const ov = await stageAct('awards');
     const labels = ov.stage.awardLabels;
     expect(labels[0]).toBe('頒獎典禮開場');
-    expect(labels).toContain('上半場・週三：一飛沖天獎');
+    expect(labels).toContain('VSAI（週三）：一飛沖天獎');
     // 不頒第 2、3 名，也沒有完整排名
     expect(labels.some((l) => /第 [23] 名|完整排名/.test(l))).toBe(false);
-    expect(labels).toContain('下半場・週四：股神獎');
+    expect(labels).toContain('跨域（週四）：股神獎');
     expect(labels[labels.length - 1]).toBe('頒獎結束');
     // 第 1 名之前（開場、週三天使投資獎）都還沒公開
-    const firstWed = labels.indexOf('上半場・週三：一飛沖天獎');
+    const firstWed = labels.indexOf('VSAI（週三）：一飛沖天獎');
     for (let i = 0; i < firstWed - 1; i++) await stageAct('next');
     let s = await state();
     expect(s.stage.mode).toBe('awards');
@@ -893,7 +977,7 @@ describe('全面檢查（2026-12-08）', () => {
     await phase('thu', 'close');
     // 只揭曉週三：走到週三股神獎
     const ov = await stageAct('awards');
-    await stageAct('goto', ov.stage.awardLabels.indexOf('上半場・週三：股神獎'));
+    await stageAct('goto', ov.stage.awardLabels.indexOf('VSAI（週三）：股神獎'));
     expect((await state()).courses.wed.revealed).toBe(true);
     expect((await state()).courses.thu.revealed).toBe(false);
     // 週三取消封盤：週四的步驟往前移，現在這一步變成週四的某一步
@@ -926,7 +1010,10 @@ describe('全面檢查（2026-12-08）', () => {
     const r = await call<{ applied: boolean }>('lab_admin_roster', {
       pw: PW, apply: true, entries: [...ROSTER, { name: '庚', course: 'wed', group: '第2組' }] });
     expect(r.applied).toBe(true);
-    const l = await call<{ token: string; me: MeState }>('lab_login', { name: '庚', password: 'TNDA' });
+    // 業師的密碼不能用了，要重新設定成生日四碼
+    expect((await call<Err>('lab_login', { name: '庚', password: 'TNDA' })).error).toBe('no_password');
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '庚', role: 'student', password: '0403' }], apply: true });
+    const l = await call<{ token: string; me: MeState }>('lab_login', { name: '庚', password: '0403' });
     expect(l.me.role).toBe('student');
     expect(l.me.courses.wed?.group).toBe('第2組');
     await phase('wed', 'open');
@@ -974,6 +1061,30 @@ describe('全面檢查（2026-12-08）', () => {
     expect((await call<{ ok?: boolean }>('lab_admin_check', { pw: PW })).ok).toBe(true);
     // 成功後計數歸零
     expect((await db.pg.query('select count(*)::int as n from lab.admin_guard')).rows[0]).toEqual({ n: 0 });
+  });
+
+  it('密碼鎖只鎖那個來源：認 cf-connecting-ip，再來是 x-forwarded-for 的最後一段；自己亂填前面幾段沒有用', async () => {
+    const ip = async (headers: unknown) =>
+      (await db.pg.transaction(async (tx) => {
+        await tx.query(`select set_config('request.headers', $1, true)`, [headers === undefined ? '' : JSON.stringify(headers)]);
+        return (await tx.query<{ ip: string }>('select lab.client_ip() as ip')).rows[0];
+      })).ip;
+    expect(await ip({ 'cf-connecting-ip': '1.1.1.1', 'x-forwarded-for': '9.9.9.9, 2.2.2.2' })).toBe('1.1.1.1');
+    expect(await ip({ 'x-forwarded-for': '9.9.9.9, 2.2.2.2' })).toBe('2.2.2.2');
+    expect(await ip({ 'x-forwarded-for': '2.2.2.2' })).toBe('2.2.2.2');
+    expect(await ip({ 'cf-connecting-ip': '', 'x-forwarded-for': '' })).toBe('-');
+    expect(await ip({})).toBe('-');
+    expect(await ip(undefined)).toBe('-');
+
+    const from = async (forwarded: string, pw: string) =>
+      (await (await fetch(`${base}/rest/v1/rpc/lab_admin_check`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': forwarded }, body: JSON.stringify({ pw }),
+      })).json()) as Err & { ok?: boolean };
+    // 每次都假裝自己是助教（7.7.7.7）：鎖的是真正的來源 6.6.6.6
+    for (let i = 0; i < 9; i++) expect((await from('7.7.7.7, 6.6.6.6', 'wrong')).message).toBe('密碼不對，再試一次');
+    expect((await from('7.7.7.7, 6.6.6.6', 'wrong')).error).toBe('locked');
+    expect((await from('6.6.6.6', PW)).error).toBe('locked');
+    expect((await from('7.7.7.7', PW)).ok).toBe(true);
   });
 
   it('取消封盤後，正在報告的組接著計時（封盤期間不算）；暗盤自動封盤的走勢點落在倒數結束那一刻', async () => {

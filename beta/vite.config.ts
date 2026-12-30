@@ -54,11 +54,11 @@ export default defineConfig(({ mode }) => {
 
 /** 示範版。環境變數見 scripts/build-demo.mjs */
 function demoConfig(): ViteUserConfig {
-  const enc = process.env.DEMO_ASSETS ?? 'raw';
-  if (enc !== 'raw' && enc !== 'wasm' && enc !== 'text' && enc !== 'gzip') throw new Error('DEMO_ASSETS 只能是 raw、wasm、text、gzip');
+  const enc = process.env.DEMO_ASSETS ?? 'wasm';
+  if (enc !== 'wasm' && enc !== 'raw' && enc !== 'text') throw new Error('DEMO_ASSETS 只能是 wasm、raw、text');
   const localFonts = process.env.DEMO_FONTS === 'local';
   const publicUrl = process.env.DEMO_URL ?? '';
-  const files = demoFiles(__dirname, enc === 'wasm' ? 'raw' : enc, enc === 'wasm');
+  const files = demoFiles(__dirname, enc);
   const target = ['es2020', 'safari14', 'chrome87', 'firefox78', 'edge88'];
   // PGlite 裡有 Node 才會走到的程式和用不到的 eval：建置時不用一直提醒
   const onwarn: NonNullable<NonNullable<ViteUserConfig['build']>['rollupOptions']>['onwarn'] = (w, warn) => {
@@ -68,7 +68,7 @@ function demoConfig(): ViteUserConfig {
     root: resolve(__dirname, 'demo'),
     publicDir: resolve(__dirname, 'public'),
     base: './',
-    plugins: [pgliteUrls(), demoAssets(files, localFonts, publicUrl)],
+    plugins: [pgliteUrls(), demoAssets(files, localFonts)],
     define: {
       'import.meta.env.VITE_SUPABASE_URL': '""',
       'import.meta.env.VITE_SUPABASE_ANON_KEY': '""',

@@ -10,6 +10,16 @@ import { reducedMotion } from './motion.ts';
 import { GroupShowcaseCard, usePreloadCovers } from './Showcase.tsx';
 import { Sparkle, Wan } from './y2k.tsx';
 
+/** 「第4組 雨聲電台」：台下記得的是作品名 */
+function fullNames(groups: string[]): string {
+  return groups
+    .map((g) => {
+      const { short, nick } = splitGroupLabel(g);
+      return nick ? `${short} ${nick}` : short;
+    })
+    .join('、');
+}
+
 const MULT_TEXT: Record<number, string> = { 1: '一飛沖天獎', 2: '第 2 名', 3: '第 3 名' };
 
 /** 灑星星：揭曉時從中間往外噴 */
@@ -56,9 +66,9 @@ function Drumroll({ course, kicker = '第 1 名 · 一飛沖天獎' }: { course:
   }, []);
   return (
     <div class="drumroll">
-      <div class="drumroll-kicker">
+      <h1 class="drumroll-kicker">
         {courseLabel(course)} · {kicker}
-      </div>
+      </h1>
       <div class="drumroll-num" key={n}>
         {n}
       </div>
@@ -88,7 +98,7 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
     case 'intro':
       return (
         <main class="stage stage-intro">
-          <div class="stage-kicker">Results · 結果揭曉</div>
+          <div class="stage-kicker">結果揭曉</div>
           <h1 class="stage-course">{courseLabel(scene.course)}</h1>
           <div class="stage-facts">
             <span>
@@ -110,9 +120,7 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
       return (
         <main class="stage stage-god">
           <Burst />
-          <div class="stage-kicker">
-            {courseLabel(scene.course)} · Top Investor
-          </div>
+          <div class="stage-kicker">{courseLabel(scene.course)}</div>
           <h1 class="stage-award-title">股神獎</h1>
           <div class="god-list">
             {scene.winners.length === 0 && <p class="stage-lead">無人投資</p>}
@@ -127,7 +135,7 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
             ))}
             {scene.winners.length > 6 && <p class="stage-lead">…等 {scene.winners.length} 人並列</p>}
           </div>
-          <p class="stage-note">共 {scene.investors} 人投資 · 同分比下注快慢</p>
+          <p class="stage-note">共 {scene.investors} 人投資 · 同分時，投得快的人得獎</p>
         </main>
       );
     case 'angel':
@@ -148,7 +156,7 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
                 <div class="finale-course">{courseLabel(c.course)}</div>
                 <div class="finale-line">
                   <span class="finale-label">一飛沖天</span>
-                  {c.rocket.map((g) => splitGroupLabel(g).short).join('、')}
+                  {fullNames(c.rocket)}
                 </div>
                 <div class="finale-line">
                   <span class="finale-label">股神</span>
@@ -157,7 +165,7 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
                 {c.angel?.length > 0 && (
                   <div class="finale-line">
                     <span class="finale-label">天使投資</span>
-                    {c.angel.map((g) => splitGroupLabel(g).short).join('、')}
+                    {fullNames(c.angel)}
                   </div>
                 )}
               </div>
@@ -174,7 +182,7 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
 function AwaitReveal({ course, title }: { course: CourseId; title: string }) {
   return (
     <main class="stage stage-angel stage-angel-wait">
-      <div class="stage-kicker">{courseLabel(course)} · Coming Up</div>
+      <div class="stage-kicker">{courseLabel(course)}</div>
       <h1 class="stage-award-title">{title}</h1>
       <p class="stage-lead">即將揭曉…</p>
     </main>
@@ -200,7 +208,7 @@ function PodiumView({ scene, pub }: { scene: Extract<AwardScene, { kind: 'podium
         <span class="podium-rank">No.{pad2(scene.rank)}</span>
         <span class="podium-title">
           <span class="podium-course">{courseLabel(scene.course)}</span>
-          <span class="podium-award">{MULT_TEXT[scene.rank] ?? `第 ${scene.rank} 名`}</span>
+          <h1 class="podium-award">{MULT_TEXT[scene.rank] ?? `第 ${scene.rank} 名`}</h1>
         </span>
         <span class="podium-mult">×{scene.groups[0]?.multiplier}</span>
       </div>
@@ -226,7 +234,7 @@ function AngelView({ scene, pub }: { scene: Extract<AwardScene, { kind: 'angel' 
   if (!has) {
     return (
       <main class="stage stage-angel stage-angel-wait">
-        <div class="stage-kicker">{courseLabel(scene.course)} · Angel Award</div>
+        <div class="stage-kicker">{courseLabel(scene.course)}</div>
         <h1 class="stage-award-title">TNDA 天使投資獎</h1>
         <p class="stage-lead">業師評分中…</p>
       </main>
@@ -247,7 +255,7 @@ function AngelView({ scene, pub }: { scene: Extract<AwardScene, { kind: 'angel' 
         <span class="podium-rank">Angel</span>
         <span class="podium-title">
           <span class="podium-course">{courseLabel(scene.course)} · 業師評分</span>
-          <span class="podium-award">TNDA 天使投資獎</span>
+          <h1 class="podium-award">TNDA 天使投資獎</h1>
         </span>
       </div>
       <div class="podium-cards">
@@ -349,14 +357,17 @@ export function SlideView({ scene, step, total }: { scene: SlideScene; step: num
                   <em>人參與</em>
                 </span>
                 <span>
-                  <strong>{wan(c.invested)}</strong>
-                  <em>萬 總投資</em>
+                  <strong>
+                    {wan(c.invested)}
+                    <small> 萬</small>
+                  </strong>
+                  <em>總投資</em>
                 </span>
               </div>
               {c.rocket && (
                 <div class="recap-line">
                   <span class="finale-label">一飛沖天</span>
-                  {c.rocket.map((g) => splitGroupLabel(g).short).join('、')}
+                  {fullNames(c.rocket)}
                 </div>
               )}
               {c.stockGods && (
@@ -368,7 +379,7 @@ export function SlideView({ scene, step, total }: { scene: SlideScene; step: num
               {c.angel && c.angel.length > 0 && (
                 <div class="recap-line">
                   <span class="finale-label">天使投資</span>
-                  {c.angel.map((g) => splitGroupLabel(g).short).join('、')}
+                  {fullNames(c.angel)}
                 </div>
               )}
             </div>

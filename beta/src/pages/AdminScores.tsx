@@ -1,6 +1,7 @@
 // 管理員 ③ 業師評分：每堂一張表（列＝組、欄＝業師），封盤後由助教確認天使投資獎。
 // 業師名單（事前準備分頁）也在這裡。另外放了後台幾個分頁共用的小工具：定時查詢、複製文字、換分頁。
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { round2 } from '../../shared/export.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import {
   CRITERIA,
@@ -13,16 +14,13 @@ import {
   type AdminScoring,
   type Score,
 } from '../../shared/score.ts';
-import { COURSE_IDS, type CourseId, type PublicState } from '../../shared/types.ts';
+import { COURSE_IDS, COURSE_SHORT, courseLabel, type CourseId, type PublicState } from '../../shared/types.ts';
 import { ApiError, rpc, storageGet, storageSet } from '../api.ts';
-import { Card, Eyebrow, PhaseBadge, seriesColor } from '../ui/common.tsx';
+import { Card, PhaseBadge, seriesColor } from '../ui/common.tsx';
 import { presentingNow } from '../ui/Presenting.tsx';
 import type { AdminCtx, Notify } from './AdminLive.tsx';
+import { PrepTitle } from './AdminPrep.tsx';
 
-export const COURSE_NAME: Record<CourseId, string> = { wed: '週三 VSAI', thu: '週四 跨域' };
-/** 放進句子裡的課名（英文後面留一個空格） */
-export const COURSE_TEXT: Record<CourseId, string> = { wed: '週三 VSAI ', thu: '週四跨域' };
-const DAY: Record<CourseId, string> = { wed: '週三', thu: '週四' };
 export const shortGroup = (g: string) => splitGroupLabel(g).short;
 const joinShort = (list: string[]) => list.map(shortGroup).join('、');
 
@@ -34,9 +32,14 @@ export function goAdminTab(tab: 'prep' | 'live' | 'scores' | 'peers' | 'results'
   window.dispatchEvent(new CustomEvent('lab-admin-tab', { detail: tab }));
 }
 
-/** 給業師、學生的網址（後台的上一層） */
-export function siteUrl(): string {
-  return new URL('../', location.href).href;
+/** 給業師、學生的網址（後台的上一層）。示範版在沙盒裡，自己的網址別人打不開：回傳 null，文字就不寫網址 */
+export function siteUrl(): string | null {
+  return import.meta.env.MODE === 'demo' ? null : new URL('../', `${location.origin}${location.pathname}`).href;
+}
+/** 「打開 https://… 」；沒有網址時是空的 */
+export function openUrlText(): string {
+  const url = siteUrl();
+  return url ? `打開 ${url} ` : '';
 }
 
 /** 重新抓一次盤況與帳號：評分的函式不會回傳這些 */
@@ -264,19 +267,28 @@ export function ScoresTab({ ctx }: { ctx: AdminCtx }) {
   // 下半場進行中：週四放前面
   const order: CourseId[] = pub.active === 'thu' && pub.courses.thu.phase !== 'closed' ? ['thu', 'wed'] : ['wed', 'thu'];
   const courses = sc ? order.filter((c) => sc.courses[c].groups.length > 0) : [];
-  const allPending = COURSE_IDS.every((c) => pub.courses[c].phase === 'pending');
-  const start = sc && <StartCard ctx={ctx} poll={poll} sc={sc} ready={allPending} />;
+  // 還沒有人上台：現在的分數都是彩排，放最上面；已經開始就放最下面，不擋著看分數
+  const early = !anyPresented(pub);
+  const start = sc && <StartCard ctx={ctx} poll={poll} sc={sc} />;
+  // 兩場都封盤、得獎組都確認了：帶助教回去頒獎
+  const ready = courses.length > 0 && ctx.ov.stage.mode === 'market' && courses.every((c) => sc?.courses[c].phase === 'closed' && sc.courses[c].angel.length > 0) && courses.some((c) => !ctx.ov.courses[c].revealed);
   return (
     <div class="ads">
       <PollNote poll={poll} />
-      {sc && allPending && start}
+      {ready && (
+        <button type="button" class="main-action ads-ready" onClick={() => goAdminTab('live')}>
+          <span class="main-label">回當天現場，開始頒獎 →</span>
+          <span class="main-hint">得獎組都確認了</span>
+        </button>
+      )}
+      {sc && early && start}
       {sc && courses.map((c) => <CourseScores key={c} ctx={ctx} poll={poll} sc={sc} c={c} copy={copy.copy} />)}
       {sc && courses.length === 0 && (
         <Card>
           <p class="ads-text">還沒有名單，到「事前準備」匯入</p>
         </Card>
       )}
-      {sc && !allPending && start}
+      {sc && !early && start}
       {copy.node}
     </div>
   );
@@ -284,9 +296,50 @@ export function ScoresTab({ ctx }: { ctx: AdminCtx }) {
 
 // ---------- 開始正式評分 ----------
 
-function StartCard({ ctx, poll, sc, ready }: { ctx: AdminCtx; poll: Polled<AdminScoring>; sc: AdminScoring; ready: boolean }) {
+/** 有沒有任何一組上台過：還沒有的話，業師現在的分數一定都是彩排留下的 */
+export function anyPresented(pub: PublicState): boolean {
+  return COURSE_IDS.some((c) => Object.keys(pub.courses[c].presented).length > 0);
+}
+/** 兩場都還沒開盤、也沒有人上台（全部還原過） */
+export function allClean(pub: PublicState): boolean {
+  return COURSE_IDS.every((c) => pub.courses[c].phase === 'pending') && !anyPresented(pub);
+}
+/**
+ * 彩排留下、還沒清掉的業師分數有幾筆。
+ * 按過「開始正式評分」就是 0；但按過之後又彩排、又全部還原（clean），留下的分數還是要再清一次
+ */
+export function rehearsalCount(sc: AdminScoring, clean: boolean): number {
+  if (sc.officialAt === null) return sc.rehearsal;
+  if (!clean) return 0;
+  return COURSE_IDS.reduce((n, c) => n + sc.courses[c].groups.reduce((m, g) => m + Object.values(g.cells).filter((s) => missingItems(s) < CRITERIA.length).length, 0), 0);
+}
+const anyConfirmed = (sc: AdminScoring) => COURSE_IDS.some((c) => sc.courses[c].confirmedAt !== null);
+
+/** 清掉彩排的業師分數。late＝今天已經有組上台，分數裡可能有真的；asked＝前面已經問過了 */
+export async function startOfficial(ctx: AdminCtx, poll: Polled<AdminScoring>, n: number, late: boolean, asked = false): Promise<void> {
+  const ok = asked || await ctx.ask({
+    title: n > 0 ? `清掉 ${n} 筆業師分數？` : '開始正式評分？',
+    body: late
+      ? '已經有組上台了，今天評的分數也會一起清掉，業師要重評。學生互評不受影響'
+      : '清掉彩排的分數，正式評分從零開始。學生互評不受影響',
+    ok: n > 0 ? '清掉，正式開始' : '正式開始',
+    cancel: '先不要',
+    tone: 'danger',
+  });
+  if (!ok) return;
+  try {
+    poll.setData(await rpc<AdminScoring>('lab_admin_scores_start', { pw: ctx.pw }));
+    ctx.notify(n > 0 ? '分數已清掉，開始正式評分' : '開始正式評分');
+  } catch (err) {
+    ctx.notify((err as Error).message, 'error');
+  }
+}
+
+/** 還沒開始正式評分時的提醒和按鈕：事前準備、當天現場、業師評分都用這一張 */
+export function StartCard({ ctx, poll, sc }: { ctx: AdminCtx; poll: Polled<AdminScoring>; sc: AdminScoring }) {
   const [busy, setBusy] = useState(false);
-  if (sc.officialAt !== null) {
+  const n = rehearsalCount(sc, allClean(ctx.pub));
+  if (sc.officialAt !== null && n === 0) {
     return (
       <p class="ads-started" role="status">
         <CheckIcon />
@@ -294,36 +347,32 @@ function StartCard({ ctx, poll, sc, ready }: { ctx: AdminCtx; poll: Polled<Admin
       </p>
     );
   }
-  const rehearsal = COURSE_IDS.reduce((n, c) => n + sc.courses[c].groups.reduce((m, g) => m + Object.values(g.cells).filter((s) => missingItems(s) < 3).length, 0), 0);
-  async function start() {
-    const ok = await ctx.ask({
-      title: '開始正式評分？',
-      body: '會清掉彩排時業師評的分數，只能按一次。學生互評不受影響',
-      ok: '清掉彩排分數，開始',
-      tone: 'danger',
-    });
-    if (!ok) return;
-    setBusy(true);
-    try {
-      poll.setData(await rpc<AdminScoring>('lab_admin_scores_start', { pw: ctx.pw }));
-      ctx.notify('彩排分數已清掉，開始正式評分');
-    } catch (err) {
-      ctx.notify((err as Error).message, 'error');
-    } finally {
-      setBusy(false);
-    }
-  }
+  // 已經有確認的得獎組：伺服器不會再清，就不要放一顆不能按的按鈕
+  if (anyConfirmed(sc)) return null;
+  const late = n > 0 && anyPresented(ctx.pub);
   return (
-    <section class="ads-start">
+    <section class={`ads-start${n > 0 && !late ? ' ads-start-todo' : ''}`} aria-label="開始正式評分">
       <div class="ads-start-text">
-        <h2 class="ads-h3">現在的分數是彩排</h2>
+        <h2 class="ads-h3">{late ? '還沒按過「開始正式評分」' : n > 0 ? `業師還有 ${n} 筆彩排分數` : '現在評的分數都算彩排'}</h2>
         <p class="ads-text">
-          正式開始前按一次，清掉彩排的業師分數{rehearsal > 0 ? `（現在有 ${rehearsal} 筆）` : ''}。只能按一次，學生互評不受影響
+          {late
+            ? `現在的 ${n} 筆分數可能混到彩排留下的，要重來就全部清掉再評。確定都是今天評的，不用按`
+            : n > 0
+              ? '最後一次彩排完在這裡清掉，不然會算進得獎和學期成績'
+              : '最後一次彩排完再按，之後評的才算正式分數'}
         </p>
-        {!ready && <p class="ads-note">兩場都是「未開盤」才能按</p>}
       </div>
-      <button type="button" class="btn ads-btn ads-ink" disabled={!ready || busy} onClick={start}>
-        開始正式評分
+      <button
+        type="button"
+        class={`btn ads-btn${late ? '' : ' ads-ink'}`}
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          await startOfficial(ctx, poll, n, late);
+          setBusy(false);
+        }}
+      >
+        {late ? '全部清掉，重新評分' : '開始正式評分'}
       </button>
     </section>
   );
@@ -340,9 +389,8 @@ function CourseScores({ ctx, poll, sc, c, copy }: { ctx: AdminCtx; poll: Polled<
   const stage = onStage(pub, c, now);
   const judges = sc.judges.filter((j) => j.courses[c].judging);
 
-  // 該評完了沒：封盤、暗盤時每一組都算；進行中只算報告完的組
-  const due = (g: AdminScoreGroup) =>
-    closed || co.phase === 'dark' || (g.group !== stage && (!!pc.presented[g.group] || Object.values(g.cells).some((s) => s.total !== null)));
+  // 該評完了沒：封盤、暗盤時每一組都算；進行中只算報告完的組（台上、還沒上台的不催）
+  const due = (g: AdminScoreGroup) => closed || co.phase === 'dark' || (g.group !== stage && !!pc.presented[g.group]);
   const dueGroups = co.groups.filter(due);
   const missing = judges
     .map((j) => ({ judge: j, items: dueGroups.map((g) => ({ group: g.group, n: missingItems(g.cells[j.name]) })).filter((x) => x.n > 0) }))
@@ -368,27 +416,28 @@ function CourseScores({ ctx, poll, sc, c, copy }: { ctx: AdminCtx; poll: Polled<
     if (co.confirmedAt !== null) {
       const ok = await ctx.ask({
         title: `重新開放${name}評分？`,
-        body: `${COURSE_TEXT[c]}已經確認${joinShort(co.angel)}得獎，重新開放後要再確認一次`,
+        body: `${courseLabel(c)}已經確認${joinShort(co.angel)}得獎，重新開放後要再確認一次`,
         ok: '重新開放',
       });
       if (!ok) return;
     }
-    await saveJudge(name, { reopened: true }, `${name}可以改${DAY[c]}的分數了`);
+    await saveJudge(name, { reopened: true }, `${name}可以改${COURSE_SHORT[c]}的分數了`);
   }
   async function dropJudge(name: string) {
     const ok = await ctx.ask({
-      title: `取消${name}參與${DAY[c]}評審？`,
-      body: `${name}在${DAY[c]}評過的分數都不採計，天使投資獎和學期成績會重新算。之後可以在「事前準備」的業師名單勾回來`,
-      ok: '取消參與評審',
+      title: `${name}不列入${courseLabel(c)}評審？`,
+      body: '他在這一場評過的分數都不採計，天使投資獎和學期成績會重新算。之後可以在「事前準備」的業師名單勾回來',
+      ok: '不列入評審',
+      cancel: '先不要',
     });
-    if (ok) await saveJudge(name, { judging: false }, `${name}不參與${DAY[c]}評審`);
+    if (ok) await saveJudge(name, { judging: false }, `${name}不列入${courseLabel(c)}評審`);
   }
 
   const itemText = (x: { group: string; n: number }) => (x.n === CRITERIA.length ? shortGroup(x.group) : `${shortGroup(x.group)}（差 ${x.n} 項）`);
   const remindOne = (m: (typeof missing)[number]) =>
-    `${m.judge.name} 您好，${COURSE_TEXT[c]}還有 ${m.items.length} 組等您評分：${m.items.map(itemText).join('、')}\n打開 ${siteUrl()} 登入就能繼續評，謝謝您`;
+    `${m.judge.name} 您好，${courseLabel(c)}還有 ${m.items.length} 組等您評分：${m.items.map(itemText).join('、')}\n${openUrlText()}登入就能繼續評，謝謝您`;
   const remindAll = () =>
-    `各位業師好，${COURSE_TEXT[c]}還有幾組等您評分：\n${missing.map((m) => `${m.judge.name}：${m.items.map(itemText).join('、')}`).join('\n')}\n打開 ${siteUrl()} 登入就能繼續評，謝謝`;
+    `各位業師好，${courseLabel(c)}還有幾組等您評分：\n${missing.map((m) => `${m.judge.name}：${m.items.map(itemText).join('、')}`).join('\n')}\n${openUrlText()}登入就能繼續評，謝謝`;
 
   const anyScore = co.groups.some((g) => Object.values(g.cells).some((s) => missingItems(s) < CRITERIA.length));
   const headline =
@@ -398,15 +447,19 @@ function CourseScores({ ctx, poll, sc, c, copy }: { ctx: AdminCtx; poll: Polled<
         ? `還差 ${missing.length} 位業師沒評完`
         : closed
           ? '業師都評完了'
-          : anyScore && dueGroups.length > 0
+          : dueGroups.length > 0
             ? '報告完的組都評完了'
-            : '還沒開始評分';
+            : stage
+              ? '第一組還在台上'
+              : anyScore
+                ? '還沒有組報告完'
+                : '還沒開始評分';
 
   return (
-    <section class="ads-course" aria-label={`${COURSE_NAME[c]}業師評分`}>
+    <section class="ads-course" aria-label={`${courseLabel(c)}業師評分`}>
       <header class="ads-head">
         <h2 class="ads-title">
-          <span class="ads-course-name">{COURSE_NAME[c]}</span>
+          <span class="ads-course-name">{courseLabel(c)}</span>
           <span class="ads-headline" role="status">
             {headline}
           </span>
@@ -415,7 +468,7 @@ function CourseScores({ ctx, poll, sc, c, copy }: { ctx: AdminCtx; poll: Polled<
         {missing.length > 1 && (
           <button type="button" class="btn ads-btn ads-ink ads-remind-all" onClick={() => void copy(remindAll(), '已複製，可以貼給業師')}>
             <CopyIcon />
-            提醒文字（全部）
+            複製全部提醒
           </button>
         )}
       </header>
@@ -458,18 +511,18 @@ function CourseScores({ ctx, poll, sc, c, copy }: { ctx: AdminCtx; poll: Polled<
                     ))}
                   {closed && (
                     <button type="button" class="btn ads-btn" disabled={busy} onClick={() => void dropJudge(m.judge.name)}>
-                      取消參與評審
+                      不列入評審
                     </button>
                   )}
                   <button type="button" class="btn ads-btn" onClick={() => void copy(remindOne(m), `已複製，可以貼給${m.judge.name}`)}>
                     <CopyIcon />
-                    提醒文字
+                    複製提醒
                   </button>
                 </div>
               </li>
             ))}
           </ul>
-          {!closed && co.phase !== 'dark' && <p class="ads-note">正在台上和還沒上台的組先不列</p>}
+          {!closed && co.phase !== 'dark' && <p class="ads-note">只列報告完的組，台上和還沒上台的先不催</p>}
         </>
       )}
 
@@ -492,8 +545,8 @@ function angelDigits(co: AdminScoreCourse): 1 | 2 {
 }
 
 function homeText(j: AdminJudge): string {
-  const days = COURSE_IDS.filter((c) => j.courses[c].home).map((c) => DAY[c]);
-  return days.length === 2 ? '兩堂' : (days[0] ?? '未指定');
+  const home = COURSE_IDS.filter((c) => j.courses[c].home).map((c) => COURSE_SHORT[c]);
+  return home.length === 2 ? '兩堂' : (home[0] ?? '未指定');
 }
 
 function ScoreTable({
@@ -520,9 +573,13 @@ function ScoreTable({
   const index = new Map(ctx.ov.courses[c].groups.map((g, i) => [g, i]));
   // 評過分、但這一場沒有參與評審的業師：不採計，也不佔一欄
   const ignored = sc.judges.filter((j) => !j.courses[c].judging && co.groups.some((g) => missingItems(g.cells[j.name]) < CRITERIA.length));
-  // 這堂課還沒開始：整片都是未評，不用標顏色
-  const idle = co.phase === 'pending' && !co.groups.some((g) => Object.values(g.cells).some((s) => missingItems(s) < CRITERIA.length));
   const detailId = `ads-detail-${c}`;
+  // 收起明細後，焦點回到原本按的那一格
+  const trigger = useRef<HTMLElement | null>(null);
+  function closeDetail() {
+    setOpen(null);
+    trigger.current?.focus();
+  }
 
   return (
     <>
@@ -532,8 +589,18 @@ function ScoreTable({
           {joinShort(co.leaders)}同分，請業師討論
         </p>
       )}
-      <div class="ads-scroll" role="region" aria-label={`${COURSE_NAME[c]}分數表`} tabIndex={0}>
-        <table class={`ads-table${idle ? ' ads-idle' : ''}`}>
+      <div
+        class="ads-scroll"
+        role="region"
+        aria-label={`${courseLabel(c)}分數表`}
+        tabIndex={0}
+        // 往回按 Tab 時瀏覽器只捲到「看得到一點」，還會壓在固定的組別欄下面
+        onFocusCapture={(e) => {
+          const el = e.target as HTMLElement;
+          if (el !== e.currentTarget) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }}
+      >
+        <table class="ads-table">
           <thead>
             <tr>
               <th scope="col" class="ads-col-group">
@@ -549,7 +616,7 @@ function ScoreTable({
                 天使投資獎<small>全部業師平均</small>
               </th>
               <th scope="col" class="ads-col-avg">
-                學期成績<small>只算{DAY[c]}業師</small>
+                學期成績<small>只算{COURSE_SHORT[c]}業師</small>
               </th>
             </tr>
           </thead>
@@ -578,15 +645,18 @@ function ScoreTable({
                     <ScoreCell
                       key={j.name}
                       score={g.cells[j.name]}
-                      due={isDue}
+                      state={isDue ? 'due' : stage === g.group ? 'live' : 'wait'}
                       label={`${j.name}評${short}`}
                       open={detail?.judge === j.name}
                       controls={detailId}
-                      onToggle={() => setOpen(detail?.judge === j.name ? null : { group: g.group, judge: j.name })}
+                      onToggle={(el) => {
+                        trigger.current = el;
+                        setOpen(detail?.judge === j.name ? null : { group: g.group, judge: j.name });
+                      }}
                     />
                   ))}
                   <td class="ads-avg ads-col-angel">
-                    <strong>{digits === 2 && g.angelAvg !== null ? g.angelAvg.toFixed(2) : scoreText(g.angelAvg, '—')}</strong>
+                    <strong>{digits === 2 && g.angelAvg !== null ? round2(g.angelAvg).toFixed(2) : scoreText(g.angelAvg, '—')}</strong>
                     <small>
                       {g.angelN} / {co.judges} 位
                     </small>
@@ -602,7 +672,7 @@ function ScoreTable({
                 detail && (
                   <tr key={`${g.group}|detail`} class="ads-detail-row">
                     <td colSpan={judges.length + 3}>
-                      <ScoreDetail id={detailId} title={`${detail.judge}評${short}`} score={detail.score} onClose={() => setOpen(null)} />
+                      <ScoreDetail id={detailId} title={`${detail.judge}評${short}`} score={detail.score} onClose={closeDetail} />
                     </td>
                   </tr>
                 ),
@@ -612,27 +682,41 @@ function ScoreTable({
         </table>
       </div>
       <p class="ads-note">
-        點分數可以看三項和修改時間
-        <span class="ads-swipe">，左右滑動看其他業師和平均</span>
-        {homeN === 0 && `。還沒有業師屬於${DAY[c]}，學期成績算不出來，到業師名單勾選`}
-        {ignored.length > 0 && `。沒參與評審、不採計：${ignored.map((j) => j.name).join('、')}`}
+        點分數看三項和修改時間
+        <span class="ads-swipe">，左右滑看平均</span>
+        {homeN === 0 && `。還沒有業師屬於${COURSE_SHORT[c]}，學期成績算不出來，到業師名單勾選`}
+        {ignored.length > 0 && `。沒列入評審、不採計：${ignored.map((j) => j.name).join('、')}`}
       </p>
     </>
   );
 }
 
-function ScoreCell({ score, due, label, open, controls, onToggle }: { score: Score | undefined; due: boolean; label: string; open: boolean; controls: string; onToggle: () => void }) {
+/** due＝該評完了（還沒評就標橘色）；live＝正在台上；wait＝還沒上台 */
+type CellState = 'due' | 'live' | 'wait';
+function ScoreCell({ score, state, label, open, controls, onToggle }: { score: Score | undefined; state: CellState; label: string; open: boolean; controls: string; onToggle: (el: HTMLElement) => void }) {
   const n = missingItems(score);
+  const due = state === 'due';
   if (!score || n === CRITERIA.length) {
     return (
       <td class="ads-cell">
-        <span class={`ads-none${due ? ' ads-due' : ''}`}>未評</span>
+        <span class={`ads-none${due ? ' ads-due' : ''}`}>
+          {due ? (
+            '未評'
+          ) : state === 'live' ? (
+            '進行中'
+          ) : (
+            <>
+              <span aria-hidden="true">—</span>
+              <span class="ads-sr">還沒上台</span>
+            </>
+          )}
+        </span>
       </td>
     );
   }
   return (
     <td class="ads-cell">
-      <button type="button" class={`ads-score${n > 0 ? (due ? ' ads-due' : ' ads-part') : ''}`} aria-expanded={open} aria-controls={open ? controls : undefined} aria-label={`${label}：${n > 0 ? `差 ${n} 項` : scoreText(score.total)}，看三項分數`} onClick={onToggle}>
+      <button type="button" class={`ads-score${n > 0 ? (due ? ' ads-due' : ' ads-part') : ''}`} aria-expanded={open} aria-controls={open ? controls : undefined} aria-label={`${label}：${n > 0 ? `差 ${n} 項` : scoreText(score.total)}，看三項分數`} onClick={(e) => onToggle(e.currentTarget as HTMLElement)}>
         {n > 0 ? `差 ${n} 項` : scoreText(score.total)}
       </button>
     </td>
@@ -717,10 +801,10 @@ function ConfirmPanel({
       // 先把重新開放的業師鎖回去：不然頒獎到一半有人改分數，確認就失效了
       for (const j of reopened) await rpc<JudgeSaveResult>('lab_admin_judge_save', { pw, name: j.name, courses: { [c]: { reopened: false } } });
       return rpc<AdminScoring>('lab_admin_angel_confirm', { pw, course: c, grp: g });
-    }, `${DAY[c]}天使投資獎：${shortGroup(g)}`);
+    }, `${courseLabel(c)}天使投資獎：${shortGroup(g)}`);
   }
   async function cancel() {
-    const ok = await ctx.ask({ title: `取消${DAY[c]}的確認？`, body: `${joinShort(co.angel)}不再是得獎組，頒獎前要再確認一次`, ok: '取消確認' });
+    const ok = await ctx.ask({ title: `取消${courseLabel(c)}的確認？`, body: `${joinShort(co.angel)}不再是得獎組，頒獎前要再確認一次`, ok: '取消確認', cancel: '先不要' });
     if (ok) await run(() => rpc<AdminScoring>('lab_admin_angel_cancel', { pw, course: c }), '已取消確認', () => forgetConfirm(c));
   }
 
@@ -759,7 +843,7 @@ function ConfirmPanel({
         <p class="ads-text">
           <strong>還不能確認：有 {missing} 位業師沒評完</strong>
           <br />
-          請他補評（重新開放評分），或是不採計他的分數（取消參與評審）
+          按「重新開放評分」請他補評，或按「不列入評審」不採計他的分數
         </p>
       ) : co.leaders.length === 0 ? (
         <p class="ads-text">還沒有分數</p>
@@ -843,9 +927,8 @@ const tickKey = (name: string, c: CourseId, f: JudgeField) => `${name}|${c}|${f}
 const nameKey = (s: string) => s.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 
 /** 業師名單（事前準備分頁） */
-export function JudgesCard({ ctx }: { ctx: AdminCtx }) {
+export function JudgesCard({ ctx, poll }: { ctx: AdminCtx; poll: Polled<AdminScoring> }) {
   const { pw } = ctx;
-  const poll = useScoring(ctx, 10_000);
   const copy = useCopy(ctx.notify);
   const [shown, setShown] = useState<Issued[]>(issued);
   const [busy, setBusy] = useState(false);
@@ -866,9 +949,10 @@ export function JudgesCard({ ctx }: { ctx: AdminCtx }) {
     const sure = f === 'judging' && poll.data?.courses[c].confirmedAt != null;
     if (sure) {
       const ok = await ctx.ask({
-        title: `${value ? '加入' : '取消'}${j.name}參與${DAY[c]}評審？`,
-        body: `${DAY[c]}已經確認得獎組，改了要到「業師評分」再確認一次`,
-        ok: value ? '加入' : '取消參與',
+        title: `${j.name}${value ? '' : '不'}列入${courseLabel(c)}評審？`,
+        body: '這一場已經確認得獎組，改了要到「業師評分」再確認一次',
+        ok: value ? '列入評審' : '不列入評審',
+        cancel: '先不要',
       });
       if (!ok) return;
     }
@@ -912,7 +996,7 @@ export function JudgesCard({ ctx }: { ctx: AdminCtx }) {
   }
 
   async function remove(j: AdminJudge) {
-    const ok = await ctx.ask({ title: `刪除${j.name}？`, body: '他的帳號和投資會一起刪除。評過分的業師不能刪除，可以改成取消參與評審', ok: '刪除', tone: 'danger' });
+    const ok = await ctx.ask({ title: `刪除${j.name}？`, body: '他的帳號和投資會一起刪除。評過分的業師不能刪除，可以改成不勾「參與評審」', ok: '刪除', tone: 'danger' });
     if (!ok) return;
     setBusy(true);
     // 失敗時（例如評過分）act 會顯示伺服器的說明
@@ -933,16 +1017,19 @@ export function JudgesCard({ ctx }: { ctx: AdminCtx }) {
       return false;
     }
     setBusy(true);
+    // 已經封盤的場次不列入：不然原本確認好的得獎組會失效，還多一位「沒評完」
+    const isClosed = (c: CourseId) => ctx.pub.courses[c].phase === 'closed';
+    const late = COURSE_IDS.filter(isClosed);
     try {
       const r = await rpc<JudgeSaveResult>('lab_admin_judge_save', {
         pw,
         name,
-        courses: { wed: { home: home.wed, judging: true }, thu: { home: home.thu, judging: true } },
+        courses: { wed: { home: home.wed, judging: !isClosed('wed') }, thu: { home: home.thu, judging: !isClosed('thu') } },
         password: password.trim() || null,
       });
       poll.setData(r.scoring);
       if (r.password) addIssued(r.name, r.password);
-      ctx.notify(`已新增${r.name}`);
+      ctx.notify(late.length ? `已新增${r.name}，${late.map(courseLabel).join('、')}已封盤，沒有列入評審` : `已新增${r.name}`);
       // 帳號數、準備檢查也要跟著更新
       void refreshOverview(ctx);
       return true;
@@ -954,14 +1041,15 @@ export function JudgesCard({ ctx }: { ctx: AdminCtx }) {
     }
   }
 
-  const loginText = (x: Issued) => `${x.name} 您好，這是期末提報的評分網址：\n${siteUrl()}\n姓名：${x.name}\n密碼：${x.password}`;
+  const loginText = (x: Issued) => {
+    const url = siteUrl();
+    return `${x.name} 您好，${url ? `這是期末提報的評分網址：\n${url}` : '期末提報評分用這組登入'}\n姓名：${x.name}\n密碼：${x.password}`;
+  };
 
   return (
     <>
       <Card id="prep-judges" class="adj">
-        <h2 class="card-title">
-          <Eyebrow>業師名單 · 評分</Eyebrow>
-        </h2>
+        <PrepTitle id="prep-judges" />
         <p class="ads-text">屬於這堂課的業師，分數才算進學期成績；參與評審的業師，分數算進天使投資獎</p>
         <PollNote poll={poll} />
 
@@ -1008,10 +1096,10 @@ export function JudgesCard({ ctx }: { ctx: AdminCtx }) {
                   <Ticks title="屬於哪堂課" name={j.name} f="home" get={(c) => checked(j, c, 'home')} set={(c, v) => void tick(j, c, 'home', v)} />
                   <Ticks title="參與評審" name={j.name} f="judging" get={(c) => checked(j, c, 'judging')} set={(c, v) => void tick(j, c, 'judging', v)} />
                   <div class="adj-acts">
-                    <button type="button" class="ads-link" disabled={busy} aria-label={`重設${j.name}的密碼`} onClick={() => void resetPassword(j)}>
+                    <button type="button" class="ads-link" disabled={busy} aria-label={`重設密碼：${j.name}`} onClick={() => void resetPassword(j)}>
                       重設密碼
                     </button>
-                    <button type="button" class="ads-link" disabled={busy} aria-label={`刪除${j.name}`} onClick={() => void remove(j)}>
+                    <button type="button" class="ads-link" disabled={busy} aria-label={`刪除：${j.name}`} onClick={() => void remove(j)}>
                       刪除
                     </button>
                   </div>
@@ -1028,12 +1116,13 @@ export function JudgesCard({ ctx }: { ctx: AdminCtx }) {
 }
 
 function Ticks({ title, name, f, get, set }: { title: string; name: string; f: JudgeField; get: (c: CourseId) => boolean; set: (c: CourseId, v: boolean) => void }) {
+  const id = useId();
   return (
-    <fieldset class="adj-ticks">
-      <legend>
+    <div class="adj-ticks" role="group" aria-labelledby={id}>
+      <span id={id} class="adj-ticks-title">
         <span class="ads-sr">{name}</span>
         {title}
-      </legend>
+      </span>
       {COURSE_IDS.map((c) => (
         <label key={c} class="adj-tick">
           <input
@@ -1048,14 +1137,11 @@ function Ticks({ title, name, f, get, set }: { title: string; name: string; f: J
               set(c, value);
             }}
           />
-          <span>
-            {DAY[c]}
-            {f === 'home' && <span class="adj-long"> {COURSE_NAME[c].split(' ')[1]}</span>}
-          </span>
+          <span>{COURSE_SHORT[c]}</span>
         </label>
       ))}
       {f === 'home' && !COURSE_IDS.some(get) && <span class="adj-warn">還沒選</span>}
-    </fieldset>
+    </div>
   );
 }
 

@@ -1,5 +1,5 @@
 // 登入：同一個網址，登入後依身分進到不同畫面（Home.tsx）。
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { LoginResult, PublicState } from '../../shared/types.ts';
 import { rpc } from '../api.ts';
 import { Logo, pad2 } from '../ui/common.tsx';
@@ -63,6 +63,14 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
   const [testError, setTestError] = useState<string | null>(null);
   const [intro, setIntro] = useState(() => !notice && shouldPlayIntro());
   const pwRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  // 動畫播完或跳過之後：焦點到姓名欄；手機到標題，免得鍵盤自己跳出來
+  const played = useRef(intro);
+  useLayoutEffect(() => {
+    if (intro || !played.current) return;
+    (finePointer() ? nameRef : titleRef).current?.focus({ preventScroll: true });
+  }, [intro]);
   const test = useTestMode();
 
   async function login(who: string, name: string, pw: string, fail: (msg: string) => void) {
@@ -96,7 +104,9 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
       <main class="login-inner" inert={intro || undefined}>
         <header class="login-head">
           <Logo tone="black" size={34} />
-          <h1>這個殼以！</h1>
+          <h1 ref={titleRef} tabIndex={-1}>
+            這個殼以！
+          </h1>
           <p>115-1 期末提報</p>
         </header>
 
@@ -125,6 +135,7 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
             <label for="name">你的姓名</label>
             <input
               id="name"
+              ref={nameRef}
               class="login-input"
               value={value}
               onInput={(e) => setValue((e.target as HTMLInputElement).value)}

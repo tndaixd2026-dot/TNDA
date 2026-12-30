@@ -1,8 +1,12 @@
 // 投資：像買賣股票一樣把 100 萬分配給各組（學生不能投自己組）。登入、頁首、分頁在 Home.tsx。
-import { useRef, useState } from 'preact/hooks';
-import { BUDGET, multiplierForRank } from '../../shared/rules.ts';
+// 由上往下：現在的狀況（台上那組直接在這裡投）→ 餘額 → 其他組 → 倍率怎麼算。
+// 只看手機（遠端看直播）也要知道現在在做什麼、下一件事是什麼。
+import type { ComponentChildren } from 'preact';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { BUDGET, multiplierForRank, PRESENT_WINDOW_MS } from '../../shared/rules.ts';
 import { countdown, parseWanInput, wan, yuanText } from '../../shared/format.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
+import { longCountdown, slotOf, taipeiDateTime, taipeiTime, type EventInfo } from '../../shared/score.ts';
 import {
   COURSE_IDS,
   COURSE_SHORT,
@@ -11,19 +15,28 @@ import {
   type CourseId,
   type MeState,
   type MyCourse,
-  type Role,
   type PublicCourse,
+  type PublicGroup,
+  type PublicState,
 } from '../../shared/types.ts';
 import { ApiError, rpc, storageGet, storageSet, type Live } from '../api.ts';
-import { Card, Eyebrow, GroupName, groupIndexMap, pad2, useToast } from '../ui/common.tsx';
+import { GroupName, groupIndexMap, pad2, useToast } from '../ui/common.tsx';
+import { reducedMotion } from '../ui/motion.ts';
 import { PayoutTable } from '../ui/Payout.tsx';
-import { PresentingBar, presentingNow, weightNow } from '../ui/Presenting.tsx';
-import { Cursor, Sparkle, Wan, WinBar } from '../ui/y2k.tsx';
+import { PeerIcon } from '../ui/peer/icons.tsx';
+import { nextGroup, presentingNow, StageClock, weightNow, type PresentingNow } from '../ui/Presenting.tsx';
+import { Sparkle, Wan } from '../ui/y2k.tsx';
 
 const STEP_KEY = 'lab.step';
 const STEPS = [10_000, 50_000, 100_000];
 
-/** 投資（學生、業師、來賓共用）。登入、頁首、分頁在 Home.tsx */
+/** 送出中的投資：登出時（Home.tsx）先等它送完，登入才作廢 */
+let sending: Promise<void> = Promise.resolve();
+export function investIdle(): Promise<void> {
+  return sending;
+}
+
+/** 投資（學生、業師、來賓共用） */
 export function Market({ token, live, now, onLogout }: { token: string; live: Live; now: number; onLogout: (msg?: string) => void }) {
   const { pub, me, setMe } = live;
   const toast = useToast();
@@ -39,6 +52,10 @@ export function Market({ token, live, now, onLogout }: { token: string; live: Li
   const failed = useRef(false);
   const lastGood = useRef<MeState | null>(null);
 
+  // 已經揭曉、自己的報酬也拿到了的場次（剛頒完的那一場在上面）
+  const shown = pub && me ? COURSE_IDS.filter((c) => me.courses[c] && !me.courses[c]!.awaiting && pub.courses[c].revealed).reverse() : [];
+  useRevealScroll(pub && me ? shown : null);
+
   function setStep(s: number) {
     setStepState(s);
     storageSet(STEP_KEY, String(s));
@@ -46,16 +63,12 @@ export function Market({ token, live, now, onLogout }: { token: string; live: Li
 
   if (!pub || !me) {
     return (
-      <div class="student">
+      <main class="student">
+        <h1 class="app-sr">投資</h1>
         <div class="loading">連線中…</div>
-      </div>
+      </main>
     );
   }
-
-  const course = pub.active;
-  const pc = pub.courses[course];
-  const mine = me.courses[course];
-  const other = COURSE_IDS.find((c) => c !== course)!;
 
   function submit(course: CourseId, group: string, amount: number) {
     setOverlay((o) => ({ course, alloc: { ...(o.course === course ? o.alloc : {}), [group]: amount } }));
@@ -93,94 +106,295 @@ export function Market({ token, live, now, onLogout }: { token: string; live: Li
       }
       setOverlay({ course: null, alloc: {} });
     });
+    sending = chain.current;
   }
 
-  // 這一場沒有你的名單，但另一場已經封盤：顯示另一場的結果（例如只修週三的同學，頒獎時目前場次是週四）
-  const otherMine = me.courses[other];
-  const otherPc = pub.courses[other];
+  const m = momentOf(pub, now);
+  const course = pub.active;
+  const pc = pub.courses[course];
+  const mine = me.courses[course];
+  const student = me.role === 'student';
+  const trading = !!mine && m.kind === 'on';
+  // 封盤了、還沒揭曉：只列自己投了什麼
+  const waiting = trading ? [] : COURSE_IDS.filter((c) => me.courses[c] && pub.courses[c].phase === 'closed' && !shown.includes(c));
+  const allShown = COURSE_IDS.every((c) => !me.courses[c] || shown.includes(c));
+  const results = shown.map((c) => <MyResult key={c} pc={pub.courses[c]} mine={me.courses[c]!} name={me.name} student={student} both={COURSE_IDS.every((x) => me.courses[x])} />);
 
   return (
-    <div class="student">
-      {mine ? (
-        <CourseMarket
-          name={me.name}
-          role={me.role}
-          course={course}
-          pc={pc}
-          mine={mine}
-          overlay={overlay.course === course ? overlay.alloc : {}}
-          now={now}
-          step={step}
-          setStep={setStep}
-          editing={editing}
-          setEditing={setEditing}
-          submit={submit}
-          notify={toast.show}
-        />
-      ) : otherMine && otherPc.phase === 'closed' ? (
+    <main class="student">
+      <h1 class="app-sr">投資</h1>
+      {/* 換組、換時段、暗盤、休息時唸一次；倒數不唸 */}
+      <p class="app-sr" role="status">
+        {m.kind !== 'wait' || !allShown ? sayMoment(m, pub, now) : null}
+      </p>
+      <p class="app-sr" role="status">
+        {shown.map((c) => sayResult(c, me.courses[c]!)).join('，') || null}
+      </p>
+
+      {!trading && results}
+      {m.kind === 'on' ? (
         <>
-          <Card class="notice-card">
-            <p>
-              <strong>{courseLabel(other)}</strong>已封盤
-            </p>
-          </Card>
-          {otherPc.revealed ? (
-            <MyResult pc={otherPc} mine={otherMine} name={me.name} role={me.role} />
+          {pc.phase === 'dark' && <DarkCard left={darkLeft(pc, now)} />}
+          {trading ? (
+            <Trading
+              key={course}
+              pub={pub}
+              pc={pc}
+              mine={mine}
+              live={m.live}
+              next={m.next}
+              student={student}
+              overlay={overlay.course === course ? overlay.alloc : {}}
+              now={now}
+              step={step}
+              setStep={setStep}
+              editing={editing}
+              setEditing={setEditing}
+              submit={(group, amount) => submit(course, group, amount)}
+              notify={toast.show}
+            />
           ) : (
-            <Card class="awaiting-card">
-              <WinBar title="WAITING.EXE" tone="orange" />
-              <Eyebrow>Closed · 已封盤</Eyebrow>
-              <p class="awaiting-text">
-                等待頒獎揭曉
-                <Cursor />
-              </p>
-              <p class="muted">頒獎時公布結果</p>
-            </Card>
+            <>
+              <StageCard pc={pc} live={m.live} next={m.next} title={`${COURSE_SHORT[course]} 現在台上`}>
+                {m.live && <OnStageGroup pc={pc} group={m.live.group} />}
+              </StageCard>
+              <MyTurn pub={pub} me={me} now={now} />
+            </>
           )}
         </>
       ) : (
-        <Card class="notice-card">
-          <p>
-            <strong>{courseLabel(course)}</strong>沒有你的名單
-          </p>
-          {otherMine && <p class="muted">你在{courseLabel(other)}，輪到時自動切換</p>}
-        </Card>
+        <>
+          {m.kind === 'before' && (
+            <MomentCard title="還沒開盤">
+              <StartLine course={m.course} at={m.at} now={now} />
+            </MomentCard>
+          )}
+          {m.kind === 'break' && (
+            <MomentCard title="中場休息">
+              <StartLine course={m.next} at={m.at} now={now} />
+              {!pub.courses[m.closed].revealed && <p>{courseLabel(m.closed)}的結果，頒獎時公布</p>}
+            </MomentCard>
+          )}
+          {m.kind === 'wait' && !allShown && (
+            <MomentCard title="等待頒獎揭曉">
+              <p>{pub.stage.mode === 'awards' ? '正在頒獎，結果會自動出現在這裡' : '頒獎時，結果會自動出現在這裡'}</p>
+            </MomentCard>
+          )}
+          {m.kind !== 'wait' && <Upcoming pub={pub} me={me} now={now} course={m.kind === 'before' ? m.course : m.next} />}
+        </>
       )}
-
-      {mine && otherMine?.result && <OtherResult course={other} mine={otherMine} />}
+      {waiting.map((c) => (
+        <Holdings key={c} pc={pub.courses[c]} mine={me.courses[c]!} />
+      ))}
+      {trading && results}
       {toast.node}
+    </main>
+  );
+}
+
+// ---------- 現在的狀況 ----------
+
+type Moment =
+  /** 開盤中（含暗盤）。live：台上那組；next：下一組 */
+  | { kind: 'on'; live: PresentingNow | null; next: string | null }
+  | { kind: 'before'; course: CourseId; at: number | null }
+  /** 一場封盤了、另一場還沒開盤 */
+  | { kind: 'break'; closed: CourseId; next: CourseId; at: number | null }
+  /** 都封盤了，等頒獎 */
+  | { kind: 'wait' };
+
+function momentOf(pub: PublicState, now: number): Moment {
+  const pc = pub.courses[pub.active];
+  if (pc.phase === 'open' || pc.phase === 'dark') {
+    return { kind: 'on', live: presentingNow(pc, now), next: nextGroup(pc, orderOf(pub, pc)) };
+  }
+  const closed = COURSE_IDS.find((c) => pub.courses[c].phase === 'closed');
+  const pending = COURSE_IDS.find((c) => pub.courses[c].phase === 'pending');
+  if (!pending || (closed && pub.stage.mode === 'awards')) return { kind: 'wait' };
+  if (closed) return { kind: 'break', closed, next: pending, at: pub.event.startAt[pending] };
+  return { kind: 'before', course: pub.active, at: pub.event.startAt[pub.active] };
+}
+
+function darkLeft(pc: PublicCourse, now: number): number {
+  return pc.darkEndsAt ? pc.darkEndsAt - now : 0;
+}
+
+/** 上台順序（中途改過名單時，順序裡沒有的組排在最後） */
+function orderOf(pub: PublicState, pc: PublicCourse): string[] {
+  const ids = pc.groups.map((g) => g.id);
+  const order = pub.event.orders[pc.course].filter((g) => ids.includes(g));
+  return [...order, ...ids.filter((g) => !order.includes(g))];
+}
+
+function sayMoment(m: Moment, pub: PublicState, now: number): string {
+  if (m.kind === 'before') return '還沒開盤';
+  if (m.kind === 'break') return '中場休息';
+  if (m.kind === 'wait') return '等待頒獎揭曉';
+  const pc = pub.courses[pub.active];
+  const dark = pc.phase === 'dark' ? (darkLeft(pc, now) > 0 ? '暗盤，還能改投資' : '封盤了') : '';
+  let stage = '';
+  if (m.live) {
+    const { stage: st, weight, group } = m.live;
+    stage = `${splitGroupLabel(group).short}在台上，${st ? `${st.label}，現在投乘以 ${weight}` : '講評結束'}`;
+  } else if (!dark) stage = m.next ? `下一組 ${splitGroupLabel(m.next).short}` : '全部講完了，等封盤';
+  return [dark, stage].filter(Boolean).join('，');
+}
+
+function sayResult(c: CourseId, mine: MyCourse): string {
+  return `${COURSE_SHORT[c]}結果出來了${mine.result ? `，你的報酬 ${wan2(mine.result.payout)} 萬` : ''}`;
+}
+
+/** 揭曉的那一刻：直接捲到剛出來的報酬 */
+function useRevealScroll(shown: CourseId[] | null) {
+  const prev = useRef<CourseId[] | null>(null);
+  const sig = shown?.join();
+  useEffect(() => {
+    if (!shown) return;
+    const before = prev.current;
+    prev.current = shown;
+    const fresh = before && shown.find((c) => !before.includes(c));
+    if (fresh) document.getElementById(`result-${fresh}`)?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
+  }, [sig]);
+}
+
+/** 沒有人在台上的時段：一張黑底大字卡 */
+function MomentCard({ title, children }: { title: string; children: ComponentChildren }) {
+  return (
+    <section class="mk-now awaiting-card">
+      <h2 class="mk-big awaiting-text">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+/** 「15:00 跨域（週四）開始，還有 12:03」 */
+function StartLine({ course, at, now }: { course: CourseId; at: number | null; now: number }) {
+  if (at === null) return <p class="mk-when">等一下是{courseLabel(course)}</p>;
+  if (now >= at) return <p class="mk-when">{courseLabel(course)}馬上開始</p>;
+  return (
+    <>
+      <p class="mk-when">
+        <strong>{whenText(at, now)}</strong> {courseLabel(course)}開始
+      </p>
+      <p>
+        還有 <span class="mk-left">{longCountdown(at - now)}</span>
+      </p>
+    </>
+  );
+}
+
+/** 今天只寫時間，其他天加上日期 */
+function whenText(at: number, now: number): string {
+  const full = taipeiDateTime(at);
+  return full.split(' ')[0] === taipeiDateTime(now).split(' ')[0] ? taipeiTime(at) : full;
+}
+
+function DarkCard({ left }: { left: number }) {
+  return (
+    <section class="mk-now mk-dark" aria-label="暗盤">
+      <p class="mk-kicker">暗盤</p>
+      <p class="mk-big">
+        <strong>{left > 0 ? '最後' : '時間到，封盤了'}</strong>
+        {left > 0 && <span class="mk-clock">{countdown(left)}</span>}
+      </p>
+      {left > 0 && <p>各組金額先藏起來，時間到之前還能改投資</p>}
+    </section>
+  );
+}
+
+/** 現在台上：上半是時段和倒數，下半（children）是那一組。沒有人在台上時寫下一組是誰 */
+function StageCard({ pc, live, next, title, children }: { pc: PublicCourse; live: PresentingNow | null; next: string | null; title: string; children?: ComponentChildren }) {
+  if (live) {
+    return (
+      <section class="mk-stage" aria-label="現在台上">
+        <div class="mk-now">
+          <p class="mk-kicker">
+            <span>{title}</span>
+            {next && <span>下一組 {splitGroupLabel(next).short}</span>}
+          </p>
+          <StageClock p={live} />
+        </div>
+        {children}
+      </section>
+    );
+  }
+  // 暗盤時上面已經有一張卡：不用再說在等什麼
+  if (pc.phase === 'dark') return null;
+  const first = Object.keys(pc.presented).length === 0;
+  const name = next ? splitGroupLabel(next) : null;
+  return (
+    <section class="mk-now" aria-label="現在的狀況">
+      <p class="mk-big">
+        <strong>{!name ? '全部講完了' : first ? '等第一組上台' : '換組中'}</strong>
+      </p>
+      <p class="mk-when">
+        {name ? (
+          <>
+            {!first && '下一組 '}
+            <strong>{name.short}</strong> {name.nick}
+          </>
+        ) : (
+          '等助教封盤，現在還能改投資'
+        )}
+      </p>
+    </section>
+  );
+}
+
+/** 台上那組（只能看：現在不是自己的場次） */
+function OnStageGroup({ pc, group }: { pc: PublicCourse; group: string }) {
+  const g = pc.groups.find((x) => x.id === group);
+  return (
+    <div class="stock stock-live">
+      <div class="stock-head">
+        <GroupName id={group} index={groupIndexMap(pc).get(group) ?? 0} />
+        {g && <Quote pc={pc} g={g} />}
+      </div>
     </div>
   );
 }
 
-interface CourseMarketProps {
-  name: string;
-  role: Role;
-  course: CourseId;
+/** 現在不是自己的場次：說自己什麼時候輪到 */
+function MyTurn({ pub, me, now }: { pub: PublicState; me: MeState; now: number }) {
+  const c = COURSE_IDS.find((x) => me.courses[x] && pub.courses[x].phase === 'pending');
+  if (!c) return null;
+  const at = pub.event.startAt[c];
+  return (
+    <div class="mk-turn">
+      <p>
+        你的場次 <strong>{courseLabel(c)}</strong> {at !== null && now < at && `${whenText(at, now)} 開始`}
+      </p>
+      <p>開盤時會自動切過去</p>
+    </div>
+  );
+}
+
+// ---------- 開盤中 ----------
+
+interface TradingProps {
+  pub: PublicState;
   pc: PublicCourse;
   mine: MyCourse;
+  live: PresentingNow | null;
+  next: string | null;
+  student: boolean;
   overlay: Allocation;
   now: number;
   step: number;
   setStep: (s: number) => void;
   editing: string | null;
   setEditing: (g: string | null) => void;
-  submit: (course: CourseId, group: string, amount: number) => void;
+  submit: (group: string, amount: number) => void;
   notify: (text: string, tone?: 'info' | 'error') => void;
 }
 
-function CourseMarket(p: CourseMarketProps) {
-  const { pc, mine, now } = p;
-  const idx = groupIndexMap(pc);
+function Trading(p: TradingProps) {
+  const { pub, pc, mine, live, now } = p;
   const alloc: Allocation = { ...mine.alloc, ...p.overlay };
-  let invested = 0;
-  for (const v of Object.values(alloc)) invested += v;
+  const invested = Object.values(alloc).reduce((a, b) => a + b, 0);
   const remaining = BUDGET - invested;
-  const darkLeft = pc.darkEndsAt ? pc.darkEndsAt - now : 0;
-  const canTrade = pc.phase === 'open' || (pc.phase === 'dark' && darkLeft > 0);
-  // 業師、老師、來賓沒有自己的組
-  const own = mine.group ? splitGroupLabel(mine.group).short : null;
-  const live = presentingNow(pc, now);
+  const canTrade = pc.phase === 'open' || darkLeft(pc, now) > 0;
+  const say = useInvestSay(alloc, remaining);
 
   function change(group: string, delta: number) {
     const cur = alloc[group] ?? 0;
@@ -194,193 +408,251 @@ function CourseMarket(p: CourseMarketProps) {
       delta = Math.max(delta, -cur);
       if (delta === 0) return;
     }
-    p.submit(p.course, group, cur + delta);
+    p.submit(group, cur + delta);
   }
 
   /** 直接輸入金額：成功回傳 null，失敗回傳說明（顯示在輸入框下方，手機鍵盤打開時也看得到） */
   function setExact(group: string, amount: number): string | null {
     const cur = alloc[group] ?? 0;
     if (amount - cur > remaining) return `最多可投 ${wan(cur + remaining)} 萬`;
-    if (amount !== cur) p.submit(p.course, group, amount);
+    if (amount !== cur) p.submit(group, amount);
     return null;
   }
 
+  const idx = groupIndexMap(pc);
+  const byId = new Map(pc.groups.map((g) => [g.id, g]));
+  const onStage = live ? byId.get(live.group) : undefined;
+  const others = orderOf(pub, pc).filter((id) => id !== onStage?.id);
+  const row = (g: PublicGroup) => {
+    const cur = alloc[g.id] ?? 0;
+    return (
+      <Stock
+        key={g.id}
+        pc={pc}
+        g={g}
+        index={idx.get(g.id) ?? 0}
+        own={g.id === mine.group}
+        live={g === onStage}
+        next={g.id === p.next}
+        boost={weightNow(live, g.id)}
+        cur={cur}
+        // 加權後金額是伺服器算好的；送出中還沒回來時先不顯示
+        weighted={(mine.alloc[g.id] ?? 0) === cur ? (mine.weighted?.[g.id] ?? cur) : cur}
+        max={cur + remaining}
+        step={p.step}
+        canTrade={canTrade}
+        editing={p.editing === g.id}
+        setEditing={(on) => p.setEditing(on ? g.id : null)}
+        change={(d) => change(g.id, d)}
+        setExact={(n) => setExact(g.id, n)}
+      />
+    );
+  };
+
   return (
     <>
-      {pc.phase === 'closed' && !pc.revealed && (
-        <Card class="awaiting-card">
-          <WinBar title="WAITING.EXE" tone="orange" />
-          <Eyebrow>Closed · 已封盤</Eyebrow>
-          <p class="awaiting-text">
-            等待頒獎揭曉
-            <Cursor />
-          </p>
-          <p class="muted">頒獎時公布結果</p>
-        </Card>
-      )}
-      {pc.phase === 'closed' && pc.revealed && <MyResult pc={pc} mine={mine} name={p.name} role={p.role} />}
+      <StageCard pc={pc} live={live} next={p.next} title="現在台上">
+        {onStage ? row(onStage) : live && <OnStageGroup pc={pc} group={live.group} />}
+      </StageCard>
 
-      <Card class="wallet">
-        <WinBar title="WALLET.EXE" />
-        <div class="wallet-row">
-          <span class="wallet-label">Wallet · 可用餘額</span>
-          <span class="wallet-value">
-            <Wan value={remaining} ms={450} step={10_000} />
-            <small> 萬</small>
-          </span>
-        </div>
-        <div
-          class="meter"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={BUDGET}
-          aria-valuenow={invested}
-          aria-label="已投資比例"
-        >
-          <div class="meter-fill" style={{ width: `${Math.min(100, (invested / BUDGET) * 100)}%` }} />
-        </div>
-        <div class="wallet-sub">
-          已投資 {wan(invested)} / 100 萬 · {own ? `你是${own}` : '不參加股神獎'}
-        </div>
-      </Card>
-
-      <PresentingBar pc={pc} now={now} />
-      {pc.phase === 'pending' && <div class="banner banner-info">等待開盤</div>}
-      {pc.phase === 'dark' && (
-        <div class="banner banner-dark">
-          <strong>暗盤 {countdown(darkLeft)}</strong> 後封盤，仍可調整
-        </div>
-      )}
-      {canTrade && remaining > 0 && (
-        <div class="banner banner-warn">
-          還有 <strong>{wan(remaining)} 萬</strong>沒投{own ? '，封盤會從自己組扣' : ''}
-        </div>
-      )}
-      {canTrade && remaining === 0 && <div class="banner banner-good">已投完，封盤前仍可調整</div>}
-      {pc.phase !== 'closed' && <PayoutTable compact={pc.phase !== 'pending'} />}
+      <Wallet remaining={remaining} invested={invested}>
+        {canTrade && remaining === 0 && <p>都投完了，封盤前還能改</p>}
+        {canTrade && remaining > 0 && pc.phase === 'open' && <p>{closeText(pub, pc, live, now)}</p>}
+        {canTrade && remaining > 0 && mine.group && <p>沒投完的錢，會從你們組扣</p>}
+        {canTrade && !p.student && <p>投給你看好的組，會算進各組金額</p>}
+      </Wallet>
+      <p class="app-sr" role="status">
+        {say || null}
+      </p>
 
       {canTrade && (
         <div class="stepper" role="group" aria-label="每按一次的金額">
-          <span class="stepper-label">每按一次</span>
+          <span>每按一次</span>
           {STEPS.map((s) => (
-            <button key={s} class={`seg${p.step === s ? ' seg-on' : ''}`} aria-pressed={p.step === s} onClick={() => p.setStep(s)}>
+            <button key={s} type="button" class={`seg${p.step === s ? ' seg-on' : ''}`} aria-pressed={p.step === s} onClick={() => p.setStep(s)}>
               {wan(s)} 萬
             </button>
           ))}
         </div>
       )}
 
-      <ul class={`stocks stocks-${pc.phase}`}>
-        {pc.groups.map((g) => {
-          const i = idx.get(g.id) ?? 0;
-          const isOwn = g.id === mine.group;
-          const cur = alloc[g.id] ?? 0;
-          const short = splitGroupLabel(g.id).short;
-          const result = pc.results?.groups.find((r) => r.group === g.id);
-          // 不分身份都吃時段加權（自己那組不能投）
-          const boost = isOwn ? 1 : weightNow(live, g.id);
-          // 加權後金額（伺服器算好的；送出中還沒回來時先不顯示）
-          const weighted = (mine.alloc[g.id] ?? 0) === cur ? (mine.weighted?.[g.id] ?? cur) : null;
-          return (
-            <li key={g.id} class={`stock${isOwn ? ' stock-own' : ''}${boost > 1 && canTrade ? ' stock-boost' : ''}`}>
-              {boost > 1 && canTrade && (
-                <div class="stock-boost-tag">
-                  報告中 · 現在投 <strong>×{boost}</strong>
-                </div>
-              )}
-              <div class="stock-head">
-                <GroupName id={g.id} index={i} />
-                <div class="stock-quote">
-                  {pc.phase === 'pending' && <span class="quote-muted">—</span>}
-                  {pc.phase === 'dark' && <span class="quote-muted">暗盤隱藏</span>}
-                  {pc.phase === 'closed' && g.total === null && <span class="quote-muted">頒獎揭曉</span>}
-                  {(pc.phase === 'open' || pc.phase === 'closed') && g.total !== null && (
-                    <>
-                      <span class="quote-total">
-                        <span key={g.total} class="bump">
-                          {wan(g.total)}
-                        </span>
-                        <small>萬</small>
-                      </span>
-                      <span class="quote-rank">
-                        No.{pad2(g.rank ?? 0)}
-                        {` · ×${result ? result.multiplier : multiplierForRank(g.rank ?? 99)}`}
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
-              {isOwn ? (
-                <div class="stock-own-note">自己的組</div>
-              ) : pc.phase === 'closed' ? (
-                <div class="stock-trade">
-                  <span class="hold-label">我投</span>
-                  <span class="hold-final">
-                    {wan(cur)}
-                    <small> 萬</small>
-                  </span>
-                </div>
-              ) : (
-                <div class="stock-trade">
-                  <span class="hold-label">我投</span>
-                  <button
-                    class="btn-round"
-                    disabled={!canTrade || cur === 0}
-                    onClick={() => change(g.id, -p.step)}
-                    aria-label={`${short} 減少 ${wan(p.step)} 萬`}
-                  >
-                    −
-                  </button>
-                  <button
-                    class={`hold-amount${cur > 0 ? ' hold-on' : ''}`}
-                    disabled={!canTrade}
-                    onClick={() => p.setEditing(p.editing === g.id ? null : g.id)}
-                    aria-label={`${short} 目前投 ${wan(cur)} 萬，點一下輸入金額`}
-                  >
-                    <span key={cur} class="bump">
-                      {wan(cur)}
-                    </span>
-                    <small> 萬</small>
-                  </button>
-                  <button
-                    class="btn-round btn-plus"
-                    disabled={!canTrade}
-                    onClick={() => change(g.id, p.step)}
-                    aria-label={`${short} 增加 ${wan(p.step)} 萬`}
-                  >
-                    +
-                  </button>
-                </div>
-              )}
-              {!isOwn && cur > 0 && weighted !== null && weighted !== cur && (
-                <div class="stock-weighted">
-                  加權後 <strong>{wan(weighted)} 萬</strong>
-                </div>
-              )}
-              {!isOwn && canTrade && p.editing === g.id && (
-                <AmountEditor
-                  initial={cur}
-                  max={cur + remaining}
-                  onCancel={() => p.setEditing(null)}
-                  onSave={(amount) => {
-                    const err = setExact(g.id, amount);
-                    if (!err) p.setEditing(null);
-                    return err;
-                  }}
-                />
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      <h2 class="mk-title">{onStage ? '其他組' : '各組'}</h2>
+      <ul class="stocks">{others.map((id) => row(byId.get(id)!))}</ul>
+      <HowPaid current={live?.stage?.key ?? 'other'} />
     </>
+  );
+}
+
+/** 「最後一組講評完就封盤，約 14:45」：照原定時間；進度落後就往後估（5 分鐘為單位） */
+function closeText(pub: PublicState, pc: PublicCourse, live: PresentingNow | null, now: number): string {
+  const ev: EventInfo = pub.event;
+  const planned = pc.course === 'wed' ? ev.breakAt : ev.endAt;
+  const text = '最後一組講評完就封盤';
+  if (planned === null) return text;
+  const left = orderOf(pub, pc).filter((g) => !pc.presented[g] && g !== live?.group).length;
+  const need = left * ev.slotMin * 60_000 + (live ? Math.max(0, PRESENT_WINDOW_MS - live.elapsedMs) : 0);
+  const step = 5 * 60_000;
+  return `${text}，約 ${taipeiTime(Math.ceil(Math.max(planned, now + need) / step) * step)}`;
+}
+
+/** 按完停手 0.5 秒才唸一次「第3組 25 萬，還剩 30 萬」，連按時不會一直唸 */
+function useInvestSay(alloc: Allocation, remaining: number): string {
+  const [say, setSay] = useState('');
+  const prev = useRef(alloc);
+  const sig = JSON.stringify(alloc);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const before = prev.current;
+      prev.current = alloc;
+      const changed = Object.keys({ ...before, ...alloc }).filter((g) => (before[g] ?? 0) !== (alloc[g] ?? 0));
+      if (changed.length) setSay(`${changed.map((g) => `${splitGroupLabel(g).short} ${wan(alloc[g] ?? 0)} 萬`).join('，')}，還剩 ${wan(remaining)} 萬`);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [sig]);
+  return say;
+}
+
+function Wallet({ remaining, invested, children }: { remaining: number; invested: number; children: ComponentChildren }) {
+  return (
+    <section class="wallet" aria-label="餘額">
+      <div class="wallet-row">
+        <span>可用餘額</span>
+        <span class="wallet-value">
+          <Wan value={remaining} ms={450} step={10_000} />
+          <small> 萬</small>
+        </span>
+        <span class="wallet-in">已投 {wan(invested)} 萬</span>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** 某組現在的金額和名次（暗盤時藏起來） */
+function Quote({ pc, g }: { pc: PublicCourse; g: PublicGroup }) {
+  if (pc.phase === 'dark' || g.total === null) return <span class="quote-muted">金額隱藏</span>;
+  return (
+    <span class="stock-quote">
+      <span class="quote-total">
+        <span key={g.total} class="bump">
+          {wan(g.total)}
+        </span>
+        <small>萬</small>
+      </span>
+      {/* 還沒有人投的時候大家都是第 1 名：不寫名次 */}
+      {g.total > 0 && g.rank !== null && (
+        <span class="quote-rank">
+          第 {g.rank} 名 ×{multiplierForRank(g.rank)}
+        </span>
+      )}
+    </span>
+  );
+}
+
+interface StockProps {
+  pc: PublicCourse;
+  g: PublicGroup;
+  index: number;
+  own: boolean;
+  /** 正在台上 */
+  live: boolean;
+  next: boolean;
+  boost: number;
+  /** 我投的金額、加權後的金額、最多可以投到多少 */
+  cur: number;
+  weighted: number;
+  max: number;
+  step: number;
+  canTrade: boolean;
+  editing: boolean;
+  setEditing: (on: boolean) => void;
+  change: (delta: number) => void;
+  setExact: (amount: number) => string | null;
+}
+
+function Stock(p: StockProps) {
+  const { g, cur, step, canTrade, live } = p;
+  const short = splitGroupLabel(g.id).short;
+  const amount = useRef<HTMLButtonElement>(null);
+  function closeEditor() {
+    p.setEditing(false);
+    amount.current?.focus({ preventScroll: true });
+  }
+  const body = (
+    <>
+      <div class="stock-head">
+        <GroupName id={g.id} index={p.index} />
+        <Quote pc={p.pc} g={g} />
+      </div>
+      {live && !p.own && (
+        <p class="stock-boost-tag">
+          現在投 <strong>×{p.boost}</strong>
+        </p>
+      )}
+      {p.next && !live && <p class="stock-next">下一組</p>}
+      {p.own ? (
+        <p class="stock-own-note">{live ? '你的組在台上，自己不能投' : '自己的組'}</p>
+      ) : (
+        <div class="stock-trade">
+          <button type="button" class="btn-round" disabled={!canTrade || cur === 0} onClick={() => p.change(-step)} aria-label={`${short} 減少 ${wan(step)} 萬`}>
+            <Sign />
+          </button>
+          <button
+            ref={amount}
+            type="button"
+            class={`hold-amount${cur > 0 ? ' hold-on' : ''}${wan(cur).length > 4 ? ' hold-long' : ''}`}
+            disabled={!canTrade}
+            aria-expanded={p.editing}
+            onClick={() => p.setEditing(!p.editing)}
+            aria-label={`我投 ${wan(cur)} 萬，${short}，直接輸入金額`}
+          >
+            <span class="hold-label">我投</span>
+            <span key={cur} class="bump">
+              {wan(cur)}
+              <small> 萬</small>
+            </span>
+          </button>
+          <button type="button" class="btn-round btn-plus" disabled={!canTrade} onClick={() => p.change(step)} aria-label={`${short} 增加 ${wan(step)} 萬`}>
+            <Sign plus />
+          </button>
+        </div>
+      )}
+      {!p.own && cur > 0 && p.weighted !== cur && <p class="stock-weighted">加權後 {wan(p.weighted)} 萬</p>}
+      {!p.own && canTrade && p.editing && (
+        <AmountEditor
+          initial={cur}
+          max={p.max}
+          onCancel={closeEditor}
+          onSave={(n) => {
+            const err = p.setExact(n);
+            if (!err) closeEditor();
+            return err;
+          }}
+        />
+      )}
+    </>
+  );
+  return live ? <div class="stock stock-live">{body}</div> : <li class={`stock${p.own ? ' stock-own' : ''}`}>{body}</li>;
+}
+
+function Sign({ plus }: { plus?: boolean }) {
+  return (
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" aria-hidden="true">
+      <path d={plus ? 'M4 12 H20 M12 4 V20' : 'M4 12 H20'} />
+    </svg>
   );
 }
 
 function AmountEditor(p: { initial: number; max: number; onSave: (amount: number) => string | null; onCancel: () => void }) {
   const [value, setValue] = useState(wan(p.initial));
   const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
   const parsed = parseWanInput(value);
+  // 打開就能直接打：游標在輸入框，原本的數字全選
+  useLayoutEffect(() => {
+    input.current?.focus();
+    input.current?.select();
+  }, []);
   function save(e: Event) {
     e.preventDefault();
     if (parsed === null) {
@@ -390,9 +662,18 @@ function AmountEditor(p: { initial: number; max: number; onSave: (amount: number
     setError(p.onSave(parsed));
   }
   return (
-    <form class="amount-editor" onSubmit={save}>
+    <form
+      class="amount-editor"
+      onSubmit={save}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        p.onCancel();
+      }}
+    >
       <div class="amount-editor-row">
         <input
+          ref={input}
           class="text-input"
           type="text"
           inputMode="decimal"
@@ -400,7 +681,6 @@ function AmountEditor(p: { initial: number; max: number; onSave: (amount: number
           value={value}
           onInput={(e) => setValue((e.target as HTMLInputElement).value)}
           aria-label="金額（萬）"
-          autoFocus
         />
         <span class="unit">萬</span>
         <button class="btn btn-primary" type="submit">
@@ -412,13 +692,7 @@ function AmountEditor(p: { initial: number; max: number; onSave: (amount: number
       </div>
       <div class="amount-quick">
         {[0, 10, 20, 30, 40, 50].map((w) => (
-          <button
-            key={w}
-            type="button"
-            class="chip"
-            disabled={w * 10_000 > p.max}
-            onClick={() => setValue(String(w))}
-          >
+          <button key={w} type="button" class="chip" disabled={w * 10_000 > p.max} onClick={() => setValue(String(w))}>
             {w}
           </button>
         ))}
@@ -426,7 +700,7 @@ function AmountEditor(p: { initial: number; max: number; onSave: (amount: number
           最多 {wan(p.max)}
         </button>
       </div>
-      <p class="amount-preview muted">{parsed !== null ? `= ${yuanText(parsed)}` : '單位：萬'}</p>
+      <p class="amount-preview">{parsed !== null ? `= ${yuanText(parsed)}` : '單位：萬'}</p>
       {error && (
         <p class="form-error" role="alert">
           {error}
@@ -436,103 +710,157 @@ function AmountEditor(p: { initial: number; max: number; onSave: (amount: number
   );
 }
 
-function MyResult({ pc, mine, name, role }: { pc: PublicCourse; mine: MyCourse; name: string; role: Role }) {
-  const results = pc.results;
-  if (!results) return null;
+/** 倍率說明：開盤中收起來，現在的時段會標出來；還沒開盤時打開 */
+function HowPaid({ current, open }: { current: Parameters<typeof PayoutTable>[0]['current']; open?: boolean }) {
+  return (
+    <details class="mk-how" open={open}>
+      <summary>
+        倍率怎麼算
+        <PeerIcon name="down" size={20} />
+      </summary>
+      <PayoutTable current={current} />
+    </details>
+  );
+}
+
+// ---------- 還沒開盤 ----------
+
+/** 下一場：餘額、上台順序和大約時間 */
+function Upcoming({ pub, me, now, course }: { pub: PublicState; me: MeState; now: number; course: CourseId }) {
+  const mine = me.courses[course];
+  if (!mine) return <MyTurn pub={pub} me={me} now={now} />;
+  const pc = pub.courses[course];
   const idx = groupIndexMap(pc);
-  const isGod = results.stockGods.some((g) => g.name === name);
-  const lines = results.groups.filter((g) => (mine.alloc[g.group] ?? 0) > 0);
   return (
     <>
-      <Card class="result-card">
-        <WinBar title="PAYOUT.EXE" tone="orange" />
-        <Sparkle class="result-spark" size={36} color="var(--tnda-orange)" />
-        <div class="result-label">
-          <Eyebrow>Payout · 你的報酬</Eyebrow>
-        </div>
-        {mine.result ? (
-          <>
-            <div class="result-value">
-              <Wan value={mine.result.payout} ms={1400} from={0} />
-              <small> 萬</small>
-            </div>
-            <div class="result-rank">
-              {mine.result.rank !== null
-                ? `第 ${mine.result.rank} 名 / ${mine.result.of} 人`
-                : '不列入股神獎'}
-              {role === 'student' && isGod && <span class="award-tag">股神獎</span>}
-            </div>
-          </>
-        ) : (
-          <p class="muted">這場沒有投資</p>
-        )}
-        {lines.length > 0 && (
-          <table class="mini-table">
-            <thead>
-              <tr>
-                <th>組別</th>
-                <th>投入</th>
-                <th>倍率</th>
-                <th>報酬</th>
-              </tr>
-            </thead>
-            <tbody>
-              {lines.map((g) => (
-                <tr key={g.group}>
-                  <td>
-                    <GroupName id={g.group} index={idx.get(g.group) ?? 0} />
-                  </td>
-                  <td class="num">
-                    {wan(mine.alloc[g.group] ?? 0)}
-                    {(mine.weighted?.[g.group] ?? 0) !== (mine.alloc[g.group] ?? 0) && (
-                      <small class="mini-weighted">加權 {wan(mine.weighted?.[g.group] ?? 0)}</small>
-                    )}
-                  </td>
-                  <td class="num">×{g.multiplier}</td>
-                  <td class="num">
-                    {/* 加權（1 位小數）× 倍率（0.5 為單位）最小到 0.05 元；先四捨五入到 0.01 元，避免浮點誤差 */}
-                    {wan(Math.round((mine.weighted?.[g.group] ?? mine.alloc[g.group] ?? 0) * g.multiplier * 100) / 100)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {(mine.deducted ?? 0) > 0 && (
-          <p class="muted">
-            {wan(mine.deducted ?? 0)} 萬沒投完，已從自己組扣
-          </p>
-        )}
-      </Card>
-      <Card>
-        <h2 class="card-title">
-          <Eyebrow>Final Ranking · 最終排名</Eyebrow>
-        </h2>
-        <ol class="final-list">
-          {results.groups.map((g) => (
-            <li key={g.group}>
-              <span class="final-rank">{pad2(g.rank)}</span>
-              <GroupName id={g.group} index={idx.get(g.group) ?? 0} />
-              <span class="final-amount">
-                {wan(g.final)} 萬{g.penalty > 0 && <small class="muted">倒扣 {wan(g.penalty)}</small>}
+      <Wallet remaining={BUDGET} invested={0}>
+        <p>開盤後就能投</p>
+      </Wallet>
+      <h2 class="mk-title">上台順序</h2>
+      <ol class="stocks stocks-next">
+        {orderOf(pub, pc).map((id, i) => {
+          const slot = slotOf(pub.event, course, id);
+          return (
+            <li key={id} class={`stock${id === mine.group ? ' stock-own' : ''}`}>
+              <span class="mk-no">{i + 1}</span>
+              <span class="mk-who">
+                <GroupName id={id} index={idx.get(id) ?? 0} />
+                {id === mine.group && <span class="stock-own-note">自己的組</span>}
               </span>
-              <span class="final-mult">×{g.multiplier}</span>
-              {results.rocket.includes(g.group) && <span class="award-tag">一飛沖天</span>}
-              {pc.angel?.includes(g.group) && <span class="award-tag">天使投資</span>}
+              {slot && <span class="mk-slot">約 {taipeiTime(slot.from)}</span>}
             </li>
-          ))}
-        </ol>
-      </Card>
+          );
+        })}
+      </ol>
+      <HowPaid current={null} open />
     </>
   );
 }
 
-function OtherResult({ course, mine }: { course: CourseId; mine: MyCourse }) {
-  if (!mine.result) return null;
+// ---------- 封盤後 ----------
+
+/** 封盤了、還沒揭曉：自己投了哪些 */
+function Holdings({ pc, mine }: { pc: PublicCourse; mine: MyCourse }) {
+  const idx = groupIndexMap(pc);
+  const list = pc.groups.filter((g) => (mine.alloc[g.id] ?? 0) > 0);
   return (
-    <Card class="other-result">
-      {COURSE_SHORT[course]}：<strong>{wan(mine.result.payout)} 萬</strong>
-      {mine.result.rank !== null && ` · 第 ${mine.result.rank} / ${mine.result.of} 名`}
-    </Card>
+    <section class="card mk-list">
+      <h2>{courseLabel(pc.course)}我投的</h2>
+      {list.length === 0 && <p>沒有投資</p>}
+      <ul>
+        {list.map((g) => {
+          const amount = mine.alloc[g.id];
+          const weighted = mine.weighted?.[g.id] ?? amount;
+          return (
+            <li key={g.id}>
+              <GroupName id={g.id} index={idx.get(g.id) ?? 0} />
+              <span class="mk-amount">
+                <strong>{wan2(amount)} 萬</strong>
+                {weighted !== amount && <small>加權後 {wan2(weighted)} 萬</small>}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {list.length > 0 && mine.group && mine.remaining > 0 && <p>還有 {wan2(mine.remaining)} 萬沒投完，會從你們組扣</p>}
+    </section>
+  );
+}
+
+/** 結果頁的金額：四捨五入到小數 2 位（萬），窄手機也放得下 */
+function wan2(amount: number): string {
+  return wan(Math.round(amount / 100) * 100);
+}
+
+/** 我的報酬＋最終排名（我投的金額寫在每一組下面） */
+function MyResult({ pc, mine, name, student, both }: { pc: PublicCourse; mine: MyCourse; name: string; student: boolean; both: boolean }) {
+  const results = pc.results;
+  if (!results) return null;
+  const idx = groupIndexMap(pc);
+  const isGod = student && results.stockGods.some((g) => g.name === name);
+  const payout = mine.result ? Math.round(mine.result.payout / 100) * 100 : 0;
+  return (
+    <>
+      <section class="card result-card" id={`result-${pc.course}`}>
+        <Sparkle class="result-spark" size={36} color="var(--tnda-orange)" />
+        <h2>{both ? `${courseLabel(pc.course)}的報酬` : '你的報酬'}</h2>
+        {mine.result ? (
+          <>
+            <p class={`result-value${wan(payout).length > 5 ? ' result-long' : ''}`}>
+              <Wan value={payout} ms={1400} from={0} />
+              <small> 萬</small>
+            </p>
+            {mine.result.rank !== null && (
+              <p class="result-rank">
+                第 {mine.result.rank} 名 / {mine.result.of} 人{isGod && <span class="award-tag">股神獎</span>}
+              </p>
+            )}
+          </>
+        ) : (
+          <p>這場沒有投資</p>
+        )}
+        {(mine.deducted ?? 0) > 0 && <p>{wan2(mine.deducted ?? 0)} 萬沒投完，已從你們組扣</p>}
+      </section>
+      <section class="card mk-list mk-rank">
+        <h2>{both ? `${courseLabel(pc.course)}的排名` : '最終排名'}</h2>
+        <ol>
+          {results.groups.map((g) => {
+            const amount = mine.alloc[g.group] ?? 0;
+            const weighted = mine.weighted?.[g.group] ?? amount;
+            return (
+              <li key={g.group}>
+                <span class="mk-no">{pad2(g.rank)}</span>
+                <span class="mk-who">
+                  <GroupName id={g.group} index={idx.get(g.group) ?? 0} />
+                  {(results.rocket.includes(g.group) || pc.angel?.includes(g.group)) && (
+                    <span class="mk-tags">
+                      {results.rocket.includes(g.group) && <span class="award-tag">一飛沖天</span>}
+                      {pc.angel?.includes(g.group) && <span class="award-tag">天使投資</span>}
+                    </span>
+                  )}
+                  {g.penalty > 0 && (
+                    <span class="mk-cut">
+                      組員沒投完，<span>扣 {wan2(g.penalty)} 萬</span>
+                    </span>
+                  )}
+                </span>
+                <span class="mk-amount">
+                  <strong>{wan2(g.final)} 萬</strong>
+                  <small>×{g.multiplier}</small>
+                </span>
+                {amount > 0 && (
+                  <span class="mk-mine">
+                    <span>
+                      我投 {wan2(amount)} 萬{weighted !== amount && `，加權後 ${wan2(weighted)} 萬`}
+                    </span>
+                    <span>報酬 {wan2(weighted * g.multiplier)} 萬</span>
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+    </>
   );
 }

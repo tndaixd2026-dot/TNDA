@@ -62,7 +62,7 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, shadeF
   const { ref, size } = useSize<HTMLDivElement>();
   const rem = useRem();
   // 線往右移 1 像素需要的時間：開盤 2 小時、圖寬 1500px 時約 5 秒才需要重畫一次
-  const plotW = Math.max(10, size.w - rem * 16.6);
+  const plotW = Math.max(10, size.w - rem * 19);
   const spanMs = points.length ? Math.max(15_000, Math.max(coarseNow, points[points.length - 1].t) - points[0].t) : 15_000;
   const now = useSmoothNow(offset, live, coarseNow, spanMs / plotW);
 
@@ -97,7 +97,7 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, shadeF
   }
 
   const { w, h } = size;
-  const margin = { top: rem * 1.2, right: rem * 12, bottom: rem * 2.4, left: rem * 4.6 };
+  const margin = { top: rem * 1.2, right: rem * 14, bottom: rem * 2.4, left: rem * 5 };
   const iw = Math.max(10, w - margin.left - margin.right);
   const ih = Math.max(10, h - margin.top - margin.bottom);
 
@@ -166,7 +166,7 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, shadeF
   });
 
   // 線尾標籤：依高度排序後保持最小間距，必要時往上推；偏離線尾就畫引線
-  const fontPx = rem * 1.05;
+  const fontPx = rem * 1.25;
   const gap = fontPx * 1.3;
   const labels = [...series].sort((a, b) => a.endY - b.endY).map((s) => ({ ...s, ly: s.endY }));
   for (let k = 1; k < labels.length; k++) labels[k].ly = Math.max(labels[k].ly, labels[k - 1].ly + gap);

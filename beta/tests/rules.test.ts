@@ -279,7 +279,7 @@ describe('computeResults', () => {
 
 describe('報告時段加權', () => {
   const MIN = 60_000;
-  it('開始報告後：簡報 3 分 ×1.4 → Demo 7 分 ×1.2 → 業師講評 6 分 ×1.1 → 之後 ×1', () => {
+  it('開始報告後：簡報 3 分 ×1.4 → 演示 7 分 ×1.2 → 講評 6 分 ×1.1 → 之後 ×1', () => {
     expect(stageAt(0)).toMatchObject({ weight: 1.4, leftMs: 3 * MIN });
     expect(stageAt(3 * MIN - 1).stage?.key).toBe('pitch');
     expect(stageAt(3 * MIN)).toMatchObject({ weight: 1.2, leftMs: 7 * MIN });
@@ -302,7 +302,7 @@ describe('報告時段加權', () => {
       { name: '乙', group: 'C' },
     ];
     const lots = {
-      // 甲：A 簡報時 30 萬（×2）＋ Demo 時 20 萬（×1.5）、B 別組報告時 50 萬（×1）
+      // 甲：A 簡報時 30 萬（×2）＋演示時 20 萬（×1.5）、B 別組報告時 50 萬（×1）
       甲: [
         { group: 'A', amount: 30 * W, weight: 2, delayMs: 60_000 },
         { group: 'A', amount: 20 * W, weight: 1.5, delayMs: 5 * MIN },
@@ -348,7 +348,7 @@ describe('金額格式（最小單位 1 元）', () => {
     expect(wan(14.5)).toBe('0.00145');
     expect(wan(-120_000)).toBe('−12');
     expect(wan(0)).toBe('0');
-    // 30303 元 × 業師講評 1.1 × 第 3 名 1.5 = 49999.95 元：不能進位成「4.」
+    // 30303 元 × 講評 1.1 × 第 3 名 1.5 = 49999.95 元：不能進位成「4.」
     expect(wan(49_999.95)).toBe('4.999995');
     expect(wan(9_999.5)).toBe('0.99995');
     // 浮點誤差（3.3 × 1.5 = 4.9499…）要顯示成 4.95 元

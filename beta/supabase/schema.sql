@@ -99,13 +99,24 @@ create table if not exists lab.account (
   fails int not null default 0,
   locked_until timestamptz
 );
--- 登入後發給手機的憑證（存在手機的 localStorage）
+-- 最後一次登入成功（後台的「登入過」；重設密碼就歸零）
+alter table lab.account add column if not exists login_at timestamptz;
+-- 登入後發給手機的憑證（存在手機的 localStorage）。資料庫只存 SHA-256：就算資料外流也不能拿來登入
 create table if not exists lab.session (
-  token text primary key,
+  token_hash text primary key,
   name_key text not null,
   created_at timestamptz not null default now()
 );
 create index if not exists session_key on lab.session (name_key);
+-- 舊版直接存憑證：換成雜湊，已經登入的人不用重新登入
+do $$
+begin
+  if exists (select 1 from pg_attribute a where a.attrelid = 'lab.session'::regclass and a.attname = 'token' and not a.attisdropped) then
+    update lab.session set token = encode(sha256(convert_to(token, 'UTF8')), 'hex') where true;
+    alter table lab.session rename column token to token_hash;
+  end if;
+end
+$$;
 
 -- 各組作品：封面照片（JPEG data URL，管理員頁上傳時先縮小）與題目 slogan
 create table if not exists lab.group_info (
@@ -277,8 +288,8 @@ language plpgsql stable set search_path = '' as $$
 begin
   return (
     with g as (select u.grp, u.ord from unnest(lab.groups(c)) with ordinality as u(grp, ord)),
-         o as (select e.grp, e.ord from lab.course co,
-                 jsonb_array_elements_text(co.present_order) with ordinality as e(grp, ord) where co.course = c)
+         o as (select e.grp, min(e.ord) as ord from lab.course co,
+                 jsonb_array_elements_text(co.present_order) with ordinality as e(grp, ord) where co.course = c group by e.grp)
     select coalesce(array_agg(g.grp order by (o.ord is null), o.ord, g.ord), '{}')
     from g left join o on o.grp = g.grp
   );
@@ -298,11 +309,13 @@ create table if not exists lab.admin_guard (
 );
 alter table lab.admin_guard enable row level security;
 
--- 呼叫者的 IP（Supabase 經 PostgREST 帶 x-forwarded-for；本機版沒有就共用一個 '-'）
+-- 呼叫者的 IP。cf-connecting-ip 由 Supabase 前面的 Cloudflare 填；沒有就用 x-forwarded-for 的最後一段
+-- （前面幾段是呼叫的人自己可以亂填的）；都沒有就共用一個 '-'
 create or replace function lab.client_ip() returns text
 language sql stable set search_path = '' as $$
-  select coalesce(nullif(btrim(split_part(
-           coalesce(nullif(current_setting('request.headers', true), '')::json ->> 'x-forwarded-for', ''), ',', 1)), ''), '-')
+  select coalesce(nullif(btrim(h.j ->> 'cf-connecting-ip'), ''),
+                  nullif(btrim(regexp_replace(h.j ->> 'x-forwarded-for', '^.*,', '')), ''), '-')
+  from (select coalesce(nullif(current_setting('request.headers', true), ''), '{}')::json as j) h
 $$;
 
 create or replace function lab.admin_locked() returns boolean
@@ -338,8 +351,8 @@ $$;
 -- 管理員驗證失敗時回傳的錯誤（鎖住中另外說明）
 create or replace function lab.admin_denied() returns jsonb
 language sql stable set search_path = '' as $$
-  select case when lab.admin_locked() then lab.err('locked', '管理員密碼錯太多次，1 分鐘後再試')
-              else lab.err('unauthorized', '管理員密碼錯誤') end
+  select case when lab.admin_locked() then lab.err('locked', '密碼錯太多次，1 分鐘後再試')
+              else lab.err('unauthorized', '密碼不對，再試一次') end
 $$;
 
 -- 設定管理員密碼（只能從 SQL Editor／管理工具執行，不對外公開）
@@ -362,24 +375,46 @@ declare
   v_salt text := replace(gen_random_uuid()::text, '-', '');
 begin
   update lab.account
-     set salt = v_salt, pw_hash = lab.pw_hash(v_salt, pw), fails = 0, locked_until = null
+     set salt = v_salt, pw_hash = lab.pw_hash(v_salt, pw), fails = 0, locked_until = null, login_at = null
    where name_key = k;
   delete from lab.session s where s.name_key = k;
 end
 $$;
 
 -- 名單上的學生都要有帳號（還沒設密碼的不能登入）
--- 名單優先：先建成業師／訪客的人後來出現在學生名單上 → 改成學生（不然能投自己組、也不會被倒扣）
+-- 名單優先：先建成業師／訪客的人後來出現在學生名單上 → 改成學生（不然能投自己組、也不會被倒扣）。
+-- 來賓的密碼大家都知道，誰都能先用這個名字登入：變成學生時清掉密碼和登入，等助教設定生日密碼（後台看得到誰還沒有密碼）
 create or replace function lab.ensure_student_accounts() returns void
-language sql volatile set search_path = '' as $$
-  insert into lab.account (name_key, name, role)
-  select distinct on (r.name_key) r.name_key, r.name, 'student' from lab.roster r
-  on conflict (name_key) do update set role = 'student' where lab.account.role <> 'student'
+language plpgsql volatile set search_path = '' as $$
+declare
+  v_keys text[];
+begin
+  with up as (
+    insert into lab.account (name_key, name, role)
+    select distinct on (r.name_key) r.name_key, r.name, 'student' from lab.roster r
+    on conflict (name_key) do update
+      set role = 'student', name = excluded.name, salt = null, pw_hash = null, fails = 0, locked_until = null, login_at = null
+      where lab.account.role <> 'student'
+    returning name_key)
+  select array_agg(up.name_key) into v_keys from up;
+  -- 分成另一句：剛好同時登入的也刪得到
+  delete from lab.session s where s.name_key = any (v_keys);
+end
 $$;
 
+create or replace function lab.token_hash(p_token text) returns text
+language sql immutable set search_path = '' as $$
+  select encode(sha256(convert_to(p_token, 'UTF8')), 'hex')
+$$;
+
+-- 憑證是誰的；登入 60 天後失效
 create or replace function lab.session_key(p_token text) returns text
-language sql stable set search_path = '' as $$
-  select s.name_key from lab.session s where s.token = p_token and length(coalesce(p_token, '')) between 32 and 100
+language plpgsql stable set search_path = '' as $$
+begin
+  if length(coalesce(p_token, '')) not between 32 and 100 then return null; end if;
+  return (select s.name_key from lab.session s
+          where s.token_hash = lab.token_hash(p_token) and s.created_at > now() - interval '60 days');
+end
 $$;
 
 create or replace function lab.role_of(k text) returns text
@@ -420,6 +455,8 @@ declare
   v_cut bigint;
   l record;
 begin
+  -- 改組名、學生改名（score.sql）時整筆搬過去，lot 自己處理：加權不變
+  if current_setting('lab.moving', true) = 'on' then return null; end if;
   if tg_op in ('UPDATE', 'DELETE') then v_old := old.amount; end if;
   if tg_op in ('INSERT', 'UPDATE') then
     v_new := new.amount; v_course := new.course; v_key := new.name_key; v_grp := new.grp;
@@ -1207,14 +1244,25 @@ begin
            locked_until = case when acc.fails + 1 >= 5 then now() + interval '1 minute' end
      where name_key = v_key;
     return lab.err('bad_password',
-      case when acc.role = 'student' then '密碼錯誤（生日四碼，如 0403）'
-           else '密碼錯誤' end);
+      case when acc.role = 'student' then '密碼不對，請輸入生日四碼，例如 0403'
+           when acc.role = 'guest' and acc.pw_hash = lab.pw_hash(acc.salt, 'TNDA') then '密碼不對，來賓密碼是 TNDA'
+           else '密碼不對，請用助教給你的那組' end);
   end if;
-  update lab.account set fails = 0, locked_until = null where name_key = v_key;
+  update lab.account set fails = 0, locked_until = null, login_at = now() where name_key = v_key;
+  delete from lab.session s where s.name_key = v_key and s.created_at <= now() - interval '60 days';
   v_token := replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '');
-  insert into lab.session (token, name_key) values (v_token, v_key);
+  insert into lab.session (token_hash, name_key) values (lab.token_hash(v_token), v_key);
   perform lab.mark_present(v_active, v_key);
   return jsonb_build_object('token', v_token, 'me', lab.me(v_key));
+end
+$$;
+
+-- 登出：這個憑證馬上失效（別台裝置的登入不受影響）
+create or replace function public.lab_logout(token text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  delete from lab.session s where s.token_hash = lab.token_hash(token);
+  return jsonb_build_object('ok', true);
 end
 $$;
 
@@ -1434,7 +1482,7 @@ begin
 end
 $$;
 
--- 跳到正在報告那組的某個時段（pitch 簡報／demo／review 業師講評）：把開始報告的時間往前推，
+-- 跳到正在報告那組的某個時段（pitch 簡報／demo 演示／review 講評）：把開始報告的時間往前推，
 -- 計時直接從該時段開頭算起；已經下的單加權不變
 create or replace function public.lab_admin_present_jump(pw text, course text, stage text) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
@@ -1538,7 +1586,9 @@ end
 $$;
 
 -- 匯入名單。entries = [{name, course: 'wed'|'thu', group}]；apply = false 只預覽
--- 只取代 entries 裡出現的課堂；已封盤的場次不能改
+-- 只取代 entries 裡出現的課堂；已封盤的場次不能改。
+-- 姓名寫成「舊名→新名」＝同一個人改名：帳號、投資、互評、成績都跟著搬
+-- errors 會擋下匯入；warnings 不擋，但預覽時要給助教看
 create or replace function public.lab_admin_roster(pw text, entries jsonb, apply boolean default false) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -1546,6 +1596,10 @@ declare
   v_apply boolean := coalesce(apply, false);
   v_errors text[] := '{}';
   v_clean jsonb := '[]'::jsonb;
+  -- 和 v_clean 相同，但改名的人 key 用舊的：拿來和資料庫裡現在的名單比對
+  v_cmp jsonb;
+  -- 改名：新的 key → {was: 舊的 key, name: 新名字}
+  v_renames jsonb := '{}'::jsonb;
   v_seen jsonb := '{}'::jsonb;
   v_courses text[];
   v_summary jsonb := '[]'::jsonb;
@@ -1553,12 +1607,16 @@ declare
   v_groups text[];
   e jsonb;
   i int := 0;
+  v_parts text[];
   v_name text;
   v_course text;
   v_group text;
   v_key text;
+  v_was text;
   c text;
   cs lab.course;
+  v_warnings text[];
+  v_changed boolean;
 begin
   if not lab.check_admin(pw) then return lab.admin_denied(); end if;
   if v_entries is null or jsonb_typeof(v_entries) <> 'array' then return lab.err('bad_roster', '名單格式錯誤'); end if;
@@ -1568,32 +1626,64 @@ begin
   for e in select x from jsonb_array_elements(v_entries) x loop
     i := i + 1;
     v_name := lab.norm_name(e ->> 'name');
+    v_was := null;
+    v_parts := regexp_match(v_name, '^(.*?)\s*(?:→|->)\s*(.*)$');
+    if v_parts is not null then
+      v_was := lower(v_parts[1]);
+      v_name := v_parts[2];
+    end if;
     v_course := e ->> 'course';
     v_group := regexp_replace(btrim(coalesce(e ->> 'group', '')), '\s+', ' ', 'g');
     if v_name = '' then v_errors := v_errors || format('第 %s 筆：姓名是空的', i); continue; end if;
     if length(v_name) > 40 then v_errors := v_errors || format('第 %s 筆：姓名太長', i); continue; end if;
     if v_course is null or v_course not in ('wed', 'thu') then
-      v_errors := v_errors || format('第 %s 筆：課堂必須是週三或週四', i); continue;
+      v_errors := v_errors || format('第 %s 筆：課堂要寫 %s 或 %s', i, lab.course_label('wed'), lab.course_label('thu')); continue;
     end if;
     if v_group = '' then v_errors := v_errors || format('第 %s 筆：組別是空的', i); continue; end if;
     if length(v_group) > 60 then v_errors := v_errors || format('第 %s 筆：組別名稱太長', i); continue; end if;
     v_key := lower(v_name);
     if v_seen ? (v_course || ':' || v_key) then
-      v_errors := v_errors || format('第 %s 筆：「%s」在%s重複出現', i, v_name,
-                                     case v_course when 'wed' then '週三' else '週四' end);
+      v_errors := v_errors || format('第 %s 筆：「%s」在%s重複出現', i, v_name, lab.course_label(v_course));
       continue;
     end if;
     v_seen := v_seen || jsonb_build_object(v_course || ':' || v_key, true);
+    -- 只改大小寫、空白：本來就是同一個人
+    if v_was is not null and v_was <> v_key then
+      if not exists (select 1 from lab.roster r where r.name_key = v_was) then
+        v_errors := v_errors || format('第 %s 筆：現在的名單沒有「%s」，不能改名成「%s」', i, v_parts[1], v_name); continue;
+      end if;
+      if exists (select 1 from lab.roster r where r.name_key = v_key) then
+        v_errors := v_errors || format('第 %s 筆：現在的名單已經有「%s」，不能把「%s」改成同一個名字', i, v_name, v_parts[1]); continue;
+      end if;
+      if coalesce(v_renames -> v_key ->> 'was', v_was) <> v_was
+         or exists (select 1 from jsonb_each(v_renames) as t(k, x) where t.x ->> 'was' = v_was and t.k <> v_key) then
+        v_errors := v_errors || format('第 %s 筆：「%s」改名的寫法前後不一樣', i, v_parts[1]); continue;
+      end if;
+      if exists (select 1 from lab.roster r join lab.course co on co.course = r.course where r.name_key = v_was and co.phase = 'closed') then
+        v_errors := v_errors || format('第 %s 筆：「%s」有一場已經封盤，結果已凍結，不能改名', i, v_parts[1]); continue;
+      end if;
+      v_renames := v_renames || jsonb_build_object(v_key, jsonb_build_object('was', v_was, 'name', v_name));
+    end if;
     v_clean := v_clean || jsonb_build_array(jsonb_build_object('name', v_name, 'course', v_course, 'group', v_group, 'key', v_key));
   end loop;
   if jsonb_array_length(v_clean) = 0 and coalesce(array_length(v_errors, 1), 0) = 0 then
     v_errors := v_errors || '沒有讀到任何名單資料'::text;
   end if;
+  v_errors := v_errors || array(
+    select format('「%s」在%s還是舊名字，兩堂都要改成「%s」', x ->> 'name', lab.course_label(x ->> 'course'), t.r ->> 'name')
+    from jsonb_array_elements(v_clean) x join jsonb_each(v_renames) as t(k, r) on t.r ->> 'was' = x ->> 'key');
+  -- 評過分的業師變成學生，他的分數就不見了
+  v_errors := v_errors || array(
+    select distinct format('「%s」是業師，已經評過分，不能放進學生名單。剛好同名的話，請把學生的名字寫得不一樣', a.name)
+    from jsonb_array_elements(v_clean) x join lab.account a on a.name_key = x ->> 'key' and a.role = 'mentor'
+    where exists (select 1 from lab.score sc where sc.name_key = a.name_key and num_nonnulls(sc.creative, sc.visual, sc.experience) > 0));
 
   v_courses := array(
     select distinct x ->> 'course' as co from jsonb_array_elements(v_clean) x
     order by co desc  -- wed、thu
   );
+  select coalesce(jsonb_agg(x || jsonb_build_object('key', coalesce(v_renames -> (x ->> 'key') ->> 'was', x ->> 'key')) order by o), '[]'::jsonb)
+    into v_cmp from jsonb_array_elements(v_clean) with ordinality as t(x, o);
 
   foreach c in array v_courses loop
     select * into cs from lab.course co where co.course = c;
@@ -1612,45 +1702,64 @@ begin
                  (select count(*) from jsonb_array_elements(v_clean) x where x ->> 'course' = c and x ->> 'group' = u.g))
                order by u.o)
         from unnest(v_groups) with ordinality as u(g, o)), '[]'::jsonb)));
-    -- 組名改了：業師分數和各組資料要跟著搬；找不到對應的新組就擋下
+    -- 組名改了：業師分數、投資和各組資料要跟著搬；有分數卻找不到對應的新組就擋下
     v_errors := v_errors || array(
       select format('%s的「%s」已經有業師分數，名單裡找不到對應的新組名', lab.course_label(c), mv.old_grp)
-      from lab.group_moves(c, v_clean) mv
+      from lab.group_moves(c, v_cmp) mv
       where mv.new_grp is null and exists (select 1 from lab.score sc where sc.course = c and sc.grp = mv.old_grp
                                              and num_nonnulls(sc.creative, sc.visual, sc.experience) > 0));
     if coalesce(array_length(v_groups, 1), 0) < 2 then
       v_errors := v_errors || format('%s只有 %s 組，至少要兩組才能投資', lab.course_label(c), coalesce(array_length(v_groups, 1), 0));
     end if;
     v_dropped := v_dropped || coalesce((
+      -- 每一筆投資在新名單裡會變成投給哪一組（改組名的跟著改）
+      with al as (
+        select a.name_key, a.grp as old_grp, coalesce(mv.new_grp, a.grp) as grp
+        from lab.alloc a left join lab.group_moves(c, v_cmp) mv on mv.old_grp = a.grp
+        where a.course = c)
       select jsonb_agg(t.d order by t.ord, t.d ->> 'name')
       from (
         select jsonb_build_object('name', coalesce(ro.name, s.name_key), 'course', c, 'reason', '已不在名單中，投資會被清除') as d, 1 as ord
-        from (select distinct a.name_key from lab.alloc a where a.course = c) s
+        from (select distinct al.name_key from al) s
         left join lab.roster ro on ro.course = c and ro.name_key = s.name_key
-        where not exists (select 1 from jsonb_array_elements(v_clean) x where x ->> 'course' = c and x ->> 'key' = s.name_key)
+        where not exists (select 1 from jsonb_array_elements(v_cmp) x where x ->> 'course' = c and x ->> 'key' = s.name_key)
           -- 業師、老師、訪客本來就不在名單上，投資保留（除非這次被加進學生名單）
           and not (exists (select 1 from lab.account ac where ac.name_key = s.name_key and ac.role <> 'student')
-                   and not exists (select 1 from jsonb_array_elements(v_clean) x where x ->> 'key' = s.name_key))
+                   and not exists (select 1 from jsonb_array_elements(v_cmp) x where x ->> 'key' = s.name_key))
         union all
         select jsonb_build_object('name', x ->> 'name', 'course', c, 'reason', format('改到「%s」，原本投給這組的錢會退回', x ->> 'group')), 2
-        from jsonb_array_elements(v_clean) x
-        join lab.alloc a on a.course = c and a.name_key = x ->> 'key' and a.grp = x ->> 'group'
+        from jsonb_array_elements(v_cmp) x
+        join al on al.name_key = x ->> 'key' and al.grp = x ->> 'group'
         where x ->> 'course' = c
         union all
-        select jsonb_build_object('name', x ->> 'name', 'course', c, 'reason', format('「%s」已不存在，投給這組的錢會退回', a.grp)), 3
-        from jsonb_array_elements(v_clean) x
-        join lab.alloc a on a.course = c and a.name_key = x ->> 'key'
-        where x ->> 'course' = c and not (a.grp = any (v_groups))
+        select jsonb_build_object('name', x ->> 'name', 'course', c, 'reason', format('「%s」已不存在，投給這組的錢會退回', al.old_grp)), 3
+        from jsonb_array_elements(v_cmp) x
+        join al on al.name_key = x ->> 'key'
+        where x ->> 'course' = c and not (al.grp = any (v_groups))
       ) t), '[]'::jsonb);
   end loop;
+  -- 來賓變成學生，但沒有修另一堂（這次沒有匯入的那一場）
+  v_dropped := v_dropped || coalesce((
+    select jsonb_agg(distinct jsonb_build_object('name', ac.name, 'course', a.course, 'reason', '變成學生後不在這一場的名單中，投資會被清除'))
+    from lab.alloc a join lab.account ac on ac.name_key = a.name_key and ac.role <> 'student'
+    join lab.course co on co.course = a.course and co.phase <> 'closed'
+    where not (a.course = any (v_courses)) and exists (select 1 from jsonb_array_elements(v_clean) x where x ->> 'key' = a.name_key)
+      and not exists (select 1 from lab.roster r where r.course = a.course and r.name_key = a.name_key)), '[]'::jsonb);
+  v_warnings := lab.roster_warnings(v_courses, v_clean, v_cmp, v_renames);
 
   if v_apply and coalesce(array_length(v_errors, 1), 0) = 0 then
+    for v_key, v_was, v_name in select t.k, t.x ->> 'was', t.x ->> 'name' from jsonb_each(v_renames) as t(k, x) loop
+      perform lab.rename_student(v_was, v_key, v_name);
+    end loop;
     foreach c in array v_courses loop perform lab.move_groups(c, v_clean); end loop;
     delete from lab.roster r where r.course = any (v_courses);
     insert into lab.roster (course, name_key, name, grp)
     select x ->> 'course', x ->> 'key', x ->> 'name', x ->> 'group' from jsonb_array_elements(v_clean) x;
     perform lab.ensure_student_accounts();
-    foreach c in array v_courses loop
+    foreach c in array array['wed', 'thu'] loop
+      select * into cs from lab.course co where co.course = c;
+      -- 沒有匯入的那一場也要看：來賓剛變成學生，他在沒有修的那一場投的錢要退回
+      continue when cs.phase = 'closed';
       v_groups := lab.groups(c);
       delete from lab.alloc a
        where a.course = c
@@ -1658,11 +1767,18 @@ begin
                and lab.role_of(a.name_key) = 'student')
               or exists (select 1 from lab.roster ro where ro.course = c and ro.name_key = a.name_key and ro.grp = a.grp)
               or not (a.grp = any (v_groups)));
+      v_changed := found or c = any (v_courses);
       delete from lab.presence p
        where p.course = c
          and not exists (select 1 from lab.roster ro where ro.course = c and ro.name_key = p.name_key);
-      select * into cs from lab.course co where co.course = c;
-      if cs.phase in ('open', 'dark') then perform lab.record_point(c, null); end if;
+      -- 台上的組、手動選的得獎組不在新名單裡（也沒有對應的新組名）：拿掉
+      update lab.course co
+         set presenting = case when co.presenting = any (v_groups) then co.presenting end,
+             presenting_at = case when co.presenting = any (v_groups) then co.presenting_at end,
+             angel = (select coalesce(jsonb_agg(g.grp order by g.ord), '[]'::jsonb)
+                      from jsonb_array_elements_text(co.angel) with ordinality as g(grp, ord) where g.grp = any (v_groups))
+       where co.course = c;
+      if v_changed and cs.phase in ('open', 'dark') then perform lab.record_point(c, null); end if;
     end loop;
     perform lab.bump();
   end if;
@@ -1674,7 +1790,8 @@ begin
     'entries', coalesce((select jsonb_agg(x - 'key') from jsonb_array_elements(v_clean) x), '[]'::jsonb),
     'courses', to_jsonb(v_courses),
     'summary', v_summary,
-    'dropped', v_dropped
+    'dropped', v_dropped,
+    'warnings', to_jsonb(v_warnings)
   );
 end
 $$;
@@ -2063,7 +2180,7 @@ begin
     'lab_admin_set_active(text, text)', 'lab_admin_phase(text, text, text)', 'lab_admin_reset(text, text)',
     'lab_admin_roster(text, jsonb, boolean)', 'lab_admin_results(text, text)',
     'lab_intro_board()', 'lab_admin_attendance(text, jsonb, boolean)', 'lab_admin_board(text, boolean)',
-    'lab_login(text, text)', 'lab_group_cover(text, text)', 'lab_slide_image(bigint)',
+    'lab_login(text, text)', 'lab_logout(text)', 'lab_group_cover(text, text)', 'lab_slide_image(bigint)',
     'lab_admin_stage(text, text, integer)', 'lab_admin_group(text, text, text, text, text, boolean)',
     'lab_admin_slides(text, jsonb)', 'lab_admin_account_save(text, jsonb, boolean)', 'lab_admin_account_delete(text, text)',
     'lab_admin_present(text, text, text)', 'lab_admin_angel(text, text, jsonb)', 'lab_admin_order(text, text, jsonb)',

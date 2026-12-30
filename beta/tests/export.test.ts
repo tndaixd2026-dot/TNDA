@@ -140,17 +140,17 @@ describe('六張工作表', () => {
     const rows = table(sheets[2]);
     expect(rows).toHaveLength(4 * 4 + 2 * 4); // 週三 4 組、週四 2 組，每組 4 位業師
     const find = (c: string, g: string, j: string) => rows.find((r) => String(r['課堂']).startsWith(c) && r['組別'] === g && r['業師'] === j)!;
-    expect(find('週三', W1, 'C')).toEqual({
-      課堂: '週三 VSAI', 組別: W1, 業師: 'C', 屬於這堂課: '否', 參與評審: '是',
+    expect(find('VSAI', W1, 'C')).toEqual({
+      課堂: 'VSAI（週三）', 組別: W1, 業師: 'C', 屬於這堂課: '否', 參與評審: '是',
       '創意 30%': 60, '視覺 30%': 61, '體驗設計 40%': 62, 加權總分: 61.1, '最後修改時間（台灣時間）': excelTaipeiDate(at),
     });
-    expect(find('週三', W3, 'A')).toMatchObject({ 屬於這堂課: '是', '創意 30%': 90, '體驗設計 40%': '未評', 加權總分: '未評' });
-    expect(find('週三', W1, 'D')).toMatchObject({ 參與評審: '否', '創意 30%': '未評', 加權總分: '未評', '最後修改時間（台灣時間）': null });
+    expect(find('VSAI', W3, 'A')).toMatchObject({ 屬於這堂課: '是', '創意 30%': 90, '體驗設計 40%': '未評', 加權總分: '未評' });
+    expect(find('VSAI', W1, 'D')).toMatchObject({ 參與評審: '否', '創意 30%': '未評', 加權總分: '未評', '最後修改時間（台灣時間）': null });
     expect(formula(sheets[2].rows[0][8])).toBe('IF(COUNT(F2:H2)=3,F2*0.3+G2*0.3+H2*0.4,"未評")');
   });
 
   it('天使投資獎：全部評審的平均、同分同名次、還沒確認就空白', () => {
-    const rows = table(sheets[3]).filter((r) => r['課堂'] === '週三 VSAI');
+    const rows = table(sheets[3]).filter((r) => r['課堂'] === 'VSAI（週三）');
     expect(rows.map((r) => [r['組別'], r['名次'], r['幾位業師'], r['確認得獎']])).toEqual([
       [W1, 1, 3, null],
       [W2, 1, 3, null],
@@ -160,7 +160,7 @@ describe('六張工作表', () => {
     // 沒有先四捨五入
     expect(rows[0]['平均']).toBeCloseTo(229.1 / 3, 9);
     expect(rows[3]['平均']).toBe('未評');
-    const thu = table(sheets[3]).find((r) => r['課堂'] === '週四 跨域')!;
+    const thu = table(sheets[3]).find((r) => r['課堂'] === '跨域（週四）')!;
     expect(thu['平均']).toBe(71);
   });
 
@@ -184,11 +184,11 @@ describe('六張工作表', () => {
 
   it('互評成績：平均、系統分數、調整後、採用；VSAI 不計入', () => {
     const rows = table(sheets[5]);
-    const thu = Object.fromEntries(rows.filter((r) => r['課堂'] === '週四 跨域').map((r) => [r['姓名'], r]));
+    const thu = Object.fromEntries(rows.filter((r) => r['課堂'] === '跨域（週四）').map((r) => [r['姓名'], r]));
     expect(thu['甲']).toMatchObject({ 幾人評: 2, 參與度: 4.5, 討論積極性: 4, 說到做到: 3.5, 系統分數: 90, 調整後: null, 採用分數: 90, 計入學期成績: '是' });
     expect(thu['己']).toMatchObject({ 幾人評: 1, 系統分數: 80, 調整後: 75.5, 調整原因: '請假太多', 採用分數: 75.5 });
     expect(thu['庚']).toMatchObject({ 幾人評: '未評', 參與度: null, 系統分數: null, 採用分數: '待補' });
-    const wed = rows.filter((r) => r['課堂'] === '週三 VSAI');
+    const wed = rows.filter((r) => r['課堂'] === 'VSAI（週三）');
     expect(wed).toHaveLength(5);
     expect(wed.every((r) => r['計入學期成績'] === '否' && r['採用分數'] === '待補')).toBe(true);
   });

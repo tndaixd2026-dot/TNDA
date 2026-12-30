@@ -599,10 +599,14 @@
     padding-bottom: calc(110px + env(safe-area-inset-bottom));
   }
 }
+/* 矮螢幕（手機橫拿）：按鈕列放在表單最後面，不蓋住內容 */
 @media (max-height: 500px) {
+  .peer-filling {
+    padding-bottom: 0;
+  }
   .peer-bar {
-    padding-top: 6px;
-    padding-bottom: calc(6px + env(safe-area-inset-bottom));
+    position: static;
+    margin: 0 calc(var(--gutter-r) * -1) 0 calc(var(--gutter-l) * -1);
   }
   .peer-main {
     min-height: 44px;

@@ -1,12 +1,12 @@
 // 管理員 ④ 學生互評：誰還沒填、每個人的系統成績，和助教能做的事（延長、調整、看原始內容）。
 import type { ComponentChildren } from 'preact';
-import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { PEER_ITEMS, PEER_ROLE_Q, PEER_THANKS_Q, scoreText, taipeiDateTime, type AdminPeer, type AdminPeerStudent, type PeerRawForm } from '../../shared/score.ts';
-import { COURSE_IDS, type CourseId } from '../../shared/types.ts';
+import { COURSE_IDS, courseLabel, type CourseId } from '../../shared/types.ts';
 import { rpc } from '../api.ts';
 import { Card, GroupName } from '../ui/common.tsx';
 import type { AdminCtx, Notify } from './AdminLive.tsx';
-import { COURSE_NAME, COURSE_TEXT, CopyIcon, PollNote, shortGroup, siteUrl, useCopy, usePoll } from './AdminScores.tsx';
+import { CopyIcon, PollNote, openUrlText, shortGroup, useCopy, usePoll } from './AdminScores.tsx';
 
 const DAY_MS = 86_400_000;
 /** 延長的上限（2099 年）：避免年份打錯 */
@@ -27,6 +27,24 @@ function fromLocalInput(s: string): number {
 const deadlineOf = (peer: AdminPeer, s: AdminPeerStudent) => Math.max(peer.closeAt, s.extendUntil ?? 0);
 const isExtended = (peer: AdminPeer, s: AdminPeerStudent) => s.extendUntil !== null && s.extendUntil > peer.closeAt;
 
+const EMPTY: AdminPeerStudent[] = [];
+const NONE: ReadonlySet<string> = new Set();
+/** 有人已經送出，卻沒評到現在的某位組員（送出後換過組） */
+function hasGap(students: AdminPeerStudent[]): boolean {
+  return students.some((s) => s.raters < students.filter((m) => m.group === s.group && m.name !== s.name && m.submittedAt !== null).length);
+}
+/** 已經送出、但還要補評新組員的人 */
+function partialRaters(students: AdminPeerStudent[], forms: PeerRawForm[]): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const f of forms) {
+    const me = students.find((s) => s.name === f.rater);
+    if (!me || me.submittedAt === null) continue;
+    const rated = new Set(f.items.map((it) => it.target));
+    if (students.some((m) => m.group === me.group && !rated.has(m.name))) out.add(me.name);
+  }
+  return out;
+}
+
 export function PeersTab({ ctx }: { ctx: AdminCtx }) {
   const { pw, notify } = ctx;
   const poll = usePoll<AdminPeer>(ctx, 'lab_admin_peer', 10_000);
@@ -35,7 +53,7 @@ export function PeersTab({ ctx }: { ctx: AdminCtx }) {
   const [course, setCourse] = useState<CourseId>('thu');
   const [raw, setRaw] = useState<RawCache>({});
   const peer = poll.data;
-  const students = peer?.courses[course] ?? [];
+  const students = peer?.courses[course] ?? EMPTY;
 
   const loadRaw = useCallback(
     async (c: CourseId) => {
@@ -45,13 +63,31 @@ export function PeersTab({ ctx }: { ctx: AdminCtx }) {
     [pw],
   );
 
+  // 送出之後組員換過：已送出的人少評了新組員。平常人數對得起來就不用查，對不起來才去看原始內容找是誰
+  const gapSig = useMemo(() => (hasGap(students) ? students.map((s) => `${s.group}|${s.name}|${s.submittedAt ?? ''}`).join('\n') : ''), [students]);
+  useEffect(() => {
+    if (gapSig) loadRaw(course).catch(() => undefined);
+  }, [gapSig, course, loadRaw]);
+  const partial = useMemo(() => (gapSig ? partialRaters(students, raw[course] ?? []) : NONE), [gapSig, students, raw, course]);
+
   // 後台每 0.25 秒重畫一次（倒數用）：名單很長，資料沒變就不重算
   const list = useMemo(
     () =>
       peer && (
-        <PeerList key={course} pw={pw} c={course} peer={peer} students={students} raw={raw[course] ?? null} loadRaw={loadRaw} setPeer={poll.setData} notify={notify} />
+        <PeerList
+          key={course}
+          pw={pw}
+          c={course}
+          peer={peer}
+          students={students}
+          partial={partial}
+          raw={raw[course] ?? null}
+          loadRaw={loadRaw}
+          setPeer={poll.setData}
+          notify={notify}
+        />
       ),
-    [peer, course, raw, pw, loadRaw, poll.setData, notify],
+    [peer, course, raw, partial, pw, loadRaw, poll.setData, notify],
   );
 
   if (!peer) {
@@ -64,16 +100,18 @@ export function PeersTab({ ctx }: { ctx: AdminCtx }) {
 
   const now = ctx.now;
   const state = now < peer.openAt ? `還沒開放，${taipeiDateTime(peer.openAt)} 開始` : now < peer.closeAt ? `開放中，到 ${deadlineText(peer.closeAt)} 截止` : `已在 ${deadlineText(peer.closeAt)} 截止`;
-  const todo = students.filter((s) => s.submittedAt === null);
+  const todo = students.filter((s) => s.submittedAt === null || partial.has(s.name));
+  const short = todo.filter((s) => s.submittedAt !== null).map((s) => s.name);
   const groups = [...new Set(students.map((s) => s.group))];
   const todoText = () =>
     [
-      `${COURSE_TEXT[course]}互評還沒送出（${todo.length} 人）`,
+      `${courseLabel(course)}互評還沒填完（${todo.length} 人）`,
       ...groups
         .map((g) => ({ g, names: todo.filter((s) => s.group === g).map((s) => s.name) }))
         .filter((x) => x.names.length > 0)
         .map((x) => `${shortGroup(x.g)}：${x.names.join('、')}`),
-      ...(now < peer.closeAt ? [`${deadlineText(peer.closeAt)} 截止，打開 ${siteUrl()} 登入就能填`] : []),
+      ...(short.length > 0 ? [`組員有換過，已經送出的也要補填新組員：${short.join('、')}`] : []),
+      ...(now < peer.closeAt ? [`${deadlineText(peer.closeAt)} 截止，${openUrlText()}登入就能填`] : []),
     ].join('\n');
 
   return (
@@ -86,10 +124,10 @@ export function PeersTab({ ctx }: { ctx: AdminCtx }) {
         <div class="adp-courses" role="group" aria-label="看哪一堂課">
           {COURSE_IDS.map((c) => {
             const all = peer.courses[c];
-            const done = all.filter((s) => s.submittedAt !== null).length;
+            const done = all.filter((s) => s.submittedAt !== null).length - (c === course ? partial.size : 0);
             return (
               <button key={c} type="button" class={`adp-course${course === c ? ' on' : ''}`} aria-pressed={course === c} onClick={() => setCourse(c)}>
-                <span class="adp-course-name">{COURSE_NAME[c]}</span>
+                <span class="adp-course-name">{courseLabel(c)}</span>
                 <span class="adp-course-n">
                   <strong>{done}</strong> / {all.length} 人送出
                 </span>
@@ -107,11 +145,11 @@ export function PeersTab({ ctx }: { ctx: AdminCtx }) {
       ) : (
         <>
           <div class="adp-bar">
-            <p class="ads-text">{todo.length === 0 ? '全部送出了' : `還有 ${todo.length} 人沒送出`}</p>
+            <p class="ads-text">{todo.length === 0 ? '全部送出了' : `還有 ${todo.length} 人沒填完${short.length ? `，其中 ${short.length} 人要補填新組員` : ''}`}</p>
             {todo.length > 0 && (
-              <button type="button" class="btn ads-btn ads-ink" onClick={() => void copy.copy(todoText(), '已複製沒送出的名單')}>
+              <button type="button" class="btn ads-btn ads-ink" onClick={() => void copy.copy(todoText(), '已複製沒填完的名單')}>
                 <CopyIcon />
-                複製沒送出的名單
+                複製沒填完的名單
               </button>
             )}
           </div>
@@ -130,6 +168,8 @@ interface ListProps {
   c: CourseId;
   peer: AdminPeer;
   students: AdminPeerStudent[];
+  /** 已送出、但還要補評新組員的人 */
+  partial: ReadonlySet<string>;
   raw: PeerRawForm[] | null;
   loadRaw: (c: CourseId) => Promise<void>;
   setPeer: (next: AdminPeer) => void;
@@ -158,12 +198,12 @@ function PeerList(props: ListProps) {
         const mates = students.filter((s) => s.group === g);
         return (
           <section key={g} class="adp-group" aria-label={g}>
-            <h3 class="adp-group-head">
+            <h2 class="adp-group-head">
               <GroupName id={g} index={i} />
               <span class="adp-group-n">
-                {mates.filter((s) => s.submittedAt !== null).length} / {mates.length} 人送出
+                {mates.filter((s) => s.submittedAt !== null && !props.partial.has(s.name)).length} / {mates.length} 人送出
               </span>
-            </h3>
+            </h2>
             <ul class="adp-students">
               {mates.map((s) => (
                 <StudentRow
@@ -182,7 +222,7 @@ function PeerList(props: ListProps) {
   );
 }
 
-function StudentRow({ pw, c, peer, s, raw, loadRaw, setPeer, notify, mode, setMode }: ListProps & { s: AdminPeerStudent; mode: Mode | null; setMode: (m: Mode | null) => void }) {
+function StudentRow({ pw, c, peer, s, partial, raw, loadRaw, setPeer, notify, mode, setMode }: ListProps & { s: AdminPeerStudent; mode: Mode | null; setMode: (m: Mode | null) => void }) {
   const [busy, setBusy] = useState(false);
   const final = s.adjusted ?? s.score;
   const extended = isExtended(peer, s);
@@ -193,12 +233,15 @@ function StudentRow({ pw, c, peer, s, raw, loadRaw, setPeer, notify, mode, setMo
       setPeer(await rpc<AdminPeer>(fn, { pw, course: c, name: s.name, ...args }));
       notify(done);
       setMode(null);
+      // 面板收起來了：焦點回到打開它的按鈕，不用從頁首重走
+      trigger.current?.focus();
     } catch (err) {
       notify((err as Error).message, 'error');
     } finally {
       setBusy(false);
     }
   }
+  const trigger = useRef<HTMLElement | null>(null);
   const toggle = (m: Mode) => setMode(mode === m ? null : m);
   const acts: { mode: Mode; label: string; off?: boolean }[] = [
     { mode: 'raw', label: '看內容', off: s.submittedAt === null },
@@ -213,7 +256,7 @@ function StudentRow({ pw, c, peer, s, raw, loadRaw, setPeer, notify, mode, setMo
         <div class="adp-status">
           {s.submittedAt !== null ? (
             <>
-              <span class="ads-tag ads-tag-ink">已送出</span>
+              {partial.has(s.name) ? <span class="ads-tag adp-tag-none">要補填</span> : <span class="ads-tag ads-tag-ink">已送出</span>}
               <small>{taipeiDateTime(s.submittedAt)}</small>
             </>
           ) : s.draftAt !== null ? (
@@ -242,7 +285,18 @@ function StudentRow({ pw, c, peer, s, raw, loadRaw, setPeer, notify, mode, setMo
         </Val>
         <div class="adp-acts">
           {acts.map((a) => (
-            <button key={a.mode} type="button" class={`btn ads-btn adp-act${mode === a.mode ? ' on' : ''}`} disabled={a.off} aria-expanded={mode === a.mode} aria-label={`${a.label}：${s.name}`} onClick={() => toggle(a.mode)}>
+            <button
+              key={a.mode}
+              type="button"
+              class={`btn ads-btn adp-act${mode === a.mode ? ' on' : ''}`}
+              disabled={a.off}
+              aria-expanded={mode === a.mode}
+              aria-label={`${a.label}：${s.name}`}
+              onClick={(e) => {
+                trigger.current = e.currentTarget as HTMLElement;
+                toggle(a.mode);
+              }}
+            >
               {a.label}
             </button>
           ))}

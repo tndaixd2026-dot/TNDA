@@ -4,12 +4,12 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { clockTime, countdown, wan } from '../../shared/format.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import { PRESENT_STAGES, PRESENT_WINDOW_MS } from '../../shared/rules.ts';
-import { COURSE_IDS, courseLabel, type AdminOverview, type CourseId, type PublicState } from '../../shared/types.ts';
-import { scoreText, type AdminScoreCourse } from '../../shared/score.ts';
+import { COURSE_IDS, COURSE_SHORT, courseLabel, type AdminOverview, type CourseId, type PublicState } from '../../shared/types.ts';
+import { scoreText, type AdminScoreCourse, type AdminScoring } from '../../shared/score.ts';
 import { PhaseBadge, pad2, seriesColor } from '../ui/common.tsx';
 import { ArmButton, type ConfirmOptions } from '../ui/confirm.tsx';
 import { presentingNow, type PresentingNow } from '../ui/Presenting.tsx';
-import { PollNote, forgetConfirm, goAdminTab, lostConfirm, useScoring } from './AdminScores.tsx';
+import { PollNote, StartCard, allClean, anyPresented, forgetConfirm, goAdminTab, lostConfirm, rehearsalCount, useScoring, type Polled } from './AdminScores.tsx';
 
 export type Act = (fn: string, args: Record<string, unknown>, done?: string) => Promise<boolean>;
 export type Notify = (text: string, tone?: 'info' | 'error') => void;
@@ -28,6 +28,7 @@ export interface AdminCtx {
 }
 
 const short = (g: string) => splitGroupLabel(g).short;
+const STAGES_TEXT = PRESENT_STAGES.map((s) => `${s.label} ${s.ms / 60_000} 分 ×${s.weight}`).join('，');
 
 /** 下一組：從最後上台的那組往後找第一個還沒上台的；後面都上過了，再從頭找漏掉的 */
 export function nextGroup(order: string[], presented: Record<string, number>, liveGroup: string | null): string | null {
@@ -62,6 +63,9 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
   const allClosed = courses.length > 0 && courses.every((c) => pub.courses[c].phase === 'closed');
   const angelMissing = courses.filter((c) => ov.courses[c].angel.length === 0);
   const darkLabel = pub.darkMs % 60_000 === 0 ? `${pub.darkMs / 60_000} 分鐘` : `${Math.round(pub.darkMs / 1000)} 秒`;
+  // 還沒有人上台，業師卻已經有分數：一定是彩排留下的，開盤前後都要看得到
+  const poll = useScoring(ctx, 5000);
+  const leftover = poll.data && !anyPresented(pub) ? rehearsalCount(poll.data, allClean(pub)) : 0;
 
   // ---------- 操作 ----------
   const sw = (c: CourseId) => act('lab_admin_set_active', { course: c }, `已切到${courseLabel(c)}`);
@@ -94,6 +98,8 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
       if (confirmOpen.current) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      // 空白鍵：焦點在按鈕、分頁、展開列上時留給它自己，不然想按「上一步」卻提早揭曉下一個獎
+      if (e.key === ' ' && t?.closest?.('button, a, summary, label, [role="button"]')) return;
       const fwd = e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ';
       const back = e.key === 'ArrowLeft' || e.key === 'PageUp';
       if (!fwd && !back) return;
@@ -117,7 +123,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
           tier: unrevealed.length ? 3 : 1,
           confirm: {
             title: '切到業師總結？',
-            body: `${unrevealed.map(courseLabel).join('、')}的結果還沒在頒獎揭曉，切過去會立刻公開到所有手機（不能收回）。`,
+            body: `${unrevealed.map(courseLabel).join('、')}的結果還沒在頒獎揭曉，切過去會立刻公開到所有手機（不能收回）`,
             ok: '切到業師總結',
             tone: 'danger',
           },
@@ -145,7 +151,13 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
       key: `${A}:open`,
       label: `開盤`,
       hint: `${courseLabel(A)} · 已登入 ${pcA.joined} / ${pcA.students} 人`,
-      tier: 2,
+      tier: leftover ? 3 : 2,
+      confirm: {
+        title: `業師還有 ${leftover} 筆彩排分數`,
+        body: '正式場要先按「開始正式評分」清掉再開盤。還在彩排的話可以直接開盤',
+        ok: '直接開盤',
+        cancel: '先不要',
+      },
       run: () => void phase(A, 'open', '已開盤'),
     };
   } else if (pcA.phase === 'open') {
@@ -179,19 +191,17 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
       main = { key: `${rest[0]}:switch`, label: `切到${courseLabel(rest[0])}`, hint: '這一場的結果保密，頒獎時才揭曉', tier: 1, run: () => void sw(rest[0]) };
     } else if (unrevealed.length === 0) {
       main = summaryAction('awards');
-    } else {
+    } else if (angelMissing.length) {
+      // 先確認得獎組才輪到頒獎；真的來不及，「備用操作」裡還是可以直接開始
       main = {
-        key: angelMissing.length ? 'angel' : 'awards',
-        label: '開始頒獎',
-        hint: angelMissing.length ? `天使投資獎還沒選：${angelMissing.map(courseLabel).join('、')}` : '大螢幕切到頒獎典禮',
-        tier: angelMissing.length ? 3 : 2,
-        confirm: {
-          title: '天使投資獎還沒選',
-          body: `${angelMissing.map(courseLabel).join('、')}還沒選得獎組，頒到那一步會是空的。仍要開始頒獎？`,
-          ok: '仍要開始頒獎',
-        },
-        run: () => void stage('awards', '大螢幕：頒獎典禮'),
+        key: 'angel',
+        label: '確認得獎組 →',
+        hint: `天使投資獎還差 ${angelMissing.map((c) => COURSE_SHORT[c]).join('、')}`,
+        tier: 1,
+        run: () => goAdminTab('scores'),
       };
+    } else {
+      main = { key: 'awards', label: '開始頒獎', hint: '大螢幕切到頒獎典禮', tier: 2, run: () => void stage('awards', '大螢幕：頒獎典禮') };
     }
   }
 
@@ -200,6 +210,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
       <div class="live-main">
         <NowPanel ctx={ctx} courses={courses} live={live} next={next} />
         {main && <MainButton a={main} busy={busy} ask={ask} />}
+        {st.mode === 'market' && leftover > 0 && poll.data && <StartCard ctx={ctx} poll={poll} sc={poll.data} />}
         {st.mode !== 'market' && (
           <div class="live-prev">
             <button class="btn btn-lg btn-outline" disabled={busy || st.step === 0} onClick={() => void go(st.step - 1)}>
@@ -208,7 +219,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
             <span class="muted">簡報筆、鍵盤 ← → 也可以</span>
           </div>
         )}
-        {st.mode === 'market' && allClosed && <AngelPicker ctx={ctx} courses={courses} />}
+        {st.mode === 'market' && allClosed && <AngelPicker ctx={ctx} poll={poll} courses={courses} />}
         {st.mode === 'market' && courses.includes(A) && (pcA.phase === 'pending' || pcA.phase === 'open' || pcA.phase === 'dark') && (
           <Participation ctx={ctx} c={A} remind={(pcA.phase === 'open' && !next) || pcA.phase === 'dark'} />
         )}
@@ -343,7 +354,8 @@ function NowPanel({ ctx, courses, live, next }: { ctx: AdminCtx; courses: Course
               <>
                 <span class="now-fill" style={{ width: `${fill * 100}%` }} />
                 <span class="now-seg">
-                  {stg.label} {stg.ms / 60_000} 分
+                  {stg.label}
+                  <span class="now-min"> {stg.ms / 60_000} 分</span>
                 </span>
               </>
             );
@@ -412,7 +424,7 @@ function Participation({ ctx, c, remind }: { ctx: AdminCtx; c: CourseId; remind:
       </div>
       {remind && unfinished.length > 0 && <div class="part-warn">封盤時沒投完的錢，會從他自己那組倒扣</div>}
       {show && unfinished.length > 0 && (
-        <ul class="part-list">
+        <ul class="part-list" tabIndex={0} aria-label="還沒投完的人">
           {unfinished.map((s) => (
             <li key={s.name}>
               <strong>{s.name}</strong>
@@ -428,9 +440,8 @@ function Participation({ ctx, c, remind }: { ctx: AdminCtx; c: CourseId; remind:
 
 // ---------- 頒獎前：天使投資獎（業師評分） ----------
 
-function AngelPicker({ ctx, courses }: { ctx: AdminCtx; courses: CourseId[] }) {
+function AngelPicker({ ctx, poll, courses }: { ctx: AdminCtx; poll: Polled<AdminScoring>; courses: CourseId[] }) {
   const { ov, act, busy } = ctx;
-  const poll = useScoring(ctx, 5000);
   const sc = poll.data;
   async function toggle(c: CourseId, g: string) {
     const cur = ov.courses[c].angel;
@@ -457,9 +468,12 @@ function AngelPicker({ ctx, courses }: { ctx: AdminCtx; courses: CourseId[] }) {
           ))}
         </ul>
       )}
-      <button type="button" class={`btn ads-btn ads-sum-go${allSet ? '' : ' ads-main'}`} onClick={() => goAdminTab('scores')}>
-        {allSet ? '看業師評分' : '到業師評分確認得獎組'}
-      </button>
+      {/* 還沒確認時，上面最大顆的按鈕就會帶過去 */}
+      {allSet && (
+        <button type="button" class="btn ads-btn ads-sum-go" onClick={() => goAdminTab('scores')}>
+          看業師評分
+        </button>
+      )}
       <details class="backup">
         <summary>備用：手動選獎</summary>
         <p class="ads-text">業師評分不能用時才用。點選得獎組，可以並列</p>
@@ -556,6 +570,12 @@ function Backup({
   }
   const other = courses.find((c) => c !== A);
   const unrevealed = courses.filter((c) => pub.courses[c].phase === 'closed' && !ov.courses[c].revealed);
+  const notClosed = courses.filter((c) => pub.courses[c].phase !== 'closed');
+  const noAngel = courses.filter((c) => pub.courses[c].phase === 'closed' && ov.courses[c].angel.length === 0);
+  const awardsWarn = [
+    ...(notClosed.length ? [`${notClosed.map(courseLabel).join('、')}還沒封盤，不會頒到`] : []),
+    ...(noAngel.length ? [`${noAngel.map(courseLabel).join('、')}還沒確認天使投資獎，頒到那一步會是空的`] : []),
+  ];
 
   return (
     <details class="backup">
@@ -578,7 +598,7 @@ function Backup({
             disabled={busy || pc.phase !== 'open' || !next}
             onClick={() =>
               guarded(
-                { title: '提早進入暗盤？', body: `還有組別沒上台（下一組：${next ? short(next) : ''}）。${darkLabel}後自動封盤。`, ok: '進入暗盤' },
+                { title: '提早進入暗盤？', body: `還有組別沒上台（下一組：${next ? short(next) : ''}），${darkLabel}後自動封盤`, ok: '進入暗盤' },
                 () => phase(A, 'dark', '已進入暗盤'),
               )
             }
@@ -589,7 +609,7 @@ function Backup({
             class="btn btn-danger"
             disabled={busy || (pc.phase !== 'open' && pc.phase !== 'dark')}
             onClick={() =>
-              guarded({ title: `立即封盤${courseLabel(A)}？`, body: '不等倒數，馬上結算。誤按可以「取消封盤」。', ok: '立即封盤', tone: 'danger' }, () =>
+              guarded({ title: `立即封盤${courseLabel(A)}？`, body: '不等倒數，馬上結算。誤按可以「取消封盤」', ok: '立即封盤', tone: 'danger' }, () =>
                 phase(A, 'close', '已封盤'),
               )
             }
@@ -600,7 +620,7 @@ function Backup({
             class="btn"
             disabled={busy || pc.phase !== 'closed'}
             onClick={() =>
-              guarded({ title: '取消封盤？', body: `回到${reopenLabel}，投資保留。`, ok: '取消封盤' }, () => phase(A, 'reopen', `已回到${reopenLabel}`))
+              guarded({ title: '取消封盤？', body: `回到${reopenLabel}，大家可以繼續投，原本的投資都在`, ok: '取消封盤', cancel: '先不要' }, () => phase(A, 'reopen', `已回到${reopenLabel}`))
             }
           >
             取消封盤
@@ -616,7 +636,7 @@ function Backup({
                 guarded(
                   {
                     title: `切到${courseLabel(other)}？`,
-                    body: pc.phase === 'open' || pc.phase === 'dark' ? `${courseLabel(A)}還在進行中（${pc.phase === 'dark' ? '暗盤' : '開盤中'}），切走後倒數照樣進行。` : undefined,
+                    body: pc.phase === 'open' || pc.phase === 'dark' ? `${courseLabel(A)}還在進行中（${pc.phase === 'dark' ? '暗盤' : '開盤中'}），切走後倒數照樣進行` : undefined,
                     ok: `切到${courseLabel(other)}`,
                   },
                   () => sw(other),
@@ -632,7 +652,7 @@ function Backup({
           <button
             class="btn"
             disabled={busy || st.mode === 'market'}
-            onClick={() => guarded({ title: '大螢幕切回盤況畫面？', body: '已揭曉的場次會顯示完整排名。', ok: '切回盤況畫面' }, () => stage('market', '大螢幕：盤況畫面'))}
+            onClick={() => guarded({ title: '大螢幕切回盤況畫面？', body: '已揭曉的場次會顯示完整排名', ok: '切回盤況畫面' }, () => stage('market', '大螢幕：盤況畫面'))}
           >
             盤況畫面
           </button>
@@ -643,9 +663,7 @@ function Backup({
               guarded(
                 {
                   title: st.mode === 'awards' ? '頒獎從頭開始？' : '開始頒獎？',
-                  body: courses.some((c) => pub.courses[c].phase !== 'closed')
-                    ? `${courses.filter((c) => pub.courses[c].phase !== 'closed').map(courseLabel).join('、')}還沒封盤，不會頒到。`
-                    : undefined,
+                  body: awardsWarn.length ? awardsWarn.map((w) => <div key={w}>{w}</div>) : undefined,
                   ok: '開始頒獎',
                 },
                 () => stage('awards', '大螢幕：頒獎典禮'),
@@ -661,7 +679,7 @@ function Backup({
               guarded(
                 {
                   title: '切到業師總結？',
-                  body: unrevealed.length ? `${unrevealed.map(courseLabel).join('、')}的結果還沒揭曉，切過去會立刻公開到所有手機（不能收回）。` : undefined,
+                  body: unrevealed.length ? `${unrevealed.map(courseLabel).join('、')}的結果還沒揭曉，切過去會立刻公開到所有手機（不能收回）` : undefined,
                   ok: '切到業師總結',
                   tone: unrevealed.length ? 'danger' : 'accent',
                 },
@@ -697,15 +715,24 @@ function Timeline({
   const { ov, pub, now, busy, ask } = ctx;
   const st = ov.stage;
   const A = pub.active;
-  const cls = (done: boolean, key: string, on = false) => `tl-item${done ? ' done' : ''}${on ? ' on' : ''}${nowKey === key ? ' next' : ''}`;
+  /** 一格的樣子；狀態也寫給報讀軟體聽（畫面上是底色和打勾） */
+  const item = (done: boolean, key: string, on = false) => ({
+    class: `tl-item${done ? ' done' : ''}${on ? ' on' : ''}${nowKey === key ? ' next' : ''}`,
+    'aria-current': on ? ('step' as const) : undefined,
+  });
+  const status = (done: boolean, key: string, on = false) => {
+    const text = on ? '進行中' : nowKey === key ? '下一步' : done ? '已完成' : '';
+    return text && <span class="ads-sr">（{text}）</span>;
+  };
   const allRevealed = courses.length > 0 && courses.every((c) => ov.courses[c].revealed);
+  const allAngel = courses.every((c) => ov.courses[c].angel.length > 0);
+  const sumDone = st.mode === 'summary' && st.step === st.total - 1;
   const nowRef = useRef<HTMLOListElement>(null);
   // 進度清單自動捲到「現在」那一格。只捲清單自己：scrollIntoView 會連整頁一起捲，手機一打開就跑到最下面
   useEffect(() => {
     const item = nowRef.current?.querySelector<HTMLElement>('.tl-item.next, .tl-item.on');
-    let box: HTMLElement | null = item?.parentElement ?? null;
-    while (box && box !== document.body && box.scrollHeight <= box.clientHeight + 1) box = box.parentElement;
-    if (!item || !box || box === document.body || !/auto|scroll/.test(getComputedStyle(box).overflowY)) return;
+    const box = item?.closest<HTMLElement>('.timeline');
+    if (!item || !box || box.scrollHeight <= box.clientHeight + 1) return;
     const a = item.getBoundingClientRect();
     const b = box.getBoundingClientRect();
     if (a.top < b.top) box.scrollTop -= b.top - a.top;
@@ -720,7 +747,7 @@ function Timeline({
           const order = ov.courses[c].order;
           const active = c === A;
           return (
-            <li key={c} class={`tl-course${active ? ' active' : ''}`}>
+            <li key={c} class={`tl-course${active ? ' active' : ''}${active && pc.phase !== 'closed' ? ' tl-can' : ''}`}>
               <button
                 type="button"
                 class={`tl-head${nowKey === `${c}:switch` ? ' next' : ''}`}
@@ -729,7 +756,7 @@ function Timeline({
                   const cur = pub.courses[A];
                   const ok = await ask({
                     title: `切到${courseLabel(c)}？`,
-                    body: cur.phase === 'open' || cur.phase === 'dark' ? `${courseLabel(A)}還在進行中，切走後倒數照樣進行。` : undefined,
+                    body: cur.phase === 'open' || cur.phase === 'dark' ? `${courseLabel(A)}還在進行中，切走後倒數照樣進行` : undefined,
                     ok: `切到${courseLabel(c)}`,
                   });
                   if (ok) await sw(c);
@@ -739,16 +766,17 @@ function Timeline({
                 {active ? <span class="tl-tag">目前場次</span> : <PhaseBadge phase={pc.phase} />}
               </button>
               <ol class="tl-steps">
-                <li class={cls(pc.phase !== 'pending', `${c}:open`)}>
+                <li {...item(pc.phase !== 'pending', `${c}:open`)}>
                   <span class="tl-dot" />
                   開盤
+                  {status(pc.phase !== 'pending', `${c}:open`)}
                 </li>
                 {order.map((g, i) => {
                   const on = active && live?.group === g;
                   const at = pc.presented[g];
                   const idx = ov.courses[c].groups.indexOf(g);
                   return (
-                    <li key={g} class={cls(!!at && !on, `${c}:g:${g}`, on)}>
+                    <li key={g} {...item(!!at && !on, `${c}:g:${g}`, on)}>
                       <button
                         type="button"
                         class="tl-group"
@@ -757,7 +785,7 @@ function Timeline({
                         onClick={async () => {
                           const ok = await ask({
                             title: at ? `${short(g)}重新計時？` : `改成${short(g)}上台？`,
-                            body: live?.stage && live.group !== g ? `${short(live.group)}還在${live.stage.label}，會立刻結束。` : '簡報 3 分 ×1.4 → Demo 7 分 ×1.2 → 講評 6 分 ×1.1',
+                            body: live?.stage && live.group !== g ? `${short(live.group)}還在${live.stage.label}，會立刻結束` : STAGES_TEXT,
                             ok: at ? '重新計時' : `${short(g)}上台`,
                           });
                           if (ok) await present(g);
@@ -767,19 +795,22 @@ function Timeline({
                         <span class="tl-num">{pad2(i + 1)}</span>
                         <span class="swatch" style={{ background: seriesColor(Math.max(0, idx)) }} aria-hidden="true" />
                         <span class="tl-name">{short(g)}</span>
+                        {status(!!at && !on, `${c}:g:${g}`, on)}
                         <span class="tl-meta">{on ? (live?.stage ? `${live.stage.label} ${countdown(live.leftMs)}` : '講評結束') : at ? clockTime(at) : ''}</span>
                       </button>
                     </li>
                   );
                 })}
-                <li class={cls(pc.phase === 'closed', `${c}:dark`, pc.phase === 'dark')}>
+                <li {...item(pc.phase === 'closed', `${c}:dark`, pc.phase === 'dark')}>
                   <span class="tl-dot" />
                   暗盤
+                  {status(pc.phase === 'closed', `${c}:dark`, pc.phase === 'dark')}
                   {pc.phase === 'dark' && pc.darkEndsAt && <span class="tl-meta">{countdown(pc.darkEndsAt - now)}</span>}
                 </li>
-                <li class={cls(pc.phase === 'closed', `${c}:close`)}>
+                <li {...item(pc.phase === 'closed', `${c}:close`)}>
                   <span class="tl-dot" />
                   封盤
+                  {status(pc.phase === 'closed', `${c}:close`)}
                 </li>
               </ol>
             </li>
@@ -791,22 +822,25 @@ function Timeline({
               <span class="tl-course-name">頒獎與總結</span>
             </div>
             <ol class="tl-steps">
-              <li class={cls(courses.every((c) => ov.courses[c].angel.length > 0), 'angel')}>
+              <li {...item(allAngel, 'angel')}>
                 <span class="tl-dot" />
-                選天使投資獎
+                確認天使投資獎
+                {status(allAngel, 'angel')}
               </li>
-              <li class={cls(allRevealed && st.mode !== 'awards', 'awards', st.mode === 'awards')}>
+              <li {...item(allRevealed && st.mode !== 'awards', 'awards', st.mode === 'awards')}>
                 <span class="tl-dot" />
                 頒獎典禮
+                {status(allRevealed && st.mode !== 'awards', 'awards', st.mode === 'awards')}
                 {st.mode === 'awards' && (
                   <span class="tl-meta">
                     {st.step + 1}/{st.total}
                   </span>
                 )}
               </li>
-              <li class={cls(st.mode === 'summary' && st.step === st.total - 1, 'summary', st.mode === 'summary' && st.step < st.total - 1)}>
+              <li {...item(sumDone, 'summary', st.mode === 'summary' && !sumDone)}>
                 <span class="tl-dot" />
                 業師總結
+                {status(sumDone, 'summary', st.mode === 'summary' && !sumDone)}
                 {st.mode === 'summary' && (
                   <span class="tl-meta">
                     {st.step + 1}/{st.total}
@@ -817,15 +851,16 @@ function Timeline({
           </li>
         )}
       </ol>
-      <p class="tl-foot">點組別可以換組或重新計時</p>
+      {pub.courses[A].phase !== 'closed' && <p class="tl-foot">點組別可以換組或重新計時</p>}
     </aside>
   );
 }
 
 /** 當天頁面保持螢幕常亮（Screen Wake Lock）；切到別的分頁回來會重新要求 */
-export function useWakeLock(enabled: boolean): 'on' | 'off' | 'unsupported' {
+export function useWakeLock(enabled: boolean): 'on' | 'off' | 'wait' | 'unsupported' {
   const supported = typeof navigator !== 'undefined' && 'wakeLock' in navigator;
-  const [on, setOn] = useState(false);
+  // null＝還沒要到結果：先不要嚇人
+  const [on, setOn] = useState<boolean | null>(null);
   useEffect(() => {
     if (!enabled || !supported) return;
     let lock: WakeLockSentinel | null = null;
@@ -854,9 +889,9 @@ export function useWakeLock(enabled: boolean): 'on' | 'off' | 'unsupported' {
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pointerdown', onVis);
       void lock?.release();
-      setOn(false);
+      setOn(null);
     };
   }, [enabled, supported]);
   if (!supported) return 'unsupported';
-  return on ? 'on' : 'off';
+  return on === null ? 'wait' : on ? 'on' : 'off';
 }

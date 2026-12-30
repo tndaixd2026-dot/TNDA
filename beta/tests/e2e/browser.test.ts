@@ -135,7 +135,7 @@ async function loginStudent(page: Page, name: string) {
 
 async function loginAdmin(page: Page) {
   await page.goto(base + '/admin/');
-  await page.getByPlaceholder('管理員密碼').fill(ADMIN);
+  await page.getByLabel('後台密碼').fill(ADMIN);
   await page.getByRole('button', { name: '登入', exact: true }).click();
   await page.locator('.admin-tabs').waitFor();
 }
@@ -164,7 +164,7 @@ describe('npm start 啟動後三個頁面都能開', () => {
     expect(res?.status()).toBe(200);
     await expect(page.getByLabel('你的姓名').isVisible()).resolves.toBe(true);
     await loginStudent(page, '王小明');
-    await expect(page.getByText('上半場・週三').first().isVisible()).resolves.toBe(true);
+    await expect(page.getByText('VSAI（週三）').first().isVisible()).resolves.toBe(true);
     await expect(page.locator('.stock').count()).resolves.toBe(5);
     await expect(page.locator('.stock-own').innerText()).resolves.toContain('自己的組');
     await page.context().close();
@@ -174,7 +174,7 @@ describe('npm start 啟動後三個頁面都能開', () => {
     const page = await openScreen();
     const res = await page.goto(base + '/screen/');
     expect(res?.status()).toBe(200);
-    await page.locator('.pending-kicker', { hasText: '等待開盤' }).waitFor();
+    await page.locator('.pending-kicker', { hasText: /VSAI 開始|等待開盤/ }).waitFor();
     // QR code 指向學生頁
     expect(await page.locator('.join-url').innerText()).toBe(base.replace(/^https?:\/\//, ''));
     await expect(page.locator('svg.qr').count()).resolves.toBe(1);
@@ -187,7 +187,7 @@ describe('npm start 啟動後三個頁面都能開', () => {
     // /admin 會導到 /admin/（和 GitHub Pages 一樣）
     expect(page.url()).toBe(`${base}/admin/`);
     expect(res?.status()).toBe(200);
-    await page.getByPlaceholder('管理員密碼').fill(ADMIN);
+    await page.getByLabel('後台密碼').fill(ADMIN);
     await page.getByRole('button', { name: '登入', exact: true }).click();
     await page.getByText('等待開盤').waitFor();
     const main = page.locator('.main-action');
@@ -201,7 +201,7 @@ describe('npm start 啟動後三個頁面都能開', () => {
     await expect(main.innerText()).resolves.not.toContain('再按一次確認');
     await main.click();
     await main.click();
-    await page.getByText('開盤中', { exact: true }).waitFor({ timeout: 3000 });
+    await page.getByText('開盤中', { exact: true }).first().waitFor({ timeout: 3000 });
     expect((await publicState()).courses.wed.phase).toBe('open');
     // 主按鈕接著變成第一組上台（照發表順序）
     const first = (await publicState()).event.orders.wed[0].split('：')[0];
@@ -243,11 +243,11 @@ describe('學生登入頁的進場動畫：出席率行情看板', () => {
     await page.context().close();
   });
 
-  it('可以按 Skip 跳過', async () => {
+  it('可以按「跳過」', async () => {
     const page = await openPhone();
     await page.goto(base + '/?intro=1');
     await page.locator('.bs-row').first().waitFor();
-    await page.getByRole('button', { name: /Skip/ }).click();
+    await page.getByRole('button', { name: /跳過/ }).click();
     await page.locator('.intro').waitFor({ state: 'detached', timeout: 2000 });
     await page.getByLabel('你的姓名').waitFor();
     await page.context().close();
@@ -337,7 +337,7 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     await screen.getByText('暗盤中 · 金額隱藏').waitFor({ timeout: 2000 });
     await expect(screen.locator('.board-total').count()).resolves.toBe(0);
     expect(await screen.evaluate(() => document.body.innerText)).not.toContain('萬');
-    await phone.getByText('暗盤隱藏').first().waitFor({ timeout: 4000 });
+    await phone.getByText('金額隱藏').first().waitFor({ timeout: 4000 });
     await expect(phone.locator('.quote-total').count()).resolves.toBe(0);
     const third = phone.locator('.stock', { hasText: '第3組' });
     await third.getByRole('button', { name: /第3組 增加/ }).click();
@@ -347,29 +347,29 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     await screen.locator('.presenting').waitFor();
 
     // 倒數結束自動封盤：結果先不公開，大螢幕輪播各組作品，學生手機等待頒獎
-    await screen.getByText('等待頒獎揭曉').waitFor({ timeout: (DARK_SECONDS + 3) * 1000 });
+    await screen.locator('.waiting-title', { hasText: '中場休息' }).waitFor({ timeout: (DARK_SECONDS + 3) * 1000 });
     expect(await screen.evaluate(() => document.body.innerText)).not.toContain('萬');
     await screen.locator('.carousel .showcase-slogan').waitFor();
-    await phone.locator('.awaiting-text').getByText('等待頒獎揭曉').waitFor({ timeout: 4000 });
+    await phone.getByText('中場休息').first().waitFor({ timeout: 4000 });
     await expect(phone.locator('.result-card').count()).resolves.toBe(0);
 
     // 管理員開始頒獎，一步一步揭曉（也可以用鍵盤／簡報筆的 →）
     const adminPage = await openScreen();
     adminPage.on('dialog', (d) => void d.accept());
     await loginAdmin(adminPage);
-    // 上半場封盤後主按鈕是「切到下半場」；頒獎從「備用操作」開始，要在確認框按確認
-    await adminPage.locator('.main-action', { hasText: '切到下半場' }).waitFor();
+    // VSAI 封盤後主按鈕是「切到跨域（週四）」；頒獎從「備用操作」開始，要在確認框按確認
+    await adminPage.locator('.main-action', { hasText: '切到跨域' }).waitFor();
     await adminPage.getByText('備用操作').click();
     await adminPage.getByRole('button', { name: '頒獎典禮', exact: true }).click();
     await adminPage.getByRole('button', { name: '開始頒獎', exact: true }).click();
-    await screen.getByText('頒獎典禮', { exact: true }).waitFor({ timeout: 3000 });
+    await screen.getByText('頒獎典禮', { exact: true }).first().waitFor({ timeout: 3000 });
     await adminPage.keyboard.press('ArrowRight');
     await screen.getByText('結果揭曉', { exact: false }).waitFor({ timeout: 3000 });
     const labels: string[] = await rpcJson('lab_admin_overview', {}).then((o) => o.stage.awardLabels);
     const goto = (label: string) => admin('lab_admin_stage', { action: 'goto', step: labels.indexOf(label) });
     // 第 1 名揭曉前，手機還看不到報酬
     await expect(phone.locator('.result-card').count()).resolves.toBe(0);
-    await goto('上半場・週三：一飛沖天獎');
+    await goto('VSAI（週三）：一飛沖天獎');
     await screen.locator('.drumroll').waitFor({ timeout: 3000 });
     await screen.getByText('一飛沖天獎', { exact: true }).waitFor({ timeout: 6000 });
     await screen.locator('.stage-first .showcase-slogan').waitFor();
@@ -378,7 +378,7 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     await phone.locator('.result-card').waitFor({ timeout: 4000 });
     await expect(phone.locator('.result-rank').innerText()).resolves.toMatch(/第 1 名 \/ 1 人/);
     await phone.getByText('45 萬沒投完').waitFor();
-    await goto('上半場・週三：股神獎');
+    await goto('VSAI（週三）：股神獎');
     await screen.getByText('股神獎', { exact: true }).waitFor({ timeout: 3000 });
 
     // 回到盤況畫面：已揭曉，顯示完整排行；排行榜只列各組金額，不列學生姓名

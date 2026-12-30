@@ -13,6 +13,9 @@
   gap: 0;
   margin-bottom: 18px;
 }
+.login-all .login-head h1:focus {
+  outline: none;
+}
 .login-all .login-head h1 {
   margin: 14px 0 0;
   font-family: var(--font-cjk);

@@ -2,8 +2,8 @@
 import { useEffect, useState } from 'preact/hooks';
 import { resultsCsv } from '../../shared/csv.ts';
 import { signedWan, wan } from '../../shared/format.ts';
-import { COURSE_CSV_LABEL, splitGroupLabel } from '../../shared/roster.ts';
-import { COURSE_IDS, courseLabel, type CourseId, type Results } from '../../shared/types.ts';
+import { splitGroupLabel } from '../../shared/roster.ts';
+import { COURSE_IDS, COURSE_SHORT, courseLabel, type CourseId, type Results } from '../../shared/types.ts';
 import { rpc } from '../api.ts';
 import { Card, Eyebrow, PhaseBadge } from '../ui/common.tsx';
 import { AngelCard } from './AdminEvent.tsx';
@@ -75,58 +75,62 @@ function CourseResults({ ctx, c }: { ctx: AdminCtx; c: CourseId }) {
             </div>
           </div>
           <h3 class="sub-title">組別排名</h3>
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>名次</th>
-                <th>組別</th>
-                <th class="num">投資（加權後）</th>
-                <th class="num">倒扣</th>
-                <th class="num">最終金額</th>
-                <th class="num">倍率</th>
-              </tr>
-            </thead>
-            <tbody>
-              {r.groups.map((g) => (
-                <tr key={g.group}>
-                  <td>{g.rank}</td>
-                  <td>{g.group}</td>
-                  <td class="num">{wan(g.raw)} 萬</td>
-                  <td class="num">{g.penalty ? `${signedWan(-g.penalty)} 萬` : '—'}</td>
-                  <td class="num">
-                    <strong>{wan(g.final)} 萬</strong>
-                  </td>
-                  <td class="num">×{g.multiplier}</td>
+          <div class="table-scroll" tabIndex={0} role="region" aria-label={`${courseLabel(c)}組別排名`}>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>名次</th>
+                  <th>組別</th>
+                  <th class="num">投資（加權後）</th>
+                  <th class="num">倒扣</th>
+                  <th class="num">最終金額</th>
+                  <th class="num">倍率</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {r.groups.map((g) => (
+                  <tr key={g.group}>
+                    <td>{g.rank}</td>
+                    <td class="result-group">{g.group}</td>
+                    <td class="num">{wan(g.raw)} 萬</td>
+                    <td class="num">{g.penalty ? `${signedWan(-g.penalty)} 萬` : '—'}</td>
+                    <td class="num">
+                      <strong>{wan(g.final)} 萬</strong>
+                    </td>
+                    <td class="num">×{g.multiplier}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           <h3 class="sub-title">個人報酬（前 5 名）</h3>
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>名次</th>
-                <th>姓名</th>
-                <th>組別</th>
-                <th class="num">報酬</th>
-              </tr>
-            </thead>
-            <tbody>
-              {r.investors.slice(0, 5).map((i) => (
-                <tr key={i.name}>
-                  <td>{i.rank}</td>
-                  <td>{i.name}</td>
-                  <td>{splitGroupLabel(i.group).short}</td>
-                  <td class="num">{wan(i.payout)} 萬</td>
+          <div class="table-scroll" tabIndex={0} role="region" aria-label={`${courseLabel(c)}個人報酬前 5 名`}>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>名次</th>
+                  <th>姓名</th>
+                  <th>組別</th>
+                  <th class="num">報酬</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {r.investors.slice(0, 5).map((i) => (
+                  <tr key={i.name}>
+                    <td>{i.rank}</td>
+                    <td>{i.name}</td>
+                    <td>{splitGroupLabel(i.group).short}</td>
+                    <td class="num">{wan(i.payout)} 萬</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           <div class="btn-row">
             <button
               class="btn btn-primary btn-lg"
               onClick={() =>
-                void downloadBlob(new Blob([resultsCsv(c, r)], { type: 'text/csv;charset=utf-8' }), `投資結果-${COURSE_CSV_LABEL[c]}.csv`)
+                void downloadBlob(new Blob([resultsCsv(c, r)], { type: 'text/csv;charset=utf-8' }), `投資結果-${COURSE_SHORT[c]}.csv`)
               }
             >
               下載完整結果 CSV

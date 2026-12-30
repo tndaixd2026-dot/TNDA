@@ -49,10 +49,12 @@ export function usePreloadCovers(pc: PublicCourse | undefined) {
   }, [sig]);
 }
 
-/** 封面：有照片顯示照片，沒有就用組別色塊＋大字 */
+/** 封面：有照片顯示照片，沒有就用組別色塊＋作品名大字（沒有作品名才寫第幾組） */
 export function Cover({ course, group, ver, index }: { course: CourseId; group: string; ver: number | null; index: number }) {
   const src = useCover(course, group, ver);
-  const { short } = splitGroupLabel(group);
+  const { short, nick } = splitGroupLabel(group);
+  const text = nick || short;
+  const long = text.length > 10 ? ' is-longest' : text.length > 5 ? ' is-long' : '';
   return (
     <div class={`cover${src ? ' cover-photo' : ' cover-blank'}`} style={{ '--group-color': seriesColor(index) }}>
       {src ? (
@@ -60,7 +62,7 @@ export function Cover({ course, group, ver, index }: { course: CourseId; group: 
       ) : (
         <>
           <Sparkle class="cover-spark" size="18%" color="#fff" />
-          <span class="cover-blank-text">{short}</span>
+          <span class={`cover-blank-text${long}`}>{text}</span>
         </>
       )}
     </div>

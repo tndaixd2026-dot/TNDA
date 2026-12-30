@@ -35,33 +35,38 @@ export function ArmButton({
     }
   }, [disabled]);
   return (
-    <button
-      type="button"
-      class={`${cls}${armed ? ' armed' : ''}`}
-      disabled={disabled}
-      aria-live="polite"
-      onClick={() => {
-        if (!armed) {
-          setArmed(true);
+    <>
+      <button
+        type="button"
+        class={`${cls}${armed ? ' armed' : ''}`}
+        disabled={disabled}
+        onClick={() => {
+          if (!armed) {
+            setArmed(true);
+            clear();
+            timer.current = setTimeout(() => setArmed(false), ARM_MS);
+            return;
+          }
           clear();
-          timer.current = setTimeout(() => setArmed(false), ARM_MS);
-          return;
-        }
-        clear();
-        setArmed(false);
-        onConfirm();
-      }}
-    >
-      {armed ? (
-        <>
-          <span class="arm-text">{armedText}</span>
-          <span class="arm-what">{children}</span>
-          <span class="arm-bar" aria-hidden="true" />
-        </>
-      ) : (
-        children
-      )}
-    </button>
+          setArmed(false);
+          onConfirm();
+        }}
+      >
+        {armed ? (
+          <>
+            <span class="arm-text">{armedText}</span>
+            <span class="arm-what">{children}</span>
+            <span class="arm-bar" aria-hidden="true" />
+          </>
+        ) : (
+          children
+        )}
+      </button>
+      {/* 只在按第一下時唸「再按一次」：按鈕裡有每秒在變的倒數，不能整顆當成即時區 */}
+      <span class="ads-sr" role="status">
+        {armed ? armedText : null}
+      </span>
+    </>
   );
 }
 

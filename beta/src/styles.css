@@ -107,6 +107,9 @@ textarea {
 button,
 a,
 input,
+select,
+textarea,
+summary,
 label {
   /* 快速連按「＋」時不會被 iPhone 當成雙擊放大 */
   touch-action: manipulation;
@@ -146,9 +149,7 @@ small {
 .wallet-value,
 .quote-total,
 .hold-amount,
-.hold-final,
 .result-value,
-.final-rank,
 .rule-num,
 .phase-badge,
 .btn,
@@ -193,7 +194,7 @@ small {
   gap: 10px;
   font-family: var(--font-ui);
   font-weight: 800;
-  font-size: 12px;
+  font-size: 13px;
   letter-spacing: var(--tracking-label);
   text-transform: uppercase;
   color: var(--tnda-orange);
@@ -339,14 +340,14 @@ small {
   box-shadow: inset 0 -3px 0 var(--tnda-orange);
 }
 .text-area {
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   margin-top: 8px;
 }
 .field-label {
   display: block;
   font-weight: 800;
-  font-size: 11px;
+  font-size: 13px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   margin-bottom: 8px;
@@ -397,19 +398,15 @@ small {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
+  padding: 6px 10px;
   border: var(--border-thin) solid currentColor;
   border-radius: 0;
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  line-height: 1;
-  white-space: nowrap;
-}
-.phase-badge > :not(.phase-en) {
   font-family: var(--font-cjk);
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
+  line-height: 1;
+  white-space: nowrap;
 }
 .phase-pending {
   color: var(--ink-500);
@@ -468,20 +465,22 @@ small {
   background: var(--tnda-black);
   color: var(--tnda-white);
   font-weight: 700;
-  box-shadow: var(--shadow-layer);
+  /* 硬邊：在深色底上也看得到邊界 */
+  border: var(--border-thin) solid var(--tnda-white);
+  box-shadow: 4px 4px 0 var(--tnda-orange);
   z-index: 10;
 }
 .toast-error {
   background: var(--orange-700);
 }
 .chip {
-  min-height: 38px;
+  min-height: 44px;
   min-width: 46px;
   padding: 6px 12px;
   border-radius: 0;
   border: var(--border-thin) solid var(--tnda-black);
   background: var(--tnda-white);
-  font-size: 12px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 .chip:disabled {
@@ -506,13 +505,8 @@ small {
 }
 
 /* =====================================================================
-   學生端（手機優先）
+   登入（投資頁在 styles/app.css）
    ===================================================================== */
-.student {
-  max-width: 560px;
-  margin: 0 auto;
-  padding: 0 var(--gutter-r) calc(80px + env(safe-area-inset-bottom)) var(--gutter-l);
-}
 
 /* 登入：橘色海報（theme-program：橘底、白字） */
 .login-page {
@@ -591,162 +585,13 @@ small {
   color: var(--tnda-black);
 }
 
-/* 頂部：黑色橫條＋白色標誌 */
-.topbar {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  margin: 0 calc(var(--gutter-r) * -1) 0 calc(var(--gutter-l) * -1);
-  padding: max(12px, env(safe-area-inset-top)) var(--gutter-r) 14px var(--gutter-l);
-  background: var(--tnda-black);
-  color: var(--tnda-white);
-}
-.topbar-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-}
-.topbar-sub {
-  margin-top: 10px;
-}
-.topbar-title {
-  font-family: var(--font-ui);
-  font-weight: 800;
-  font-size: 11px;
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
-  color: var(--tnda-orange);
-}
-.topbar-course {
-  font-family: var(--font-cjk);
-  font-size: 1.3rem;
-  font-weight: 700;
-  line-height: 1.3;
-}
-.topbar .phase-pending {
-  color: var(--ink-300);
-}
-.identity {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 0;
-  margin-bottom: 12px;
-  border-bottom: var(--border-thin) solid var(--tnda-black);
-  font-size: 0.92rem;
-}
-.identity-label {
-  font-weight: 800;
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  color: var(--muted);
-  margin-right: 4px;
-}
-
-/* 錢包：橘底區塊 */
-.wallet {
-  background: var(--tnda-orange);
-  border-color: var(--tnda-black);
-  color: var(--tnda-black);
-}
-.wallet-row {
-  /* 標題一行、金額一行，兩行都不換行：金額變寬變窄時錢包高度不變，下面的內容不會跟著跳 */
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-}
-.wallet-label {
-  font-weight: 800;
-  font-size: 11px;
-  line-height: 14px;
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-.wallet-value {
-  display: block;
-  height: 1em;
-  font-size: min(2.6rem, 10.5vw);
-  line-height: 1;
-  white-space: nowrap;
-  color: var(--tnda-white);
-}
-.wallet-value small {
-  color: var(--tnda-black);
-  font-family: var(--font-cjk);
-  font-weight: 700;
-  font-size: 0.42em;
-}
-.meter {
-  height: 10px;
-  background: var(--tnda-white);
-  border: var(--border-thin) solid var(--tnda-black);
-  margin: 14px 0 8px;
-}
-.meter-fill {
-  height: 100%;
-  /* Y2K 分格進度條：黑色方塊之間留細縫 */
-  background: repeating-linear-gradient(90deg, var(--tnda-black) 0 10px, transparent 10px 12px);
-  transition: width var(--dur-slow) var(--ease-out);
-}
-.wallet-sub {
-  font-size: 0.9rem;
-  font-weight: 600;
-}
-
-.banner {
-  padding: 12px 14px;
-  margin-bottom: 14px;
-  font-size: 0.95rem;
-  border: var(--border-thin) solid var(--tnda-black);
-}
-.banner-info {
-  background: var(--ink-100);
-  border-color: var(--ink-100);
-  color: var(--ink-700);
-}
-.banner-warn {
-  background: var(--orange-100);
-  border-color: var(--orange-700);
-  color: var(--orange-700);
-  font-weight: 600;
-}
-.banner-good {
-  background: var(--tnda-white);
-  color: var(--tnda-black);
-  font-weight: 600;
-}
-.banner-dark {
-  background: var(--tnda-black);
-  color: var(--tnda-white);
-}
-.banner-dark strong {
-  color: var(--tnda-orange);
-}
-
-.stepper {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  margin-bottom: 12px;
-}
-.stepper-label {
-  font-weight: 800;
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  color: var(--ink-700);
-  margin-right: auto;
-}
 .seg {
-  min-height: 42px;
+  min-height: 44px;
   padding: 6px 14px;
   border-radius: 0;
   border: var(--border-thin) solid var(--tnda-black);
   background: var(--tnda-white);
-  font-size: 12px;
+  font-size: 14px;
   letter-spacing: 0.04em;
 }
 .seg + .seg {
@@ -757,127 +602,6 @@ small {
   color: var(--tnda-white);
 }
 
-.stocks {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 12px;
-}
-.stock {
-  background: var(--tnda-white);
-  border: var(--border-thin) solid var(--tnda-black);
-  padding: 14px;
-}
-.stock-own {
-  background: var(--ink-100);
-  border-color: var(--ink-300);
-}
-.stock-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-}
-.stock-head .group-name {
-  flex: 1;
-  font-size: 1.05rem;
-}
-.stock-quote {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  flex: none;
-}
-.quote-total {
-  font-size: 1.2rem;
-  font-variant-numeric: tabular-nums;
-}
-.quote-total small {
-  font-family: var(--font-cjk);
-  font-weight: 700;
-  margin-left: 2px;
-}
-.quote-rank {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--tnda-orange);
-  letter-spacing: 0.06em;
-}
-.quote-muted {
-  color: var(--muted);
-  font-size: 0.85rem;
-  font-weight: 700;
-}
-.stock-own-note {
-  margin-top: 8px;
-  color: var(--ink-500);
-  font-size: 0.9rem;
-  font-weight: 600;
-}
-.stock-trade {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-}
-.hold-label {
-  font-weight: 800;
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  color: var(--ink-700);
-  margin-right: auto;
-}
-.btn-round {
-  width: 50px;
-  height: 50px;
-  border-radius: 0;
-  border: var(--border-thin) solid var(--tnda-black);
-  background: var(--tnda-white);
-  font-size: 1.6rem;
-  font-weight: 400;
-  line-height: 1;
-  transition: transform var(--dur-fast) var(--ease-standard);
-}
-.btn-round:active:not(:disabled) {
-  transform: translate(2px, 2px);
-}
-.btn-plus {
-  background: var(--tnda-orange);
-  border-color: var(--tnda-black);
-  color: var(--tnda-white);
-}
-.btn-round:disabled {
-  opacity: 0.3;
-}
-.hold-amount {
-  min-width: 104px;
-  height: 50px;
-  border-radius: 0;
-  border: var(--border-thin) dashed var(--ink-300);
-  background: transparent;
-  font-size: 1.25rem;
-  font-variant-numeric: tabular-nums;
-}
-.hold-amount small,
-.hold-final small {
-  font-family: var(--font-cjk);
-  font-weight: 700;
-}
-.hold-on {
-  border-style: solid;
-  border-color: var(--tnda-black);
-  box-shadow: inset 0 -3px 0 var(--tnda-orange);
-}
-.hold-final {
-  font-size: 1.25rem;
-  font-variant-numeric: tabular-nums;
-}
-.amount-editor {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: var(--border-hair) solid var(--ink-200);
-}
 .amount-editor-row {
   display: flex;
   gap: 8px;
@@ -890,124 +614,29 @@ small {
 .amount-editor-row .btn {
   padding: 10px 14px;
 }
-.amount-quick {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
-}
-.amount-preview {
-  margin: 8px 0 0;
-  font-size: 0.85rem;
-  font-variant-numeric: tabular-nums;
-}
 .unit {
   font-weight: 700;
 }
-.notice-card p {
-  margin: 4px 0;
-}
 
-/* 結算：黑底區塊（theme-game：黑底、橘標題、白字） */
-.result-card {
-  background: var(--tnda-black);
-  color: var(--tnda-white);
-}
-.result-label {
-  margin-bottom: 10px;
-}
-.result-value {
-  font-size: 3rem;
-  line-height: 1.05;
-  color: var(--tnda-white);
-}
-.result-value small {
-  font-family: var(--font-cjk);
-  font-weight: 700;
-  color: var(--tnda-orange);
-}
-.result-rank {
-  font-size: 1rem;
-  font-weight: 700;
-  margin: 6px 0 14px;
-}
-.result-card .muted {
-  color: rgba(255, 255, 255, 0.72);
-}
-.result-card .group-nick {
-  color: rgba(255, 255, 255, 0.72);
-}
-.mini-table,
 .data-table {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.92rem;
   text-align: left;
 }
-.mini-table th,
 .data-table th {
   font-weight: 800;
-  font-size: 10px;
+  font-size: 13px;
   letter-spacing: 0.14em;
   padding: 8px 4px;
   border-bottom: var(--border-thin) solid currentColor;
 }
-.mini-table td,
 .data-table td {
   padding: 8px 4px;
   border-bottom: var(--border-hair) solid var(--ink-200);
 }
-.result-card .mini-table td {
-  border-bottom-color: rgba(255, 255, 255, 0.22);
-}
-.mini-table th.num,
 .data-table th.num {
   text-align: right;
-}
-.final-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.final-list li {
-  /* 名次｜組名（下方放獎項標籤）｜金額（下方放倒扣）｜倍率：窄手機也不會亂換行 */
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto 3.2em;
-  align-items: center;
-  column-gap: 10px;
-  row-gap: 4px;
-  padding: 10px 0;
-  border-bottom: var(--border-hair) solid var(--ink-200);
-}
-.final-list .group-name {
-  min-width: 0;
-}
-.final-list .award-tag {
-  grid-column: 2;
-  justify-self: start;
-  margin-left: 0;
-}
-.final-rank {
-  color: var(--tnda-orange);
-  font-size: 1.05rem;
-}
-.final-amount {
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
-}
-.final-amount small {
-  display: block;
-  font-size: 0.75rem;
-}
-.final-mult {
-  font-family: var(--font-display);
-  font-size: 0.85rem;
-  text-align: right;
-}
-.other-result {
-  font-size: 0.95rem;
 }
 
 /* =====================================================================
@@ -1164,7 +793,7 @@ small {
 }
 .stat-label {
   font-weight: 800;
-  font-size: 10px;
+  font-size: 13px;
   letter-spacing: 0.14em;
   color: var(--ink-700);
 }
@@ -1182,7 +811,8 @@ small {
 .roster-course summary {
   cursor: pointer;
   font-weight: 700;
-  padding: 6px 0;
+  min-height: 44px;
+  padding: 10px 0;
 }
 .roster-group {
   display: grid;
@@ -1253,6 +883,10 @@ html.screen-mode body {
   font-size: 2rem;
   color: var(--muted);
 }
+.screen-loading h1 {
+  margin: 0;
+  font-size: inherit;
+}
 .screen-header {
   /* 左：場次｜中：狀態（固定在正中間）｜右：人數與時間 */
   display: grid;
@@ -1282,12 +916,13 @@ html.screen-mode body {
 }
 .screen-kicker {
   font-weight: 800;
-  font-size: 0.85rem;
+  font-size: 1.1rem;
   letter-spacing: var(--tracking-label);
   text-transform: uppercase;
   color: var(--tnda-orange);
 }
 .screen-course {
+  margin: 0;
   font-family: var(--font-cjk);
   font-size: 2.2rem;
   font-weight: 700;
@@ -1330,7 +965,7 @@ html.screen-mode body {
   gap: 0.7rem;
 }
 .screen .eyebrow {
-  font-size: 0.95rem;
+  font-size: 1.3rem;
   gap: 0.8rem;
 }
 .screen .eyebrow-rule {
@@ -1391,7 +1026,7 @@ html.screen-mode body {
 .chart-tick {
   fill: var(--muted);
   font-family: var(--font-ui);
-  font-size: 1rem;
+  font-size: 1.2rem;
   font-variant-numeric: tabular-nums;
 }
 .chart-label {
@@ -1418,7 +1053,7 @@ html.screen-mode body {
 .chart-shade text {
   fill: var(--tnda-orange);
   font-family: var(--font-ui);
-  font-size: 1rem;
+  font-size: 1.2rem;
   font-weight: 800;
   letter-spacing: 0.12em;
 }
@@ -1453,10 +1088,9 @@ html.screen-mode body {
 .board-head {
   padding: 0 0 0.5rem;
   border-bottom: var(--border-thin) solid rgba(255, 255, 255, 0.35);
-  font-size: 0.9rem;
+  font-size: 1.15rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(255, 255, 255, 0.72);
 }
 .board-head span:last-child {
   text-align: right;
@@ -1511,7 +1145,7 @@ html.screen-mode body {
 .board-name {
   overflow: hidden;
 }
-/* 位數多時先縮「報告中」標籤，組名一定要看得到 */
+/* 位數多時先縮「台上」標籤，組名一定要看得到 */
 .board-name .board-live {
   flex-shrink: 1;
   min-width: 0;
@@ -1528,9 +1162,9 @@ html.screen-mode body {
 .board-mult,
 .board-nick,
 .board-delta {
-  font-size: 1rem;
+  font-size: 1.35rem;
   line-height: 1.2;
-  color: rgba(255, 255, 255, 0.66);
+  color: rgba(255, 255, 255, 0.78);
   font-variant-numeric: tabular-nums;
 }
 .board-mult {
@@ -1572,14 +1206,14 @@ html.screen-mode body {
 }
 .join-url {
   font-family: var(--font-display);
-  font-size: 0.95rem;
+  font-size: 1.1rem;
   color: var(--tnda-orange);
   word-break: break-all;
   letter-spacing: 0.02em;
 }
 .join-hint {
-  font-size: 1rem;
-  color: rgba(255, 255, 255, 0.72);
+  font-size: 1.2rem;
+  color: rgba(255, 255, 255, 0.78);
 }
 
 /* 未開盤：整頁橘色海報 */
@@ -1734,10 +1368,6 @@ html.screen-mode body {
   align-items: baseline;
   gap: 1.2rem;
 }
-.dark-kicker .display {
-  color: var(--tnda-orange);
-  font-size: 2.4rem;
-}
 .dark-countdown {
   font-family: var(--font-display);
   font-synthesis: none;
@@ -1801,7 +1431,7 @@ html.screen-mode body {
   color: var(--tnda-black);
 }
 .award-rocket .display {
-  color: var(--tnda-white);
+  color: var(--tnda-black);
 }
 /* 股神：白底（theme-interaction：白底、橘標題、黑字） */
 .award-god {
@@ -1809,7 +1439,7 @@ html.screen-mode body {
   color: var(--tnda-black);
 }
 .award-god .display {
-  color: var(--tnda-orange);
+  color: var(--orange-700);
 }
 .award-title {
   display: flex;
@@ -1852,7 +1482,12 @@ html.screen-mode body {
 }
 .award-name {
   font-family: var(--font-cjk);
-  font-size: 2.8rem;
+  font-size: 3.2rem;
+  line-height: 1.2;
+}
+.award-winner .award-amount {
+  align-self: center;
+  font-size: 2rem;
 }
 .award-sub {
   font-size: 1.3rem;
@@ -1866,7 +1501,7 @@ html.screen-mode body {
   font-variant-numeric: tabular-nums;
 }
 .award-note {
-  font-size: 1.05rem;
+  font-size: 1.2rem;
   color: var(--ink-700);
 }
 .final-table-panel {
@@ -1886,8 +1521,7 @@ html.screen-mode body {
 .final-table th {
   text-align: left;
   font-weight: 800;
-  font-size: 0.85rem;
-  letter-spacing: 0.14em;
+  font-size: 1.1rem;
   padding: 0.4rem 0.5rem;
   color: rgba(255, 255, 255, 0.72);
   border-bottom: var(--border-thin) solid var(--tnda-orange);
@@ -1914,8 +1548,24 @@ html.screen-mode body {
   width: 100%;
   max-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* 第幾組一定完整；作品名太長才用刪節號 */
+.final-table .group-name,
+.final-table .group-text {
+  display: flex;
+  min-width: 0;
+}
+.final-table .group-text {
+  align-items: baseline;
+}
+.final-table .group-short {
+  flex: none;
+}
+.final-table .group-nick {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 @media (max-aspect-ratio: 16/10) {
   .final-table {
@@ -1928,8 +1578,8 @@ html.screen-mode body {
   }
 }
 .final-table .group-nick {
-  font-size: 0.95rem;
-  color: rgba(255, 255, 255, 0.72);
+  font-size: 1.2rem;
+  color: rgba(255, 255, 255, 0.78);
 }
 .final-table .row-win td {
   color: var(--tnda-orange);
@@ -1949,8 +1599,8 @@ html.screen-mode body {
 .ft-note {
   margin-top: auto;
   padding-top: 0.4rem;
-  font-size: 0.95rem;
-  color: rgba(255, 255, 255, 0.6);
+  font-size: 1.1rem;
+  color: rgba(255, 255, 255, 0.72);
 }
 .final-chart-panel {
   --pad-x: 0.4rem;
@@ -1965,7 +1615,7 @@ html.screen-mode body {
   display: flex;
   gap: 1.6rem;
   justify-content: center;
-  font-size: 1.1rem;
+  font-size: 1.25rem;
   color: rgba(255, 255, 255, 0.82);
 }
 .swatch-legend span {
@@ -2008,41 +1658,6 @@ html.screen-mode body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.win-btns {
-  display: inline-flex;
-  gap: 3px;
-  flex: none;
-}
-.win-btns i {
-  display: inline-grid;
-  place-items: center;
-  width: 15px;
-  height: 15px;
-  border: 1.5px solid currentColor;
-  font-style: normal;
-  font-size: 9px;
-  line-height: 1;
-}
-.win-btns .win-max::before {
-  content: '';
-  width: 7px;
-  height: 6px;
-  border: 1.5px solid currentColor;
-  border-top-width: 2.5px;
-}
-.wallet .win-bar {
-  background: var(--tnda-black);
-}
-.result-card {
-  position: relative;
-  overflow: hidden;
-}
-.result-spark {
-  position: absolute;
-  right: 18px;
-  top: 46px;
-  animation: twinkle 2.4s var(--ease-standard) infinite;
 }
 
 /* 星芒 */
@@ -2102,18 +1717,9 @@ html.screen-mode body {
   animation-delay: -1.3s;
 }
 .screen .win-bar {
-  font-size: 0.85rem;
-  padding: 0.35rem 0.6rem 0.35rem 0.8rem;
+  font-size: 1rem;
+  padding: 0.4rem 0.8rem;
   margin-bottom: 0.8rem;
-}
-.screen .win-btns i {
-  width: 1.15rem;
-  height: 1.15rem;
-  font-size: 0.7rem;
-}
-.screen .win-btns .win-max::before {
-  width: 0.55rem;
-  height: 0.45rem;
 }
 .screen-board .win-bar {
   margin-bottom: 0.4rem;
@@ -2327,35 +1933,6 @@ html.screen-mode body {
   opacity: 0;
 }
 
-/* 學生端：市場頁依序出現 */
-.student > .card,
-.student > .banner,
-.student > .stepper,
-.stocks > li {
-  animation: rise-in 520ms var(--ease-out) both;
-}
-.stocks > li:nth-child(2) {
-  animation-delay: 50ms;
-}
-.stocks > li:nth-child(3) {
-  animation-delay: 100ms;
-}
-.stocks > li:nth-child(4) {
-  animation-delay: 150ms;
-}
-.stocks > li:nth-child(5) {
-  animation-delay: 200ms;
-}
-.stocks > li:nth-child(6) {
-  animation-delay: 250ms;
-}
-.stocks > li:nth-child(7) {
-  animation-delay: 300ms;
-}
-.result-card {
-  animation-name: win-open !important;
-  animation-duration: 700ms !important;
-}
 .bump {
   display: inline-block;
   animation: bump 520ms var(--ease-out);
@@ -2363,17 +1940,6 @@ html.screen-mode body {
 .badge-swap {
   display: inline-flex;
   animation: pop-in 480ms var(--ease-spring) both;
-}
-.amount-editor {
-  animation: rise-in 300ms var(--ease-out) both;
-}
-.quote-muted {
-  animation: fade-in 400ms var(--ease-standard) both;
-}
-.stock {
-  transition:
-    border-color var(--dur-base) var(--ease-standard),
-    background-color var(--dur-base) var(--ease-standard);
 }
 .btn-round,
 .hold-amount,
@@ -2385,14 +1951,11 @@ html.screen-mode body {
     color var(--dur-fast) var(--ease-standard),
     box-shadow var(--dur-fast) var(--ease-standard);
 }
-.btn-plus:hover:not(:disabled) {
-  box-shadow: 3px 3px 0 var(--tnda-black);
-  transform: translate(-1px, -1px);
-}
 
 /* 管理員：卡片依序出現 */
-.admin > .card,
-.admin > section {
+.admin > .test-bar,
+.admin-main > .card,
+.admin-main > section {
   animation: rise-in 480ms var(--ease-out) both;
 }
 
@@ -2722,15 +2285,14 @@ html.screen-mode body {
   z-index: 3;
   right: max(16px, env(safe-area-inset-right));
   bottom: calc(16px + env(safe-area-inset-bottom));
-  padding: 10px 14px;
+  min-height: 48px;
+  padding: 0 22px;
   border: var(--border-thin) solid var(--tnda-black);
   background: var(--tnda-white);
   color: var(--tnda-black);
-  font-family: var(--font-pixel);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  box-shadow: 3px 3px 0 var(--tnda-black);
+  font-family: var(--font-cjk);
+  font-size: 18px;
+  font-weight: 700;
 }
 /* 寬螢幕（平板、電腦）：看板置中，最寬 720px */
 @media (min-width: 760px) {
@@ -2834,7 +2396,7 @@ html.screen-mode body {
   color: var(--tnda-orange);
 }
 
-/* 登入：密碼提示、身分標籤、等待頒獎 */
+/* 登入：密碼提示、身分標籤 */
 .login-hint {
   margin: -2px 0 2px;
   font-size: 0.82rem;
@@ -2849,19 +2411,6 @@ html.screen-mode body {
   font-size: 0.75rem;
   font-weight: 800;
 }
-.awaiting-card {
-  background: var(--tnda-black);
-  color: var(--tnda-white);
-}
-.awaiting-text {
-  margin: 10px 0 6px;
-  font-family: var(--font-cjk);
-  font-weight: 900;
-  font-size: 1.6rem;
-}
-.awaiting-card .muted {
-  color: rgba(255, 255, 255, 0.7);
-}
 
 /* =====================================================================
    各組作品展示（封面、slogan、組員）：暗盤輪播、等待頒獎、頒獎
@@ -2874,6 +2423,23 @@ html.screen-mode body {
   font-weight: 900;
   font-size: 6rem;
   line-height: 1.1;
+  color: var(--tnda-orange);
+}
+/* 中場休息：幾點、哪一場開始 */
+.break-next {
+  font-family: var(--font-cjk);
+  font-weight: 900;
+  font-size: 4rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.break-left {
+  font-family: var(--font-cjk);
+  font-weight: 700;
+  font-size: 2.2rem;
+}
+.break-left span {
+  font-variant-numeric: tabular-nums;
   color: var(--tnda-orange);
 }
 .carousel {
@@ -2917,9 +2483,25 @@ html.screen-mode body {
   overflow: hidden;
   background: var(--group-color, var(--tnda-orange));
 }
+/* Safari 14、Chrome 87 不認得 aspect-ratio：用 padding 撐出 16:9 */
+@supports not (aspect-ratio: 1) {
+  .cover::before {
+    content: '';
+    display: block;
+    grid-area: 1 / 1;
+    padding-top: 56.25%;
+  }
+  .cover > .cover-blank-text {
+    grid-area: 1 / 1;
+  }
+  .stage-podium:not(.stage-many) .cover::before {
+    display: none;
+  }
+}
 .cover img {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -2935,8 +2517,20 @@ html.screen-mode body {
   font-family: var(--font-cjk);
   font-weight: 900;
   font-size: 5.5rem;
-  color: var(--tnda-white);
-  text-shadow: 0.3rem 0.3rem 0 rgba(0, 0, 0, 0.35);
+  line-height: 1.15;
+  max-width: 86%;
+  padding: 0.12em 0.35em 0.16em;
+  overflow-wrap: anywhere;
+  text-align: center;
+  /* 白底黑字：每一組的顏色上都看得清楚 */
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+}
+.cover-blank-text.is-long {
+  font-size: 4rem;
+}
+.cover-blank-text.is-longest {
+  font-size: 3rem;
 }
 .cover-spark {
   position: absolute;
@@ -3005,8 +2599,7 @@ html.screen-mode body {
 .members-label {
   font-family: var(--font-ui);
   font-weight: 800;
-  font-size: 0.85rem;
-  letter-spacing: var(--tracking-label);
+  font-size: 1.1rem;
   color: var(--ink-500);
 }
 
@@ -3078,7 +2671,8 @@ html.screen-mode body {
   font-weight: 400;
 }
 .stage-hero .display {
-  font-size: 11rem;
+  /* 4:3 的螢幕比較窄，字不超過左右邊界 */
+  font-size: min(11rem, 10.4vw);
   line-height: 0.95;
   color: var(--tnda-white);
 }
@@ -3159,6 +2753,7 @@ html.screen-mode body {
   color: rgba(255, 255, 255, 0.72);
 }
 .podium-award {
+  margin: 0;
   font-family: var(--font-cjk);
   font-weight: 900;
   font-size: 4rem;
@@ -3213,6 +2808,7 @@ html.screen-mode body {
   text-align: center;
 }
 .drumroll-kicker {
+  margin: 0;
   font-family: var(--font-cjk);
   font-weight: 900;
   font-size: 3.4rem;
@@ -3298,8 +2894,8 @@ html.screen-mode body {
   color: var(--tnda-orange);
 }
 .stage-note {
-  font-size: 1.3rem;
-  color: rgba(255, 255, 255, 0.6);
+  font-size: 1.7rem;
+  color: rgba(255, 255, 255, 0.78);
 }
 
 /* 結束 */
@@ -3328,12 +2924,15 @@ html.screen-mode body {
 .recap-line {
   font-family: var(--font-cjk);
   font-weight: 700;
-  font-size: 2rem;
-  margin-top: 0.4rem;
+  font-size: 2.3rem;
+  line-height: 1.35;
+  margin-top: 0.6rem;
+  display: flex;
+  align-items: baseline;
 }
 .finale-label {
-  display: inline-block;
-  min-width: 7rem;
+  flex: none;
+  min-width: 8.6rem;
   margin-right: 1rem;
   padding: 0.15rem 0.6rem;
   background: var(--tnda-orange);
@@ -3448,7 +3047,7 @@ html.screen-mode body {
   font-style: normal;
   font-family: var(--font-cjk);
   font-weight: 700;
-  font-size: 1.3rem;
+  font-size: 1.6rem;
   color: rgba(255, 255, 255, 0.72);
 }
 .slide-foot {
@@ -3512,7 +3111,7 @@ html.screen-mode body {
 }
 .stage-step-btn {
   width: 100%;
-  min-height: 40px;
+  min-height: 44px;
   text-align: left;
   padding: 8px 10px;
   border: var(--border-thin) solid var(--ink-200);
@@ -3542,6 +3141,9 @@ html.screen-mode body {
 }
 .group-admin .cover-blank-text {
   font-size: 1.6rem;
+  /* 白字在黃、粉、綠底上看不清楚 */
+  color: var(--tnda-black);
+  text-shadow: none;
 }
 .group-admin-body {
   display: grid;
@@ -3602,7 +3204,7 @@ html.screen-mode body {
   gap: 10px;
 }
 .slide-admin-head select {
-  min-height: 36px;
+  min-height: 44px;
   border: var(--border-thin) solid var(--tnda-black);
   background: var(--tnda-white);
   font: inherit;
@@ -3665,7 +3267,8 @@ html.screen-mode body {
   border: var(--border-hair) solid rgba(255, 255, 255, 0.28);
   text-align: center;
 }
-.payout-tier.tier-1 {
+/* 橘底只給現在的時段 */
+.payout-tier.is-now {
   background: var(--tnda-orange);
   border-color: var(--tnda-orange);
   color: var(--tnda-black);
@@ -3680,9 +3283,6 @@ html.screen-mode body {
   font-size: 1.35rem;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
-}
-.payout-tier:not(.tier-1) .payout-mult {
-  color: var(--tnda-orange);
 }
 .payout-formula {
   margin: 10px 0 0;
@@ -3800,6 +3400,14 @@ html.screen-mode body {
 .payout-compact .payout-tier-sub {
   display: none;
 }
+.payout-tier-now {
+  font-size: 0.8rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.payout-screen .payout-tier-now {
+  font-size: 1.1rem;
+}
 
 /* 「現在報告中」：黑底，簡報時段整條橘色最醒目 */
 .presenting {
@@ -3906,7 +3514,9 @@ html.screen-mode body {
 }
 .presenting-fill {
   position: absolute;
-  inset: 0 auto 0 0;
+  top: 0;
+  bottom: 0;
+  left: 0;
   background: currentColor;
   opacity: 0.35;
 }
@@ -3937,73 +3547,81 @@ html.screen-mode body {
   border-color: var(--ink-700);
 }
 .presenting-screen .presenting-kicker {
-  font-size: 0.9rem;
+  font-size: 1.2rem;
 }
 .presenting-screen .presenting-group {
   font-size: 2.2rem;
   gap: 0.8rem;
 }
+/* 橘色的組在橘底上也看得到色塊 */
+.presenting-screen.stage-pitch .swatch {
+  outline: 0.15rem solid var(--tnda-black);
+}
 .presenting-screen .presenting-group small {
-  font-size: 1.2rem;
+  font-size: 1.5rem;
+  opacity: 1;
 }
 .presenting-screen .presenting-stage {
   flex-direction: row;
   align-items: baseline;
   gap: 1.4rem;
 }
+/* 現在是哪個時段、剩多久最大，倍率小一級 */
 .presenting-screen .presenting-stage-name {
-  font-size: 1.6rem;
+  font-size: 3rem;
+  line-height: 1.1;
 }
 .presenting-screen .presenting-weight {
-  font-size: 1.3rem;
+  font-size: 1.4rem;
 }
 .presenting-screen .presenting-weight strong {
-  font-size: 3rem;
-  margin-left: 0.4rem;
+  font-size: 1.7rem;
+  margin-left: 0.2rem;
 }
 .presenting-screen .presenting-left {
-  font-size: 1.3rem;
+  font-size: 1.5rem;
+  opacity: 1;
 }
+.presenting-screen .presenting-clock {
+  font-size: 3.2rem;
+  line-height: 1.1;
+}
+.presenting-screen .presenting-track {
+  gap: 0.4rem;
+}
+/* 進度條在下緣，字在上面：字不會壓在一半一半的底色上 */
 .presenting-screen .presenting-track li {
-  height: 1.8rem;
+  height: auto;
+  padding-bottom: 0.7rem;
+  background: none;
+}
+.presenting-screen .presenting-track li::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0.6rem;
+  background: var(--track-bg);
+}
+.presenting-screen .presenting-fill,
+.presenting-screen .presenting-track li.on .presenting-fill {
+  top: auto;
+  height: 0.6rem;
+  z-index: 1;
+  opacity: 1;
 }
 .presenting-screen .presenting-seg {
-  font-size: 1rem;
-  line-height: 1.8rem;
-  padding: 0 0.6rem;
+  font-size: 1.4rem;
+  line-height: 1.9rem;
+  padding: 0;
+}
+.presenting-screen .presenting-track li:not(.on) .presenting-seg {
+  font-weight: 600;
 }
 .screen-dark .presenting-screen {
   width: 100%;
   margin: 0 0 0.6rem;
-}
-
-/* 學生手機：報告中的那一組 */
-.stock-boost {
-  border-color: var(--tnda-orange);
-  box-shadow: 4px 4px 0 var(--tnda-orange);
-}
-.stock-boost-tag {
-  margin: -2px 0 10px;
-  padding: 6px 10px;
-  background: var(--tnda-orange);
-  color: var(--tnda-black);
-  font-size: 0.85rem;
-  font-weight: 700;
-}
-.stock-boost-tag strong {
-  font-family: var(--font-display);
-  font-weight: 400;
-  font-size: 1.1rem;
-  margin-left: 2px;
-}
-.stock-weighted {
-  margin-top: 8px;
-  font-size: 0.82rem;
-  color: var(--muted);
-  text-align: right;
-}
-.stock-weighted strong {
-  color: var(--ink);
 }
 
 /* 大螢幕排行：報告中的組 */
@@ -4012,14 +3630,14 @@ html.screen-mode body {
   padding: 0.15rem 0.5rem;
   background: var(--tnda-orange);
   color: var(--tnda-black);
-  font-size: 0.9rem;
+  font-size: 1.3rem;
   font-weight: 800;
   line-height: 1.2;
 }
 
 /* 管理員：報告順序 */
 .btn-sm {
-  min-height: 36px;
+  min-height: 44px;
   padding: 6px 12px;
 }
 .present-list {
@@ -4067,21 +3685,6 @@ html.screen-mode body {
     grid-column: 3;
   }
 }
-/* 手機：報告中橫條改成上下兩行，組名不被擠掉 */
-.presenting-phone {
-  grid-template-columns: minmax(0, 1fr);
-}
-.presenting-phone .presenting-stage {
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  text-align: left;
-  gap: 2px 10px;
-}
-.presenting-phone .presenting-left {
-  flex-basis: 100%;
-}
 .presenting-track li {
   min-width: 4.6em;
 }
@@ -4115,40 +3718,6 @@ html.screen-mode body {
 /* 未開盤大螢幕：組別小卡只顯示組號（7 組也能排成一行） */
 .screen-pending .group-chip .group-nick {
   display: none;
-}
-.mini-weighted {
-  display: block;
-  font-size: 0.75em;
-  color: var(--muted);
-  white-space: nowrap;
-}
-/* 個人報酬表：組名太長（例如英文單字）時換行，不撐破手機畫面 */
-.mini-table {
-  table-layout: fixed;
-}
-.mini-table th:first-child,
-.mini-table td:first-child {
-  width: 42%;
-}
-.mini-table .group-name,
-.mini-table .group-text {
-  min-width: 0;
-}
-.mini-table .group-short {
-  flex: none;
-  white-space: nowrap;
-}
-.mini-table .group-nick {
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-.mini-table .group-text {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0;
-}
-.mini-table .group-nick {
-  font-size: 0.8em;
 }
 /* 暗盤大螢幕：倍率表精簡一點，QR code 不會壓到跑馬燈 */
 .screen-dark .dark-countdown {
@@ -4215,12 +3784,6 @@ html.screen-mode body {
   text-align: center;
   gap: 1rem;
 }
-/* 個人報酬：數字和「萬」不分行；小數多時自動縮小 */
-.result-value {
-  white-space: nowrap;
-  font-size: clamp(2rem, 13vw, 3rem);
-}
-
 /* 未開盤大螢幕：組別小卡在左上；QR code 上緣對齊 PitchMarket、下緣對齊倍率表 */
 .screen-pending {
   grid-template-columns: minmax(0, 1fr) auto;
@@ -4322,7 +3885,9 @@ html.screen-mode body {
 .screen-pending .pending-kicker {
   margin-top: 1.4rem;
   margin-bottom: 0.2rem;
-  font-size: 1.4rem;
+  font-size: 2rem;
+  letter-spacing: 0.02em;
+  color: var(--tnda-black);
 }
 .screen-pending .pending-title {
   padding-bottom: 1.4rem;
@@ -4488,6 +4053,9 @@ html.screen-mode body {
   .screen-pending .pending-rules .rule-num {
     min-width: 2.8rem;
   }
+  .screen-pending .pending-info .payout-screen .payout-mult {
+    font-size: 1.9rem;
+  }
   .screen-pending .join-big {
     --pad-x: 1.4rem;
     padding-left: 1.4rem;
@@ -4503,16 +4071,54 @@ html.screen-mode body {
 .screen .presenting-kicker {
   white-space: nowrap;
 }
-/* 暗盤左欄在比 16:9 高的螢幕比較窄：「報告中」組別與時段分成上下兩行，不互相重疊 */
-@media (max-aspect-ratio: 17 / 10) {
-  .screen-dark .presenting-screen {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .screen-dark .presenting-screen .presenting-stage {
-    justify-content: flex-start;
-    align-items: baseline;
-    text-align: left;
-  }
+/* 暗盤左欄比較窄：「現在台上」的組別與時段分成上下兩行，作品名才看得到 */
+.screen-dark .presenting-screen {
+  grid-template-columns: minmax(0, 1fr);
+  text-align: left;
+}
+.screen-dark .presenting-screen .presenting-stage {
+  flex-wrap: wrap;
+  gap: 0.2rem 1.4rem;
+  justify-content: flex-start;
+  align-items: baseline;
+  text-align: left;
+}
+.presenting-screen .presenting-stage-name {
+  white-space: nowrap;
+}
+/* 示範版沒有可以分享的網址：不放 QR code，內容用整個寬度 */
+.screen-pending.no-join {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    'head'
+    'title'
+    'info';
+}
+.no-join .pending-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 2.4rem;
+}
+.screen-pending.no-join .pending-kicker {
+  margin: 0 0 0.4rem;
+}
+.screen-pending.no-join .pending-title {
+  padding-top: 0.6rem;
+}
+.no-join .payout-screen {
+  max-width: none;
+}
+.screen-pending.no-join .p1 {
+  left: 78%;
+  top: 6%;
+}
+.screen-pending.no-join .p3 {
+  left: 90%;
+  top: 16%;
+}
+.pending-left-time {
+  margin-left: 1.4rem;
+  font-variant-numeric: tabular-nums;
 }
 
 /* =====================================================================
@@ -4580,20 +4186,9 @@ html.screen-mode body {
 .admin-tab-num {
   font-size: 1.15rem;
 }
-.wake {
-  font-size: 0.8rem;
-  font-weight: 700;
-}
-.wake-on {
-  color: var(--ink-300);
-}
-.wake-off,
-.wake-unsupported {
-  color: var(--tnda-orange);
-}
 .offline-banner {
   position: sticky;
-  top: 72px;
+  top: var(--admin-head);
   z-index: 19;
   margin: -8px 0 12px;
   padding: 12px 16px;
@@ -4776,7 +4371,9 @@ html.screen-mode body {
 }
 .now-fill {
   position: absolute;
-  inset: 0 auto 0 0;
+  top: 0;
+  bottom: 0;
+  left: 0;
   background: var(--orange-100);
 }
 .now-track li.on .now-fill {
@@ -4919,6 +4516,7 @@ html.screen-mode body {
   font-size: 1.45rem;
 }
 .part-toggle {
+  min-height: 44px;
   margin-left: auto;
   border: var(--border-thin) solid var(--tnda-black);
   background: var(--tnda-white);
@@ -5040,8 +4638,8 @@ html.screen-mode body {
 /* 右側流程進度 */
 .timeline {
   position: sticky;
-  top: 88px;
-  max-height: calc(100vh - 104px);
+  top: calc(var(--admin-head) + 16px);
+  max-height: calc(100vh - var(--admin-head) - 32px);
   overflow: auto;
   border: var(--border-thin) solid var(--tnda-black);
   padding: 6px 0;
@@ -5063,6 +4661,7 @@ html.screen-mode body {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+  min-height: 44px;
   padding: 8px 14px;
   border: none;
   background: none;
@@ -5087,7 +4686,7 @@ html.screen-mode body {
   font-size: 1.05rem;
 }
 .tl-course.active .tl-course-name {
-  color: var(--tnda-orange);
+  color: var(--orange-700);
 }
 .tl-tag {
   font-size: 0.75rem;
@@ -5105,7 +4704,7 @@ html.screen-mode body {
   min-height: 34px;
   padding: 3px 14px;
   font-weight: 700;
-  color: var(--ink-500);
+  color: var(--ink-700);
 }
 .tl-item > .tl-group {
   margin: -3px -14px;
@@ -5124,6 +4723,10 @@ html.screen-mode body {
   text-align: left;
   cursor: pointer;
 }
+/* 可以換組的那一場才放大到 44px；其他場次只是看進度 */
+.tl-can .tl-group {
+  min-height: 44px;
+}
 .tl-group:hover:not(:disabled) {
   background: var(--ink-100);
 }
@@ -5132,18 +4735,30 @@ html.screen-mode body {
 }
 .tl-dot {
   flex: none;
-  width: 12px;
-  height: 12px;
-  border: var(--border-thin) solid var(--ink-300);
+  position: relative;
+  width: 16px;
+  height: 16px;
+  border: var(--border-thin) solid var(--ink-500);
   border-radius: 50%;
   background: var(--tnda-white);
 }
+/* 已完成：灰字加打勾 */
 .tl-item.done {
-  color: var(--ink-300);
+  color: var(--ink-500);
 }
 .tl-item.done .tl-dot {
-  background: var(--ink-300);
-  border-color: var(--ink-300);
+  background: var(--ink-500);
+}
+.tl-item.done .tl-dot::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 7px;
+  border: solid var(--tnda-white);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
 }
 .tl-item.next {
   color: var(--tnda-black);
@@ -5190,11 +4805,14 @@ html.screen-mode body {
   display: grid;
   place-items: center;
   padding: 24px;
+  /* 內容比畫面高時（手機橫拿、字放大）可以捲 */
+  overflow: auto;
   background: rgba(0, 0, 0, 0.55);
   animation: fade-in 120ms var(--ease-out) both;
 }
 .modal {
   width: min(560px, 100%);
+  margin: auto;
   background: var(--tnda-white);
   border: var(--border-bold) solid var(--tnda-black);
   box-shadow: var(--shadow-pop);
@@ -5256,6 +4874,7 @@ html.screen-mode body {
   grid-template-columns: 28px 30px 130px 1fr;
   align-items: center;
   gap: 8px;
+  min-height: 44px;
   padding: 6px 8px;
   color: var(--tnda-black);
   text-decoration: none;
@@ -5294,10 +4913,6 @@ html.screen-mode body {
   color: var(--orange-700);
   font-weight: 700;
 }
-.admin-tab-prep .card {
-  scroll-margin-top: 90px;
-}
-
 /* 發表順序 */
 .order-courses {
   display: grid;
@@ -5350,13 +4965,14 @@ html.screen-mode body {
 }
 .order-num {
   font-family: var(--font-display);
-  color: var(--tnda-orange);
+  color: var(--orange-700);
   min-width: 26px;
 }
 .order-name {
   font-weight: 800;
 }
 .order-nick {
+  min-width: 0;
   color: var(--ink-500);
   font-size: 0.9rem;
   overflow: hidden;
@@ -5412,10 +5028,10 @@ html.screen-mode body {
 .award-box + .award-box {
   border-left: var(--border-hair) solid var(--tnda-black);
 }
-.award-name {
+.award-box .award-name {
   font-size: 0.8rem;
   font-weight: 800;
-  color: var(--tnda-orange);
+  color: var(--orange-700);
 }
 .award-box strong {
   font-size: 1.2rem;
@@ -5428,10 +5044,6 @@ html.screen-mode body {
   .timeline {
     position: static;
     max-height: none;
-  }
-  .admin-tabs {
-    order: 3;
-    width: 100%;
   }
 }
 @media (max-height: 820px) and (min-width: 1101px) {

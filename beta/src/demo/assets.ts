@@ -1,54 +1,107 @@
-// 下載資料庫檔案，回報真的進度。檔案清單由 vite-plugin.ts 在建置時填入。
+// 下載資料庫檔案，回報真的進度；下載過的存在這台裝置，下次不用再下載。檔案清單由 vite-plugin.ts 在建置時填入。
+//   wasm：壓縮後包成合法的 .wasm（預設；發佈的地方只收認得的檔案類型，也不會再壓縮一次）
 //   raw ：原本的 .wasm／.data
-//   text：base64 存成 .txt（發佈的地方不收 .wasm、.data 時用）
-//   gzip：壓縮後再 base64 存成 .txt（下載量最小；瀏覽器要支援 DecompressionStream）
+//   text：壓縮後 base64 存成 .txt（連 .wasm 都不收時用）
 import type { PgFiles } from './boot-pg.ts';
+import { gunzip } from './inflate.ts';
+import { loadFile, saveFile } from './persist.ts';
 
 export interface DemoFile {
   /** 相對於 index.html 的路徑 */
   url: string;
-  /** 檔案本身的大小（用來算進度） */
+  /** 要下載多大（用來算進度） */
   size: number;
-  enc: 'raw' | 'text' | 'gzip';
+  /** 解開後多大 */
+  raw: number;
+  enc: 'wasm' | 'raw' | 'text';
 }
 declare const __DEMO_FILES__: Record<keyof PgFiles, DemoFile>;
 
 export interface Progress {
   loaded: number;
   total: number;
+  /** 網路停住或斷掉，正在重試 */
+  retrying: boolean;
 }
 
-async function download(file: DemoFile, onBytes: (n: number) => void): Promise<Uint8Array> {
-  let last: unknown;
-  for (let attempt = 0; attempt < 3; attempt++) {
+/** 這麼久沒有收到新資料就放棄這次連線，重新下載 */
+const STALL_MS = 12_000;
+const RETRY_WAIT_MS = [300, 1500, 4000];
+
+const running = new Set<AbortController>();
+const byUser = new WeakSet<AbortController>();
+/** 「再試一次」：中斷目前的連線，馬上重新下載 */
+export function restartDownloads() {
+  for (const c of [...running]) {
+    byUser.add(c);
+    c.abort();
+  }
+}
+
+async function fetchOnce(file: DemoFile, fresh: boolean, onBytes: (n: number) => void, ctrl: AbortController): Promise<Uint8Array> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const alive = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => ctrl.abort(), STALL_MS);
+  };
+  alive();
+  try {
+    // 檔名帶內容雜湊，瀏覽器已經有的就直接用；重試時一定重新下載
+    const res = await fetch(new URL(file.url, document.baseURI).href, { signal: ctrl.signal, cache: fresh ? 'reload' : 'force-cache' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.body) {
+      const all = new Uint8Array(await res.arrayBuffer());
+      if (all.length !== file.size) throw new Error('檔案沒有下載完');
+      onBytes(all.length);
+      return all;
+    }
+    const out = new Uint8Array(file.size);
+    const reader = res.body.getReader();
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      alive();
+      if (got + value.length > file.size) throw new Error('檔案大小不對');
+      out.set(value, got);
+      got += value.length;
+      onBytes(value.length);
+    }
+    if (got !== file.size) throw new Error('檔案沒有下載完');
+    return out;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function download(file: DemoFile, onBytes: (n: number) => void, onRetry: (on: boolean) => void): Promise<Uint8Array> {
+  for (let attempt = 0; ; attempt++) {
+    const ctrl = new AbortController();
+    running.add(ctrl);
     let got = 0;
     try {
-      const res = await fetch(new URL(file.url, document.baseURI).href);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      if (!res.body) {
-        const all = new Uint8Array(await res.arrayBuffer());
-        onBytes(all.length);
-        return all;
-      }
-      const out = new Uint8Array(file.size);
-      const reader = res.body.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (got + value.length > file.size) throw new Error('檔案大小不對');
-        out.set(value, got);
-        got += value.length;
-        onBytes(value.length);
-      }
-      if (got !== file.size) throw new Error('檔案沒有下載完');
-      return out;
+      return await fetchOnce(
+        file,
+        attempt > 0,
+        (n) => {
+          if (got === 0) onRetry(false);
+          got += n;
+          onBytes(n);
+        },
+        ctrl,
+      );
     } catch (err) {
-      last = err;
       onBytes(-got);
-      await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+      onRetry(true);
+      const stopped = ctrl.signal.aborted;
+      if (byUser.has(ctrl)) attempt = 0;
+      if (attempt >= RETRY_WAIT_MS.length) throw stopped ? new Error('下載到一半沒有回應') : err;
+      // 停住或按了「再試一次」：馬上重來；其他錯誤等一下再試
+      if (!stopped) await new Promise((r) => setTimeout(r, RETRY_WAIT_MS[attempt]));
+    } finally {
+      running.delete(ctrl);
     }
   }
-  throw last;
 }
 
 /** base64（ASCII 位元組）→ 原本的內容。分段解，避免一次產生很長的字串 */
@@ -65,31 +118,54 @@ export function fromBase64(src: Uint8Array): Uint8Array {
   return out;
 }
 
+/** 從包成 .wasm 的檔案取出內容（見 vite-plugin.ts 的 wasmBox） */
+export function unboxWasm(src: Uint8Array): Uint8Array {
+  let at = 9; // 檔頭 8 個位元組＋區段編號
+  while (src[at++] & 0x80); // 區段長度（LEB128）
+  return src.subarray(at + 1 + src[at]); // 區段名稱
+}
+
 async function decode(file: DemoFile, bytes: Uint8Array): Promise<ArrayBuffer> {
-  let out = bytes;
-  if (file.enc !== 'raw') out = fromBase64(out);
-  if (file.enc === 'gzip') {
-    const stream = new Blob([out as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return new Response(stream).arrayBuffer();
-  }
+  if (file.enc === 'raw') return bytes.buffer as ArrayBuffer;
+  const out = await gunzip(file.enc === 'text' ? fromBase64(bytes) : unboxWasm(bytes), file.raw);
+  if (out.length !== file.raw) throw new Error('解壓縮後大小不對');
   return out.buffer as ArrayBuffer;
 }
 
 export async function loadFiles(onProgress: (p: Progress) => void): Promise<PgFiles> {
   const names = Object.keys(__DEMO_FILES__) as (keyof PgFiles)[];
+  const urls = names.map((k) => __DEMO_FILES__[k].url);
   const total = names.reduce((n, k) => n + __DEMO_FILES__[k].size, 0);
+  const retrying = new Set<string>();
   let loaded = 0;
-  onProgress({ loaded, total });
+  const report = () => onProgress({ loaded, total, retrying: retrying.size > 0 });
   const parts = await Promise.all(
     names.map(async (k) => {
       const file = __DEMO_FILES__[k];
-      return decode(
+      const have = await loadFile(file.url);
+      if (have?.length === file.size) {
+        const out = await decode(file, have).catch(() => null);
+        if (out) {
+          loaded += file.size;
+          report();
+          return out;
+        }
+      }
+      report();
+      const bytes = await download(
         file,
-        await download(file, (n) => {
+        (n) => {
           loaded += n;
-          onProgress({ loaded, total });
-        }),
+          report();
+        },
+        (on) => {
+          if (on) retrying.add(k);
+          else retrying.delete(k);
+          report();
+        },
       );
+      void saveFile(file.url, bytes, urls);
+      return decode(file, bytes);
     }),
   );
   return Object.fromEntries(names.map((k, i) => [k, parts[i]])) as unknown as PgFiles;

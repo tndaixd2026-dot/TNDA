@@ -4,15 +4,14 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import { longCountdown, peerPersonDone, PEER_ITEMS, PEER_ROLE_Q, PEER_THANKS_Q, taipeiDateTime, type PeerForm } from '../../shared/score.ts';
-import type { CourseId } from '../../shared/types.ts';
+import { courseLabel, type CourseId } from '../../shared/types.ts';
 import { useConfirm } from '../ui/confirm.tsx';
 import { reducedMotion } from '../ui/motion.ts';
 import { PeerAnswers, ScaleQuestion, TextQuestion } from '../ui/peer/fields.tsx';
 import { PeerIcon } from '../ui/peer/icons.tsx';
-import { isBlank, missingCount, sameForm, type PeerApi, type PeerSlot, type PeerStore, type SaveStatus } from '../ui/peer/store.ts';
+import { isBlank, missingAfterChange, missingCount, sameForm, type PeerApi, type PeerSlot, type PeerStore, type SaveStatus } from '../ui/peer/store.ts';
 import type { PageProps } from './Home.tsx';
 
-const COURSE_NAME: Record<CourseId, string> = { wed: 'VSAI（週三）', thu: '跨域（週四）' };
 /** 最後兩題那一頁（其他頁用組員姓名） */
 const LAST = '#last';
 
@@ -95,19 +94,19 @@ export function Peer({ now, peer, onInvest }: PageProps & { peer: PeerApi; /** �
           <div class="peer-courses" role="group" aria-label="選擇課程">
             {data.courses.map((c) => (
               <button key={c.course} type="button" class={`peer-course${c.course === course ? ' on' : ''}`} aria-pressed={c.course === course} onClick={() => store.choose(c.course)}>
-                <strong>{COURSE_NAME[c.course]}</strong>
+                <strong>{courseLabel(c.course)}</strong>
                 <CourseState slot={store.slots[c.course]!} now={now} openAt={data.openAt} />
               </button>
             ))}
           </div>
         )}
         <p class="peer-what">
-          {COURSE_NAME[course]}
+          {courseLabel(course)}
           {info.counted ? '會算進學期成績 30%' : '不計分，給業師參考'}
         </p>
         <p class="peer-when">
           <GroupLine group={info.group} />
-          {!notYet && !closed && <Deadline closeAt={info.closeAt} extended={info.extended} now={now} />}
+          {!notYet && !closed && <Deadline closeAt={info.closeAt} extended={info.extended} sent={info.submittedAt !== null} now={now} />}
         </p>
       </Head>
       {body}
@@ -135,11 +134,13 @@ function GroupLine({ group }: { group: string }) {
   );
 }
 
-function Deadline({ closeAt, extended, now }: { closeAt: number; extended: boolean; now: number }) {
+function Deadline({ closeAt, extended, sent, now }: { closeAt: number; extended: boolean; sent: boolean; now: number }) {
   const left = closeAt - now;
   return (
     <span class={left < 3600_000 ? 'peer-soon' : undefined}>
-      {extended ? `你的時間延長到 ${deadlineText(closeAt)}` : `${deadlineText(closeAt)} 前都可以改`}
+      {extended ? '你的時間延長到 ' : ''}
+      {deadlineText(closeAt)}
+      {sent ? ' 前還能改' : extended ? '' : ' 截止，送出後還能改'}
       {left < 86_400_000 && <b>剩 {longCountdown(left)}</b>}
     </span>
   );
@@ -155,6 +156,8 @@ function CourseState({ slot, now, openAt }: { slot: PeerSlot; now: number; openA
   );
   if (now < openAt) return <span class="peer-course-state">還沒開放</span>;
   if (info.submittedAt !== null) {
+    const more = missingAfterChange(info);
+    if (now < info.closeAt && more > 0) return <span class="peer-course-state">組員有變，還有 {missingCount(form, info.members)} 項</span>;
     if (now < info.closeAt && slot.editing && !sameForm(form, info.submitted, info.members)) return <span class="peer-course-state">改了還沒送</span>;
     return done('已送出');
   }
@@ -244,7 +247,7 @@ function Closed({ slot, course }: { slot: PeerSlot; course: CourseId }) {
       <div class="peer-body">
         <Notice icon="check" title="已送出">
           <p>
-            {COURSE_NAME[course]}
+            {courseLabel(course)}
             {taipeiDateTime(info.submittedAt)} 送出
           </p>
           <p>互評已截止，不能再改</p>
@@ -290,13 +293,13 @@ function Done({ store, slot, course, now, onInvest }: { store: PeerStore; slot: 
           {both ? '兩堂都送出了' : '已送出'}
         </h2>
         <p>
-          {COURSE_NAME[course]}
+          {courseLabel(course)}
           {taipeiDateTime(info.submittedAt!)} 送出
         </p>
         {next && (
-          <button type="button" class="btn btn-solid btn-lg btn-block peer-go" onClick={() => store.choose(next.info.course)}>
+          <button type="button" class="btn btn-solid btn-lg btn-block peer-go" onClick={() => store.choose(next.info.course, true)}>
             <span>
-              接著填{COURSE_NAME[next.info.course]}
+              接著填{courseLabel(next.info.course)}
               <small>還有 {missingCount(next.form, next.info.members)} 項</small>
             </span>
             <PeerIcon name="arrow" size={20} />
@@ -310,7 +313,7 @@ function Done({ store, slot, course, now, onInvest }: { store: PeerStore; slot: 
         )}
       </section>
       <section class="peer-again">
-        <p>{deadlineText(info.closeAt)} 前都可以改，改完要再送出一次。沒重新送出前，以這一次送出的為準</p>
+        <p>{deadlineText(info.closeAt)} 前還能改，改完要再送出一次。沒重新送出前，以這一次送出的為準</p>
         <button type="button" class="btn btn-lg btn-outline" onClick={() => store.edit(course)}>
           <PeerIcon name="pencil" size={20} />
           修改
@@ -373,6 +376,33 @@ function useKeyboardOpen(): boolean {
   return open;
 }
 
+/** 上面固定的分頁列、下面固定的按鈕列各佔多高告訴瀏覽器：用鍵盤移動時，焦點不會被它們蓋住 */
+function useScrollRoom(bar: { current: HTMLElement | null }) {
+  useEffect(() => {
+    const root = document.documentElement;
+    const head = document.querySelector<HTMLElement>('.app-head');
+    const fixed = (el: HTMLElement) => /fixed|sticky/.test(getComputedStyle(el).position);
+    const measure = () => {
+      // 頁首往下捲時會收起一部分（top 是負的）
+      const top = head && fixed(head) ? head.offsetHeight + (parseFloat(getComputedStyle(head).top) || 0) : 0;
+      const bottom = bar.current && fixed(bar.current) ? bar.current.offsetHeight : 0;
+      root.style.scrollPaddingTop = `${top + 12}px`;
+      root.style.scrollPaddingBottom = `${bottom + 16}px`;
+    };
+    measure();
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    if (head) watch?.observe(head);
+    if (bar.current) watch?.observe(bar.current);
+    window.addEventListener('resize', measure);
+    return () => {
+      watch?.disconnect();
+      window.removeEventListener('resize', measure);
+      root.style.scrollPaddingTop = '';
+      root.style.scrollPaddingBottom = '';
+    };
+  }, []);
+}
+
 function Filling({ store, slot, course }: { store: PeerStore; slot: PeerSlot; course: CourseId }) {
   const { info, form } = slot;
   const { members } = info;
@@ -380,7 +410,9 @@ function Filling({ store, slot, course }: { store: PeerStore; slot: PeerSlot; co
   const [error, setError] = useState<string | null>(null);
   /** 按過「還有 N 項」：把沒填的標出來 */
   const [mark, setMark] = useState(false);
-  const target = useRef<string | null>(null);
+  // 按「開始填」「修改」「接著填」進來的：焦點移到標題；重新整理、切課程的不用
+  const target = useRef<string | null>(store.focusForm ? 'peer-title' : null);
+  store.focusForm = false;
   const [jump, setJump] = useState(0);
   const typing = useKeyboardOpen();
   // 鍵盤打開後，正在打的框框如果被蓋住就捲上來
@@ -395,6 +427,8 @@ function Filling({ store, slot, course }: { store: PeerStore; slot: PeerSlot; co
     }, 250);
     return () => clearTimeout(timer);
   }, [typing]);
+  const bar = useRef<HTMLDivElement>(null);
+  useScrollRoom(bar);
   const status = store.status(course);
   // 恢復連線、補存好了：「沒有網路，還沒送出」就不用再顯示
   useEffect(() => {
@@ -418,6 +452,8 @@ function Filling({ store, slot, course }: { store: PeerStore; slot: PeerSlot; co
   const at = pages.indexOf(page);
   const next = [...pages.slice(at + 1), ...pages.slice(0, at)].find((p) => !pageDone(p)) ?? null;
   const resend = info.submittedAt !== null;
+  /** 送出之後組員換了，新組員還沒填 */
+  const changed = missingAfterChange(info) > 0;
 
   function go(p: string, focusId?: string) {
     target.current = focusId ?? 'peer-title';
@@ -473,7 +509,15 @@ function Filling({ store, slot, course }: { store: PeerStore; slot: PeerSlot; co
 
   return (
     <div class={`peer-body peer-filling${typing ? ' peer-typing' : ''}`}>
-      {resend && (
+      {changed && (
+        <section class="peer-editing">
+          <p>
+            <strong>組員有變</strong>
+            新組員還沒填，填完要再送出一次。之前填的都還在
+          </p>
+        </section>
+      )}
+      {resend && !changed && (
         <section class="peer-editing">
           <p>
             <strong>修改中</strong>
@@ -559,7 +603,7 @@ function Filling({ store, slot, course }: { store: PeerStore; slot: PeerSlot; co
           )}
           {next && (
             <button type="button" class="btn btn-lg btn-outline btn-block peer-next" onClick={() => go(next)}>
-              {next === LAST ? '下一步，最後兩題' : `下一位，${pageName(next)}`}
+              {next === LAST ? '下一步，最後兩題' : members.some((m) => m.name === next && m.self) ? '回到自己' : `下一位，${pageName(next)}`}
               <PeerIcon name="arrow" size={20} />
             </button>
           )}
@@ -573,7 +617,7 @@ function Filling({ store, slot, course }: { store: PeerStore; slot: PeerSlot; co
         </section>
       </div>
 
-      <div class="peer-bar">
+      <div class="peer-bar" ref={bar}>
         {error && (
           <p class="peer-bar-error" role="alert">
             {error}

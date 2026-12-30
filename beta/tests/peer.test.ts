@@ -157,6 +157,45 @@ describe('填互評', () => {
   });
 });
 
+describe('兩台裝置同時填', () => {
+  type Saved = { draftAt?: number; conflict?: boolean; state?: PeerState } & Err;
+  const save = async (form: unknown, base: unknown) => call<Saved>('lab_peer_draft', { token: await token('甲'), course: 'wed', form, base });
+  const role = async () => courseOf(await peer('甲'), 'wed').draft?.role;
+
+  it('伺服器上有這台沒看過的內容：不存，回傳現在的樣子；看過最新的就照存', async () => {
+    const phone = await save(full({ role: '手機' }), 0);
+    expect(phone.conflict).toBeUndefined();
+    const laptop = await save(full({ role: '筆電' }), phone.draftAt);
+    expect(laptop.draftAt).toBeGreaterThan(phone.draftAt!);
+    // 手機斷線時打的舊內容，恢復連線後才送出來
+    for (const base of [phone.draftAt, 0]) {
+      const r = await save(full({ role: '手機的舊內容' }), base);
+      expect(Object.keys(r).sort()).toEqual(['conflict', 'state']);
+      expect(r.conflict).toBe(true);
+      const { now: _now, ...rest } = r.state!;
+      expect(rest).toMatchObject({ courses: (await peer('甲')).courses });
+      expect(courseOf(r.state!, 'wed')).toMatchObject({ draftAt: laptop.draftAt, draft: { role: '筆電' } });
+    }
+    // 合併之後帶著剛看到的版本再存
+    expect((await save(full({ role: '合併' }), laptop.draftAt)).conflict).toBeUndefined();
+    expect(await role()).toBe('合併');
+  });
+
+  it('另一台已經送出：也算比較新；不給 base（舊版網頁）照舊直接存', async () => {
+    const d = await save(full({ role: '草稿' }), 0);
+    const sent = courseOf(await submit('甲', full()), 'wed');
+    const r = await save(full({ role: '舊草稿' }), d.draftAt);
+    expect(r.conflict).toBe(true);
+    expect(courseOf(r.state!, 'wed')).toMatchObject({ draft: null, submitted: full(), submittedAt: sent.submittedAt });
+    expect((await save(full({ role: '送出後再改' }), sent.submittedAt)).conflict).toBeUndefined();
+    expect((await draft('甲', full({ role: '沒給 base' }))).error).toBeUndefined();
+    expect(await role()).toBe('沒給 base');
+    // 沒填過的人有衝突檢查留下的空白列，不會被當成有草稿
+    await call('lab_peer_draft', { token: await token('乙'), course: 'wed', form: 'x', base: 0 });
+    expect(await student('乙')).toMatchObject({ submittedAt: null, draftAt: null });
+  });
+});
+
 describe('互評成績', () => {
   it('組員給的平均換成 60～100，自評不算；沒送出的不算；沒人評是空的', async () => {
     await submit('甲', full()); // 乙 4,3,5；丙 2,1,3
@@ -237,7 +276,7 @@ describe('名單改組名', () => {
   };
   const rename = (from: string, to: string, course: CourseId = 'wed') =>
     PEER_ROSTER.map((r) => (r.course === course && r.group === from ? { ...r, group: to } : r));
-  type RosterResult = { ok: boolean; applied: boolean; errors: string[] };
+  type RosterResult = { ok: boolean; applied: boolean; errors: string[]; warnings: string[]; dropped: { name: string; reason: string }[] };
 
   it('分數、分數紀錄、各組資料、slogan、上台順序都跟著新組名搬', async () => {
     const t = await mentorToken();
@@ -258,6 +297,65 @@ describe('名單改組名', () => {
     expect(ov.groupInfo.wed.find((g) => g.group === NEW)?.slogan).toBe('一起呼吸');
     // 週四同名的事不受影響
     expect(ov.courses.thu.groups).toEqual([T1, T2]);
+  });
+
+  it('台上的組改名：還在台上、投它一樣有時段加權；報告過的紀錄、手動選的得獎組、已經投的錢和走勢都跟著改', async () => {
+    const NEW = '第1組：會呼吸的牆';
+    await phase('wed', 'open');
+    await invest('丁', W1, 20 * W);
+    await call('lab_admin_present', { pw: PW, course: 'wed', grp: W1 });
+    await invest('丁', W1, 30 * W); // 多投的 10 萬是簡報時段 ×1.4
+    await call('lab_admin_angel', { pw: PW, course: 'wed', groups: [W1] });
+    const before = (await state()).courses.wed;
+    const p = await call<RosterResult>('lab_admin_roster', { pw: PW, entries: rename(W1, NEW) });
+    expect([p.ok, p.dropped, p.warnings]).toEqual([true, [], []]);
+    await call('lab_admin_roster', { pw: PW, entries: rename(W1, NEW), apply: true });
+    const after = (await state()).courses.wed;
+    expect(after.presenting).toEqual({ group: NEW, startedAt: before.presenting!.startedAt });
+    expect(after.presented).toEqual({ [NEW]: before.presented[W1] });
+    expect(after.groups.map((g) => [g.id, g.total])).toEqual([[NEW, 34 * W], [W2, 0]]);
+    expect((await call<AdminOverview>('lab_admin_overview', { pw: PW })).courses.wed.angel).toEqual([NEW]);
+    const { rows } = await db.pg.query<{ totals: Record<string, number> }>(`select totals from lab.history where course = 'wed'`);
+    for (const h of rows) expect(Object.keys(h.totals).sort()).toEqual([NEW, W2].sort());
+    // 撤回再投：lot 還是接著原本的，沒有多出來
+    expect((await invest('丁', NEW, 20 * W)).courses.wed).toMatchObject({ alloc: { [NEW]: 20 * W }, weighted: { [NEW]: 20 * W } });
+    expect((await invest('丁', NEW, 30 * W)).courses.wed?.weighted).toEqual({ [NEW]: 34 * W });
+  });
+
+  it('台上的組整組不見（沒有對應的新組名）：停止計時，不會留著一個不存在的組', async () => {
+    await call('lab_admin_present', { pw: PW, course: 'wed', grp: W1 });
+    await call('lab_admin_angel', { pw: PW, course: 'wed', groups: [W2, W1] });
+    const split = PEER_ROSTER.map((r) => (r.course !== 'wed' || r.group !== W1 ? r : { ...r, group: `新${r.name}` }));
+    expect((await call<RosterResult>('lab_admin_roster', { pw: PW, entries: split, apply: true })).applied).toBe(true);
+    expect((await state()).courses.wed.presenting).toBeNull();
+    expect((await call<AdminOverview>('lab_admin_overview', { pw: PW })).courses.wed.angel).toEqual([W2]);
+  });
+
+  it('兩組併成一組：上台順序只留前面那個位置，之後照樣能存；投資相加；兩組都有分數會先提醒', async () => {
+    const W3 = '第3組：雨';
+    const roster: RosterEntry[] = [...PEER_ROSTER, { name: '己', course: 'wed', group: W3 }, { name: '壬', course: 'wed', group: W3 }];
+    await call('lab_admin_roster', { pw: PW, entries: roster, apply: true });
+    await call('lab_admin_order', { pw: PW, course: 'wed', groups: [W3, W1, W2] });
+    const t = await mentorToken();
+    await scoreAll(t, W2, 72);
+    await scoreAll(t, W3, 90);
+    await phase('wed', 'open');
+    await invest('甲', W2, 10 * W);
+    await invest('甲', W3, 5 * W);
+    const NEW = '第2組：合併';
+    const merged = roster.map((r) => (r.course === 'wed' && r.group !== W1 ? { ...r, group: NEW } : r));
+    const p = await call<RosterResult>('lab_admin_roster', { pw: PW, entries: merged });
+    expect(p.warnings).toEqual([`「${W3}」和「${W2}」併成「${NEW}」，同一位業師的分數只留「${W3}」的`]);
+    expect((await call<RosterResult>('lab_admin_roster', { pw: PW, entries: merged, apply: true })).applied).toBe(true);
+    const s = await state();
+    expect(s.event.orders.wed).toEqual([NEW, W1]);
+    expect(s.courses.wed.groups.find((g) => g.id === NEW)?.total).toBe(15 * W);
+    const sc = await call<AdminScoring>('lab_admin_scoring', { pw: PW });
+    expect(sc.courses.wed.groups.map((g) => [g.group, g.angelAvg])).toEqual([[NEW, 90], [W1, null]]);
+    expect((await call<Err>('lab_admin_order', { pw: PW, course: 'wed', groups: s.event.orders.wed })).error).toBeUndefined();
+    // 舊資料裡已經有重複的：讀的時候也只算一次
+    await db.pg.query(`update lab.course set present_order = $1 where course = 'wed'`, [JSON.stringify([W1, NEW, W1])]);
+    expect((await state()).event.orders.wed).toEqual([W1, NEW]);
   });
 
   it('改組名時少數人換組也對得到（過半數）；整組不見就擋下，預覽時就會說', async () => {
@@ -286,6 +384,128 @@ describe('名單改組名', () => {
     expect((await preview()).ok).toBe(false);
     await call('lab_judge_save', { token: t, course: 'wed', grp: W1, item: 'visual', value: null });
     expect((await preview()).ok).toBe(true);
+  });
+});
+
+describe('名單改學生姓名', () => {
+  type RosterResult = { ok: boolean; applied: boolean; errors: string[]; warnings: string[]; entries: RosterEntry[]; dropped: { name: string; reason: string }[] };
+  const imp = (entries: { name: string; course: string; group: string }[], apply = false) => call<RosterResult>('lab_admin_roster', { pw: PW, entries, apply });
+  /** 把一個人的名字（可以是「舊→新」）換掉 */
+  const as = (old: string, text: string, course?: CourseId) => PEER_ROSTER.map((r) => (r.name === old && (!course || r.course === course) ? { ...r, name: text } : r));
+
+  it('直接改：預覽提醒他已經有互評，並教怎麼一起搬；沒有資料的人不囉嗦', async () => {
+    await submit('甲', full());
+    await call('lab_admin_grades_save', { pw: PW, course: 'wed', entries: [{ name: '乙', homework: 88 }], apply: true });
+    expect((await imp(as('乙', '乙改'))).warnings).toEqual([
+      '「乙」已經有互評、個人成績，改名後對不上。和「乙改」是同一個人的話，姓名寫成「乙→乙改」再匯入，資料會一起搬過去',
+    ]);
+    // 甲修兩堂課、兩堂的資料不一樣：同一個人只提醒一次
+    await call('lab_admin_grades_save', { pw: PW, course: 'thu', entries: [{ name: '甲', personal: 70 }], apply: true });
+    expect((await imp(as('甲', '甲改'))).warnings).toEqual([
+      '「甲」已經有互評、個人成績，改名後對不上。和「甲改」是同一個人的話，姓名寫成「甲→甲改」再匯入，資料會一起搬過去',
+    ]);
+    // 丁沒有互評，但有密碼
+    expect((await imp(as('丁', '丁改'))).warnings).toEqual(['「丁」換成了「丁改」。是同一個人的話，姓名寫成「丁→丁改」再匯入，密碼才會一起搬過去']);
+    // 兩個人同時換：不猜是誰改名，只說誰的資料不會採計
+    const two = await imp(as('乙', '新一').map((r) => (r.name === '丙' ? { ...r, name: '新二' } : r)));
+    expect(two.warnings).toEqual([
+      'VSAI（週三）的新名單沒有「丙」，他的互評不會採計',
+      'VSAI（週三）的新名單沒有「乙」，他的互評、個人成績不會採計',
+    ]);
+    // 同一組少一個人（退選）
+    expect((await imp(PEER_ROSTER.filter((r) => r.name !== '乙'))).warnings).toEqual(['VSAI（週三）的新名單沒有「乙」，他的互評、個人成績不會採計']);
+    // 換組
+    expect((await imp(PEER_ROSTER.map((r) => (r.name === '甲' && r.course === 'wed' ? { ...r, group: W2 } : r)))).warnings).toEqual([
+      `「甲」換到「${W2}」，之前送出的互評要重填`,
+    ]);
+    expect((await imp(PEER_ROSTER)).warnings).toEqual([]);
+  });
+
+  it('寫成「舊→新」：密碼、登入、互評、草稿、成績、投資都跟著搬，兩堂課一起', async () => {
+    await submit('甲', full());
+    await submit('丙', { scores: { 甲: [5, 5, 5], 乙: [5, 4, 4], 丙: [5, 5, 5] }, notes: { 甲: 'x', 乙: 'y' }, role: 'r', thanks: 't' });
+    await draft('乙', { scores: { 甲: [3, 4, null] }, notes: { 甲: '乙寫到一半' } });
+    await draft('庚', { scores: { 甲: [1, 2, 3], 庚: [4, 4, 4] }, notes: { 甲: '庚寫給甲' } }, 'thu');
+    await call('lab_admin_peer_adjust', { pw: PW, course: 'wed', name: '甲', score: 77, reason: '補交' });
+    await call('lab_admin_grades_save', { pw: PW, course: 'thu', entries: [{ name: '甲', personal: 66 }], apply: true });
+    await call('lab_admin_attendance', { pw: PW, entries: [{ course: 'wed', name: '甲', week: 2, status: '參' }], apply: true });
+    await phase('wed', 'open');
+    await invest('甲', W2, 30 * W);
+    const old = await token('甲');
+    // 本人先用正確的名字以來賓身分登入過，還投了錢
+    const g = await call<{ token: string }>('lab_login', { name: '甲乙', password: 'TNDA' });
+    await call('lab_invest', { token: g.token, course: 'wed', grp: W2, amount: 99 * W });
+
+    const list = as('甲', '甲 → 甲乙');
+    const p = await imp(list);
+    expect(p).toMatchObject({ ok: true, applied: false, errors: [], warnings: [], dropped: [] });
+    expect(p.entries.filter((e) => e.name === '甲乙')).toHaveLength(2);
+    expect((await call<{ name: string }>('lab_me', { token: old })).name).toBe('甲'); // 預覽不會改資料
+    expect((await imp(list, true)).applied).toBe(true);
+
+    const me = await call<{ name: string; role: string; courses: Record<string, { alloc: unknown }> }>('lab_me', { token: old });
+    expect(me).toMatchObject({ name: '甲乙', role: 'student', courses: { wed: { alloc: { [W2]: 30 * W } }, thu: { alloc: {} } } });
+    expect((await call<Err>('lab_me', { token: g.token })).error).toBe('bad_session');
+    expect((await call<Err>('lab_login', { name: '甲乙', password: '0101' })).error).toBeUndefined();
+    expect((await call<Err>('lab_login', { name: '甲', password: '0101' })).error).toBe('not_in_roster');
+    expect((await state()).courses.wed.groups.find((x) => x.id === W2)?.total).toBe(30 * W);
+
+    const named = (f: PeerForm): PeerForm => JSON.parse(JSON.stringify(f).replace(/"甲":/g, '"甲乙":')) as PeerForm;
+    const mine = await call<PeerState>('lab_peer', { token: old });
+    expect(courseOf(mine, 'wed').submitted).toEqual(named(full()));
+    expect(await student('甲乙')).toMatchObject({ raters: 1, self: [5, 5, 5], score: 100, adjusted: 77 });
+    expect((await student('乙')).raters).toBe(2);
+    expect(courseOf(await peer('乙'), 'wed').draft).toMatchObject({ scores: { 甲乙: [3, 4, null] }, notes: { 甲乙: '乙寫到一半' } });
+    expect(courseOf(await peer('庚'), 'thu').draft).toMatchObject({ scores: { 甲乙: [1, 2, 3], 庚: [4, 4, 4] }, notes: { 甲乙: '庚寫給甲' } });
+    const x = await call<ExportData>('lab_admin_export', { pw: PW });
+    expect(x.extra.thu['甲乙'].personal).toBe(66);
+    const board = await call<{ rows: { name: string; attended: number }[] }>('lab_intro_board');
+    expect(board.rows.find((r) => r.name === '甲乙')?.attended).toBe(1);
+    // 舊名字在任何一張表都不剩
+    const { rows } = await db.pg.query<{ t: string; c: string }>(`select c.table_name as t, c.column_name as c from information_schema.columns c
+      where c.table_schema = 'lab' and c.column_name in ('name_key', 'rater', 'target')`);
+    expect(rows.length).toBeGreaterThan(12);
+    for (const { t, c } of rows) expect([t, (await db.pg.query(`select 1 from lab.${t} where ${c} = '甲'`)).rows]).toEqual([t, []]);
+  });
+
+  it('只匯入一堂、只寫一次也可以：另一堂的名單一起改；半形箭頭也認得', async () => {
+    const wedOnly = as('甲', '甲->甲乙').filter((r) => r.course === 'wed');
+    expect((await imp(wedOnly, true)).applied).toBe(true);
+    expect((await call<AdminOverview>('lab_admin_overview', { pw: PW })).roster.filter((r) => r.name === '甲乙').map((r) => r.course)).toEqual(['wed', 'thu']);
+    expect((await imp(as('甲', '甲乙'))).warnings).toEqual([]);
+  });
+
+  it('寫錯會擋下：名單沒有舊名字、新名字已經有人用、另一堂還是舊名字、有一場已經封盤', async () => {
+    const errorsOf = async (list: { name: string; course: string; group: string }[]) => {
+      const r = await imp(list, true);
+      expect(r).toMatchObject({ ok: false, applied: false });
+      return r.errors;
+    };
+    expect(await errorsOf(as('乙', '乙乙→乙改'))).toEqual(['第 2 筆：現在的名單沒有「乙乙」，不能改名成「乙改」']);
+    expect(await errorsOf(as('乙', '乙→丁'))).toContain('第 2 筆：現在的名單已經有「丁」，不能把「乙」改成同一個名字');
+    expect(await errorsOf(as('甲', '甲→甲乙', 'wed'))).toEqual(['「甲」在跨域（週四）還是舊名字，兩堂都要改成「甲乙」']);
+    expect(await errorsOf(as('乙', '乙→'))).toEqual(['第 2 筆：姓名是空的']);
+    const twice = as('甲', '甲→甲一', 'wed').map((r) => (r.name === '甲' ? { ...r, name: '甲→甲二' } : r));
+    expect(await errorsOf(twice)).toEqual(['第 6 筆：「甲」改名的寫法前後不一樣']);
+    // 只差大小寫、空白：不算改名
+    expect((await imp(as('乙', '乙→ 乙 '))).errors).toEqual([]);
+    await phase('thu', 'open');
+    await phase('thu', 'close');
+    expect(await errorsOf(as('甲', '甲→甲乙').filter((r) => r.course === 'wed'))).toEqual(['第 1 筆：「甲」有一場已經封盤，結果已凍結，不能改名']);
+  });
+
+  it('和業師同名：評過分的擋下，還沒評分的先提醒', async () => {
+    const t = await mentorToken(); // 業師「陳」
+    const list = [...PEER_ROSTER, { name: '陳', course: 'wed', group: W1 }];
+    const p = await imp(list);
+    expect([p.ok, p.warnings]).toEqual([true, ['「陳」是業師，匯入後會變成學生，不能再評分，也要重新設定密碼']]);
+    await call('lab_judge_save', { token: t, course: 'wed', grp: W1, item: 'visual', value: 80 });
+    for (const apply of [false, true]) {
+      const bad = await imp(list, apply);
+      expect(bad).toMatchObject({ ok: false, applied: false });
+      expect(bad.errors).toEqual(['「陳」是業師，已經評過分，不能放進學生名單。剛好同名的話，請把學生的名字寫得不一樣']);
+    }
+    expect((await call<AdminScoring>('lab_admin_scoring', { pw: PW })).judges).toHaveLength(1);
   });
 });
 

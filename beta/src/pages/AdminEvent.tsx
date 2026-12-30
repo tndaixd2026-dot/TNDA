@@ -1,6 +1,6 @@
 // 管理員：天使投資獎（結算輸出）、各組作品、帳號、總結投影片（事前準備）
 import { render, type ComponentChildren } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import { COURSE_IDS, courseLabel, type AdminOverview, type AdminSlide, type CourseId, type Role } from '../../shared/types.ts';
 import { rpc } from '../api.ts';
@@ -8,12 +8,13 @@ import { Card, Eyebrow, pad2 } from '../ui/common.tsx';
 import { useConfirm } from '../ui/confirm.tsx';
 import { imageToDataUrl } from '../ui/image.ts';
 import { Cover } from '../ui/Showcase.tsx';
+import { PrepTitle } from './AdminPrep.tsx';
 
 type Act = (fn: string, args: Record<string, unknown>, done?: string) => Promise<boolean>;
 type Notify = (text: string, tone?: 'info' | 'error') => void;
 
 /** 把確認框放到整頁最上層：放在卡片裡會被卡片的進場動畫綁住，位置跑掉 */
-function OnTop({ children }: { children: ComponentChildren }) {
+export function OnTop({ children }: { children: ComponentChildren }) {
   const host = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const el = document.createElement('div');
@@ -76,20 +77,18 @@ export function AngelCard({ ov, act, busy }: { ov: AdminOverview; act: Act; busy
   );
 }
 
-// ---------- 各組作品：封面與 slogan ----------
+// ---------- 各組作品：封面與一句話介紹（slogan） ----------
 
 export function GroupsCard({ ov, act, busy, notify }: { ov: AdminOverview; act: Act; busy: boolean; notify: Notify }) {
   const [course, setCourse] = useState<CourseId>(ov.active);
   const list = ov.groupInfo[course];
   return (
     <Card id="prep-groups" class="xt">
-      <h2 class="card-title">
-        <Eyebrow>04 · 各組作品</Eyebrow>
-      </h2>
+      <PrepTitle id="prep-groups" />
       <p class="muted">暗盤輪播、頒獎時顯示。照片建議 16:9</p>
-      <div class="btn-row">
+      <div class="xt-seg" role="group" aria-label="課堂">
         {COURSE_IDS.map((c) => (
-          <button key={c} class={`seg${c === course ? ' seg-on' : ''}`} onClick={() => setCourse(c)}>
+          <button key={c} type="button" class={`seg${c === course ? ' seg-on' : ''}`} aria-pressed={c === course} onClick={() => setCourse(c)}>
             {courseLabel(c)}
           </button>
         ))}
@@ -123,6 +122,7 @@ function GroupRow({
   const confirm = useConfirm();
   useEffect(() => setSlogan(info.slogan), [info.slogan]);
   const { short, nick } = splitGroupLabel(info.group);
+  const id = useId();
 
   async function upload(e: Event) {
     const input = e.target as HTMLInputElement;
@@ -131,7 +131,7 @@ function GroupRow({
     if (!file) return;
     try {
       const cover = await imageToDataUrl(file);
-      await act('lab_admin_group', { course, grp: info.group, cover }, `${short} 封面已更新`);
+      await act('lab_admin_group', { course, grp: info.group, cover }, `${short}的封面已更新`);
     } catch (err) {
       notify((err as Error).message, 'error');
     }
@@ -152,20 +152,22 @@ function GroupRow({
         <div class="group-admin-name">
           <strong>{short}</strong> {nick && <span class="muted">{nick}</span>}
         </div>
-        <label class="field-label">題目／slogan</label>
+        <label class="field-label" for={id}>
+          <span class="ads-sr">{short}的</span>一句話介紹
+        </label>
         <div class="amount-editor-row">
-          <input class="text-input" value={slogan} maxLength={200} placeholder="讓每一次觸碰都被看見" onInput={(e) => setSlogan((e.target as HTMLInputElement).value)} />
-          <button class="btn btn-primary" disabled={busy || slogan === info.slogan} onClick={() => act('lab_admin_group', { course, grp: info.group, slogan }, `${short} slogan 已儲存`)}>
+          <input id={id} class="text-input" value={slogan} maxLength={200} placeholder="讓每一次觸碰都被看見" onInput={(e) => setSlogan((e.target as HTMLInputElement).value)} />
+          <button class="btn btn-primary" disabled={busy || slogan === info.slogan} onClick={() => act('lab_admin_group', { course, grp: info.group, slogan }, `${short}的介紹已儲存`)}>
             儲存
           </button>
         </div>
         <div class="btn-row">
           <label class="btn file-btn">
             {info.coverVer === null ? '上傳封面照片' : '更換封面照片'}
-            <input type="file" accept="image/*" onChange={upload} />
+            <input type="file" accept="image/*" aria-label={`${info.coverVer === null ? '上傳封面照片' : '更換封面照片'}：${short}`} onChange={upload} />
           </label>
           {info.coverVer !== null && (
-            <button class="btn btn-danger" disabled={busy} onClick={() => void removeCover()}>
+            <button type="button" class="btn btn-danger" disabled={busy} aria-label={`刪除封面：${short}`} onClick={() => void removeCover()}>
               刪除封面
             </button>
           )}
@@ -262,11 +264,11 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
         />
       ) : (
         <span class="account-tools">
-          <button type="button" class="link-btn" disabled={busy} aria-label={`改「${a.name}」的密碼`} onClick={() => setEditing(a.name)}>
+          <button type="button" class="link-btn" disabled={busy} aria-label={`${a.hasPassword ? '改密碼' : '設定密碼'}：${a.name}`} onClick={() => setEditing(a.name)}>
             {a.hasPassword ? '改密碼' : '設定密碼'}
           </button>
           {a.role === 'guest' && (
-            <button type="button" class="link-btn" disabled={busy} aria-label={`刪除「${a.name}」`} onClick={() => void remove(a.name)}>
+            <button type="button" class="link-btn" disabled={busy} aria-label={`刪除：${a.name}`} onClick={() => void remove(a.name)}>
               刪除
             </button>
           )}
@@ -277,12 +279,10 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
 
   return (
     <Card id="prep-accounts" class="xt">
-      <h2 class="card-title">
-        <Eyebrow>02 · 學生密碼與來賓</Eyebrow>
-      </h2>
+      <PrepTitle id="prep-accounts" note="與來賓" />
       <p class="muted">學生用姓名和生日四碼登入，來賓自己打名字和 TNDA 就能進來。連續錯 5 次會鎖 1 分鐘</p>
       <p class="muted">
-        業師不在這裡，到<a href="#prep-judges">業師名單</a>新增和改密碼，每人一組
+        業師不在這裡，到<a class="adm-inline-link" href="#prep-judges">業師名單</a>新增和改密碼，每人一組
       </p>
       <div class="stat-row">
         <div class="stat">
@@ -437,29 +437,29 @@ export function SlidesCard({ ov, act, busy, notify }: { ov: AdminOverview; act: 
 
   return (
     <Card id="prep-slides" class="xt">
-      <h2 class="card-title">
-        <Eyebrow>06 · 業師總結投影片</Eyebrow>
-      </h2>
+      <PrepTitle id="prep-slides" />
       <p class="muted">頒獎後按「業師總結」播放；數字回顧自動帶入</p>
       <ol class="slide-admin-list">
         {draft.map((s, i) => (
           <li key={s.key} class="slide-admin">
             <div class="slide-admin-head">
               <span class="rule-num">{pad2(i + 1)}</span>
-              <select value={s.kind} onChange={(e) => update(i, { kind: (e.target as HTMLSelectElement).value as AdminSlide['kind'] })}>
+              <select value={s.kind} aria-label={`第 ${i + 1} 頁的種類`} onChange={(e) => update(i, { kind: (e.target as HTMLSelectElement).value as AdminSlide['kind'] })}>
                 <option value="title">標題頁</option>
                 <option value="text">內容頁</option>
                 <option value="recap">數字回顧（自動）</option>
               </select>
               <span class="slide-admin-tools">
-                <button class="link-btn" onClick={() => move(i, -1)} disabled={i === 0}>
+                <button type="button" class="link-btn" aria-label={`上移：第 ${i + 1} 頁`} onClick={() => move(i, -1)} disabled={i === 0}>
                   上移
                 </button>
-                <button class="link-btn" onClick={() => move(i, 1)} disabled={i === draft.length - 1}>
+                <button type="button" class="link-btn" aria-label={`下移：第 ${i + 1} 頁`} onClick={() => move(i, 1)} disabled={i === draft.length - 1}>
                   下移
                 </button>
                 <button
+                  type="button"
                   class="link-btn"
+                  aria-label={`刪除：第 ${i + 1} 頁`}
                   onClick={() => {
                     setDraft((d) => d.filter((_, j) => j !== i));
                     setDirty(true);
@@ -469,16 +469,16 @@ export function SlidesCard({ ov, act, busy, notify }: { ov: AdminOverview; act: 
                 </button>
               </span>
             </div>
-            <input class="text-input" value={s.title} placeholder="標題" maxLength={200} onInput={(e) => update(i, { title: (e.target as HTMLInputElement).value })} />
-            <input class="text-input" value={s.subtitle} placeholder="副標（業師姓名、公司）" maxLength={300} onInput={(e) => update(i, { subtitle: (e.target as HTMLInputElement).value })} />
+            <input class="text-input" value={s.title} placeholder="標題" aria-label={`第 ${i + 1} 頁的標題`} maxLength={200} onInput={(e) => update(i, { title: (e.target as HTMLInputElement).value })} />
+            <input class="text-input" value={s.subtitle} placeholder="副標（業師姓名、公司）" aria-label={`第 ${i + 1} 頁的副標`} maxLength={300} onInput={(e) => update(i, { subtitle: (e.target as HTMLInputElement).value })} />
             {s.kind !== 'recap' && (
-              <textarea class="text-area" rows={4} value={s.body} placeholder="內文，一行一點" maxLength={3000} onInput={(e) => update(i, { body: (e.target as HTMLTextAreaElement).value })} />
+              <textarea class="text-area" rows={4} value={s.body} placeholder="內文，一行一點" aria-label={`第 ${i + 1} 頁的內文`} maxLength={3000} onInput={(e) => update(i, { body: (e.target as HTMLTextAreaElement).value })} />
             )}
             {s.kind === 'text' && (
               <div class="btn-row">
                 <label class="btn file-btn">
                   {s.preview || (s.imageVer !== null && s.imageVer !== undefined && s.image !== null) ? '更換圖片' : '加入圖片'}
-                  <input type="file" accept="image/*" onChange={(e) => pickImage(i, e)} />
+                  <input type="file" accept="image/*" aria-label={`第 ${i + 1} 頁的圖片`} onChange={(e) => pickImage(i, e)} />
                 </label>
                 {(s.preview || (s.imageVer != null && s.image !== null)) && (
                   <button class="btn btn-danger" onClick={() => update(i, { image: null, preview: null })}>

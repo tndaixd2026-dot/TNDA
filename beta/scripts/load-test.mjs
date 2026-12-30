@@ -156,7 +156,13 @@ async function investOnce(p) {
   }
 }
 
-/** 業師按一個分數；同一位業師一次送一筆（和 src/save-queue.ts 一樣），連不上就重送同一筆 */
+/** 業師頁每 10 秒重抓一次：分數，和這是第幾輪評分（彩排或正式） */
+async function judgeOnce(p) {
+  const s = await call(p.ip, 'lab_judge', { token: p.token });
+  if (!s.error) p.round = s.round;
+}
+
+/** 業師按一個分數；同一位業師一次送一筆（和 src/save-queue.ts 一樣），連不上就重送同一筆（帶著原本按下去的時間） */
 async function scoreOnce(p) {
   if (p.scoring) return;
   p.scoring = true;
@@ -164,12 +170,14 @@ async function scoreOnce(p) {
     const grp = pick(p.order);
     const item = pick(['creative', 'visual', 'experience']);
     const value = Math.random() < 0.03 ? null : pick([95, 85, 75, 65, 50, rnd(101)]);
-    const args = { token: p.token, course: 'wed', grp, item, value };
+    const args = { token: p.token, course: 'wed', grp, item, value, at: Date.now() + p.skew, round: p.round };
     for (let i = 0; i < 5; i++) {
       try {
         const r = await call(p.ip, 'lab_judge_save', args);
         if (r.error === 'locked') p.locked++;
         else if (r.error) p.problems.push(`存分數被擋：${r.message}`);
+        // 每一格都是同一台裝置照順序按的，不會比資料庫的舊
+        else if (r.stale) p.problems.push(`存分數被當成舊的：${grp} ${item}`);
         else {
           p.saves++;
           p.last.set(`${grp}|${item}`, value);
@@ -198,15 +206,47 @@ function peerForm(p, c, done) {
 }
 async function draftOnce(p) {
   const c = pick(p.peer);
-  const r = await call(p.ip, 'lab_peer_draft', { token: p.token, course: c.course, form: peerForm(p, c, false) });
-  if (r.error) p.problems.push(`存草稿被擋：${r.message}`);
+  if (c.sending) return;
+  c.sending = true;
+  try {
+    const r = await call(p.ip, 'lab_peer_draft', { token: p.token, course: c.course, form: peerForm(p, c, false), base: c.base });
+    if (r.error) p.problems.push(`存草稿被擋：${r.message}`);
+    // 每人只有一台裝置，不會有衝突；連線中斷過的例外（不知道上一筆有沒有進去），改用伺服器的樣子
+    else if (r.conflict) {
+      if (!c.unsure) p.problems.push('只有一台裝置，草稿卻說有衝突');
+      seen(c, r.state);
+    } else c.base = r.draftAt;
+    c.unsure = false;
+  } catch (err) {
+    c.unsure = true;
+    throw err;
+  } finally {
+    c.sending = false;
+  }
+}
+/** 記下這台看過的最新版本（草稿或送出的時間），下次存草稿時當成 base */
+function seen(c, state) {
+  const s = state.courses.find((x) => x.course === c.course);
+  c.base = Math.max(s.draftAt ?? 0, s.submittedAt ?? 0);
 }
 async function submitOnce(p) {
   const c = p.peer[0];
-  const form = peerForm(p, c, true);
-  const r = await call(p.ip, 'lab_peer_submit', { token: p.token, course: c.course, form });
-  if (r.error) p.problems.push(`送出互評被擋：${r.message}`);
-  else p.submitted = { course: c.course, form };
+  while (c.sending) await sleep(5); // 和網頁一樣：草稿還在路上就等它回來再送
+  c.sending = true;
+  try {
+    const form = peerForm(p, c, true);
+    const r = await call(p.ip, 'lab_peer_submit', { token: p.token, course: c.course, form });
+    if (r.error) p.problems.push(`送出互評被擋：${r.message}`);
+    else {
+      p.submitted = { course: c.course, form };
+      seen(c, r);
+    }
+  } catch (err) {
+    c.unsure = true;
+    throw err;
+  } finally {
+    c.sending = false;
+  }
 }
 
 // ---------- 開始 ----------
@@ -250,7 +290,9 @@ const person = (role, name, password) => {
   n++;
   return {
     role, name, password, ip: `10.${1 + (n >> 8)}.${n & 255}.7`, token: null, pub: null, problems: [], course: 'wed', alloc: {}, invests: 0, unsure: false,
-    groups: [], order, last: new Map(), saves: 0, locked: 0, peer: [], submitted: null,
+    groups: [], order, last: new Map(), saves: 0, locked: 0, peer: [], submitted: null, round: 0,
+    // 每台裝置的時鐘都差一點（網頁會先和伺服器對時，剩下不到半秒）
+    skew: rnd(400) - 200,
   };
 };
 const people = [
@@ -269,7 +311,9 @@ await chunk(people, 10, async (p) => {
   if (p.role === 'student') {
     const s = await call(p.ip, 'lab_peer', { token: p.token });
     p.peer = s.courses;
+    for (const c of p.peer) seen(c, s);
   }
+  if (p.role === 'mentor') await judgeOnce(p);
 });
 const students = people.filter((p) => p.role === 'student');
 const judges = people.filter((p) => p.role === 'mentor');
@@ -284,7 +328,7 @@ for (const p of people) {
   if (p.role === 'mentor') {
     loops.push(
       every(() => between(1000, 2000), () => scoreOnce(p)),
-      every(10_000, () => call(p.ip, 'lab_judge', { token: p.token })),
+      every(10_000, () => judgeOnce(p)),
       every(() => between(8000, 20_000), () => call(p.ip, 'lab_judge_group', { token: p.token, course: 'wed', grp: pick(order) })),
       every(() => between(10_000, 20_000), () => investOnce(p)),
     );
@@ -385,6 +429,13 @@ await chunk(senders, 10, async (p) => {
   if (!s || s.role !== role || s.thanks !== thanks || !same(s.scores, scores) || !same(s.notes, notes)) wrongPeer.push(`${p.name} 的互評和送出的不同`);
 });
 check(`送出的互評都完整存進去了（${senders.length} 人）`, wrongPeer);
+// 大家按登出：這台的登入馬上失效
+const still = [];
+await chunk(people, 10, async (p) => {
+  await must('lab_logout', { token: p.token }, p.ip);
+  if ((await call(p.ip, 'lab_me', { token: p.token })).error !== 'bad_session') still.push(`${p.name} 登出後還能用`);
+});
+check(`登出後憑證馬上失效（${people.length} 人）`, still);
 const failed = [...stats.values()].filter((s) => s.failed > 0);
 check('沒有伺服器錯誤、逾時、斷線', failed.flatMap((s) => [...s.details].map(([d, k]) => `${s.fn}（${s.stage}）${k} 次：${d}`)));
 
