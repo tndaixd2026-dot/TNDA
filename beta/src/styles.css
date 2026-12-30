@@ -268,7 +268,7 @@ small {
 .btn-primary {
   background: var(--tnda-orange);
   border-color: var(--tnda-orange);
-  color: var(--tnda-white);
+  color: var(--tnda-black); /* 白字在橘底只有 3.3:1，黑字 6:1 */
 }
 .btn-accent:hover:not(:disabled),
 .btn-primary:hover:not(:disabled) {

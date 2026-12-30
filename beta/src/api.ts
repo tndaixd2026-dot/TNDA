@@ -30,6 +30,7 @@ const SLOW_RPC = new Set([
   'lab_admin_peer_raw',
   'lab_admin_material_save',
   'lab_admin_grades_save',
+  'lab_admin_test_scene',
 ]);
 const TIMEOUT_MS = 10_000;
 /** 定時查詢（0.7～2 秒一次）：卡住就早點放棄，下一次查詢會補上 */
@@ -97,7 +98,7 @@ export interface Live {
 
 /** 盤況有沒有「階段性」變化（換場、開盤、暗盤、封盤、取消封盤、重置） */
 function phaseKey(s: PublicState): string {
-  const c = (x: PublicState['courses']['wed']) => `${x.phase}:${x.darkEndsAt ?? ''}:${x.closedAt ?? ''}:${x.revealed}`;
+  const c = (x: PublicState['courses']['wed']) => `${x.phase}:${x.openedAt ?? ''}:${x.darkEndsAt ?? ''}:${x.closedAt ?? ''}:${x.revealed}`;
   return `${s.active}|${c(s.courses.wed)}|${c(s.courses.thu)}`;
 }
 

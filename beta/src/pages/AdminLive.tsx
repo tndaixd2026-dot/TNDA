@@ -700,9 +700,16 @@ function Timeline({
   const cls = (done: boolean, key: string, on = false) => `tl-item${done ? ' done' : ''}${on ? ' on' : ''}${nowKey === key ? ' next' : ''}`;
   const allRevealed = courses.length > 0 && courses.every((c) => ov.courses[c].revealed);
   const nowRef = useRef<HTMLOListElement>(null);
-  // 進度清單自動捲到「現在」那一格
+  // 進度清單自動捲到「現在」那一格。只捲清單自己：scrollIntoView 會連整頁一起捲，手機一打開就跑到最下面
   useEffect(() => {
-    nowRef.current?.querySelector('.tl-item.next, .tl-item.on')?.scrollIntoView({ block: 'nearest' });
+    const item = nowRef.current?.querySelector<HTMLElement>('.tl-item.next, .tl-item.on');
+    let box: HTMLElement | null = item?.parentElement ?? null;
+    while (box && box !== document.body && box.scrollHeight <= box.clientHeight + 1) box = box.parentElement;
+    if (!item || !box || box === document.body || !/auto|scroll/.test(getComputedStyle(box).overflowY)) return;
+    const a = item.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    if (a.top < b.top) box.scrollTop -= b.top - a.top;
+    else if (a.bottom > b.bottom) box.scrollTop += a.bottom - b.bottom;
   }, [nowKey]);
 
   return (

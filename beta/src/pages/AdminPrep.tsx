@@ -5,6 +5,7 @@ import { COURSE_IDS, courseLabel, type AdminOverview, type AttendancePreview, ty
 import { parseAttendanceCsv } from '../../shared/attendance.ts';
 import { rpc } from '../api.ts';
 import { Card, Eyebrow, pad2, seriesColor } from '../ui/common.tsx';
+import { useConfirm } from '../ui/confirm.tsx';
 import type { AdminCtx } from './AdminLive.tsx';
 
 export async function downloadBlob(blob: Blob, filename: string) {
@@ -232,8 +233,13 @@ function OrderPicker({ ctx, c }: { ctx: AdminCtx; c: CourseId }) {
 export function ResetCard({ ctx }: { ctx: AdminCtx }) {
   const { ov, busy, act, ask } = ctx;
   async function resetOne(c: CourseId) {
-    const typed = prompt(`重置${courseLabel(c)}：清除投資、走勢、結果與出席紀錄，名單與發表順序保留。\n輸入「重置」確認：`);
-    if (typed !== '重置') return;
+    const ok = await ask({
+      title: `只重置${courseLabel(c)}？`,
+      body: '清除這一場的投資、走勢、結果和出席紀錄。名單、發表順序、業師分數、學生互評都保留。',
+      ok: `重置${courseLabel(c)}`,
+      tone: 'danger',
+    });
+    if (!ok) return;
     await act('lab_admin_reset', { course: c }, `已重置${courseLabel(c)}`);
   }
   async function resetAll() {
@@ -282,6 +288,7 @@ export function RosterCard({
   const [csv, setCsv] = useState('');
   const [preview, setPreview] = useState<RosterPreview | null>(null);
   const [busy, setBusy] = useState(false);
+  const { ask, node: confirmNode } = useConfirm();
 
   async function loadFile(e: Event) {
     const input = e.target as HTMLInputElement;
@@ -316,7 +323,8 @@ export function RosterCard({
   async function apply() {
     if (!preview?.ok) return;
     const label = preview.courses.map((c) => COURSE_CSV_LABEL[c]).join('、');
-    if (!confirm(`用這份 CSV 取代${label}的名單？`)) return;
+    const ok = await ask({ title: `用這份 CSV 取代${label}的名單？`, body: '原本的名單會換成這一份。', ok: '取代名單', tone: 'danger' });
+    if (!ok) return;
     setBusy(true);
     try {
       const result = await sendRoster(true);
@@ -341,6 +349,7 @@ export function RosterCard({
 
   return (
     <Card id="prep-roster">
+      {confirmNode}
       <h2 class="card-title">
         <Eyebrow>01 · 名單 Roster</Eyebrow>
       </h2>
@@ -435,6 +444,7 @@ export function BoardCard({
   const [csv, setCsv] = useState('');
   const [preview, setPreview] = useState<AttendancePreview | null>(null);
   const [busy, setBusy] = useState(false);
+  const { ask, node: confirmNode } = useConfirm();
   const board = ov.board;
 
   async function reload() {
@@ -473,6 +483,7 @@ export function BoardCard({
 
   return (
     <Card id="prep-board">
+      {confirmNode}
       <h2 class="card-title">
         <Eyebrow>05 · 出席率看板（登入動畫）</Eyebrow>
       </h2>
@@ -536,7 +547,7 @@ export function BoardCard({
           disabled={busy || !preview?.ok}
           onClick={() =>
             run(async () => {
-              if (!confirm('用這份紀錄取代全部出席資料？')) return;
+              if (!(await ask({ title: '用這份紀錄取代全部出席資料？', ok: '取代出席資料', tone: 'danger' }))) return;
               const result = await send(true);
               setPreview(result.applied ? null : result);
               if (result.applied) {
@@ -554,7 +565,7 @@ export function BoardCard({
           disabled={busy || (board.wed.students === 0 && board.thu.students === 0)}
           onClick={() =>
             run(async () => {
-              if (!confirm('清除全部出席紀錄？')) return;
+              if (!(await ask({ title: '清除全部出席紀錄？', ok: '清除', tone: 'danger' }))) return;
               await send(true, true);
               await reload();
               notify('已清除出席紀錄');
