@@ -125,9 +125,9 @@ function revealedFor(pub: PublicState, me: MeState): string {
   return COURSE_IDS.filter((c) => me.courses[c] && pub.courses[c].revealed).join();
 }
 
-/** 開盤中、結果揭曉後先看投資；其他時候互評開放中就先看互評 */
+/** 自己的場次開盤過（開盤中、封盤、揭曉）先看投資；都還沒開盤時，互評開放中就先看互評 */
 function defaultTab(pub: PublicState, me: MeState, now: number): StudentTab {
-  if (marketOn(pub, me) || revealedFor(pub, me)) return 'invest';
+  if (COURSE_IDS.some((c) => me.courses[c] && pub.courses[c].phase !== 'pending')) return 'invest';
   return now >= pub.event.peerOpenAt && now < pub.event.peerCloseAt ? 'peer' : 'invest';
 }
 
