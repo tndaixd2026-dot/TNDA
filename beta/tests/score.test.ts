@@ -48,12 +48,13 @@ const stage = (action: string, step?: number) => call<AdminOverview & Err>('lab_
 const start = () => reset({ roster: SCORE_ROSTER });
 
 describe('權限', () => {
-  it('不用登入就能呼叫的只有盤況、走勢、登入和圖片；其他都要憑證或後台密碼', async () => {
+  it('不用登入就能呼叫的只有盤況、走勢、登入、圖片和電視場景；其他都要憑證或後台密碼', async () => {
     const { rows } = await db.pg.query<{ name: string; args: string[] | null }>(
       `select p.proname as name, p.proargnames as args from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'public' and p.proname like 'lab\\_%' order by 1`);
     const open = rows.filter((r) => !r.args?.includes('token') && !r.args?.includes('pw')).map((r) => r.name);
-    expect(open).toEqual(['lab_group_cover', 'lab_history', 'lab_login', 'lab_slide_image', 'lab_state']);
+    // lab_tv_page 是中場投到電視的場景：電視不登入，內容已經拿掉姓名（bundleTv）
+    expect(open).toEqual(['lab_group_cover', 'lab_history', 'lab_login', 'lab_slide_image', 'lab_state', 'lab_tv_page']);
   });
 
   it('後台的每一個函式：密碼錯、密碼空白都只拿到錯誤訊息', async () => {

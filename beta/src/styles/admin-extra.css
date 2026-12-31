@@ -479,7 +479,7 @@
 }
 .test-scenes {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
   padding: 0 14px 14px;
 }
@@ -543,8 +543,15 @@
   }
 }
 @media (max-width: 900px) {
+  /* 上面三個、下面兩個 */
   .test-scenes {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .test-scene {
+    grid-column: span 2;
+  }
+  .test-scene:nth-child(n + 4) {
+    grid-column: span 3;
   }
 }
 /* 一欄才不用折行（Safari 縮窄視窗時，折行的字不會把按鈕撐高） */
@@ -553,7 +560,9 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
   }
-  .test-scene {
+  .test-scene,
+  .test-scene:nth-child(n + 4) {
+    grid-column: auto;
     min-height: 56px;
   }
 }

@@ -186,7 +186,7 @@ begin
 end
 $$;
 
--- 四種情境：peer 互評期間、live 提報現場、dark 暗盤倒數、award 等著確認天使投資獎
+-- 五種情境：peer 互評期間、live 提報現場、dark 暗盤倒數、break 中場休息、award 等著確認天使投資獎
 create or replace function lab.test_scene(scene text) returns void
 language plpgsql volatile set search_path = '' as $$
 declare
@@ -257,6 +257,18 @@ begin
     update lab.course set phase = 'dark', dark_at = now(), dark_ends_at = now() + make_interval(secs => (select cfg.dark_ms from lab.config cfg where cfg.id = 1) / 1000.0),
            dark_history_id = (select max(h.id) from lab.history h where h.course = 'wed')
      where course = 'wed';
+  elsif scene = 'break' then
+    -- VSAI 剛封盤，跨域 9 分鐘後開始
+    v_order := lab.present_order('wed');
+    v_start := now() - interval '106 minutes';
+    update lab.event set wed_start = v_start, thu_start = v_start + interval '115 minutes' where id = 1;
+    update lab.course
+       set phase = 'open', opened_at = v_start - interval '5 minutes',
+           presented = (select jsonb_object_agg(u.g, lab.ms(v_start + make_interval(mins => (u.o - 1)::int * 20))) from unnest(v_order) with ordinality as u(g, o))
+     where course = 'wed';
+    perform lab.test_invest('wed', 5, 30);
+    perform lab.test_scores('wed', 5, false);
+    perform lab.do_close('wed', now());
   elsif scene = 'award' then
     v_start := now() - interval '265 minutes';
     update lab.event set wed_start = v_start, thu_start = v_start + interval '115 minutes' where id = 1;
@@ -295,7 +307,7 @@ language plpgsql volatile security definer set search_path = '' as $$
 begin
   if not lab.check_admin(pw) then return lab.admin_denied(); end if;
   if not coalesce((select e.test_mode from lab.event e where e.id = 1), false) then return lab.err('not_test', '這不是測試版'); end if;
-  if scene is null or scene not in ('peer', 'live', 'dark', 'award') then return lab.err('bad_scene', '沒有這個情境'); end if;
+  if scene is null or scene not in ('peer', 'live', 'dark', 'break', 'award') then return lab.err('bad_scene', '沒有這個情境'); end if;
   perform lab.test_scene(scene);
   return lab.admin_overview();
 end

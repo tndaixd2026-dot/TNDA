@@ -73,7 +73,7 @@ async function check(page, view) {
     const p = await (await b.newContext({ ...d })).newPage();
     await p.goto(base + '/?intro=0');
     await check(p, `手機${n}/登入`);
-    await p.getByLabel('你的姓名').fill(st.name);
+    await p.getByLabel('名牌上的名字').fill(st.name);
     await p.getByLabel('密碼').fill('1234');
     await p.getByRole('button', { name: '進入' }).click();
     await p.getByText('可用餘額').waitFor();
