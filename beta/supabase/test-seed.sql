@@ -192,6 +192,7 @@ declare
   c text;
   v_order text[];
   v_start timestamptz;
+  v_from timestamptz;
 begin
   perform 1 from lab.course co order by co.course for update;
   perform 1 from lab.event e where e.id = 1 for update;
@@ -260,9 +261,10 @@ begin
     update lab.event set wed_start = v_start, thu_start = v_start + interval '115 minutes' where id = 1;
     foreach c in array array['wed', 'thu'] loop
       v_order := lab.present_order(c);
+      v_from := v_start + case when c = 'thu' then interval '115 minutes' else interval '0' end;
       update lab.course
-         set phase = 'open', opened_at = v_start - interval '5 minutes',
-             presented = (select jsonb_object_agg(u.g, lab.ms(v_start + make_interval(mins => (u.o - 1)::int * 20))) from unnest(v_order) with ordinality as u(g, o))
+         set phase = 'open', opened_at = v_from - interval '5 minutes',
+             presented = (select jsonb_object_agg(u.g, lab.ms(v_from + make_interval(mins => (u.o - 1)::int * 20))) from unnest(v_order) with ordinality as u(g, o))
        where course = c;
       perform lab.test_invest(c, array_length(v_order, 1), 30);
       perform lab.test_scores(c, array_length(v_order, 1), false);

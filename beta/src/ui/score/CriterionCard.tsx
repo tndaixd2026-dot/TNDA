@@ -95,7 +95,7 @@ export function CriterionCard(props: Props) {
     const v = parseScoreInput(text);
     // 剛好在封盤時打完也照送：伺服器不收的話會列在「沒存到」。只是清空、還沒打新的就不動原本的分數
     if (latest.current.disabled) {
-      if (v) save(v);
+      if (v !== null && v !== undefined) save(v);
     } else if (v === undefined) setBad(text.trim().slice(0, 6));
     else save(v);
   }

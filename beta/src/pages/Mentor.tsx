@@ -50,6 +50,7 @@ function headMark(pub: PublicState, now: number, busy: boolean): { label: string
   const ev = pub.event;
   const { wed, thu } = pub.courses;
   const back = ev.startAt.thu;
+  if (wed.phase === 'closed' && thu.phase === 'closed') return { label: '兩場都結束了', short: '都結束了', value: null, soon: false };
   // 下半場有組上過台了＝休息結束。照實際進度走：提早結束就提早算休息，還有組在台上就不算
   const second = Object.keys(thu.presented).length > 0;
   const rest = wed.phase === 'closed' || (wed.phase !== 'dark' && ev.breakAt !== null && now >= ev.breakAt);
@@ -303,6 +304,7 @@ export function Mentor(props: PageProps) {
                 editable={canEdit(cur.course)}
                 next={nextOf(cur)}
                 more={all.some((p) => !samePick(p, cur) && todo(p))}
+                shut={all.filter((p) => !canEdit(p.course) && missing(p.course, p.group) > 0).length}
                 undone={all.filter((p) => p.course === cur.course && missing(p.course, p.group) > 0).length}
                 lost={lost}
                 onSaved={losses.drop}
@@ -478,7 +480,7 @@ function useAfter(on: boolean, ms: number): boolean {
   return on && past;
 }
 
-function ScorePanel({ cur, judge, latest, closed, editable, next, more, undone, lost, onSaved, onPick }: {
+function ScorePanel({ cur, judge, latest, closed, editable, next, more, shut, undone, lost, onSaved, onPick }: {
   cur: Pick;
   judge: Judge;
   latest: { current: Judge };
@@ -488,6 +490,8 @@ function ScorePanel({ cur, judge, latest, closed, editable, next, more, undone, 
   next: Pick | null;
   /** 還有別組沒評完（包含還沒上台的） */
   more: boolean;
+  /** 已經鎖定、當時沒評完的組數 */
+  shut: number;
   /** 這堂還有幾組沒評完 */
   undone: number;
   lost: PendingScore[];
@@ -563,7 +567,9 @@ function ScorePanel({ cur, judge, latest, closed, editable, next, more, undone, 
         ? '分數已鎖定'
         : more
           ? '等下一組上台'
-          : '全部評完了';
+          : shut > 0
+            ? '能評的都評完了'
+            : '全部評完了';
 
   return (
     <section class="mx-score" id="score" tabIndex={-1} aria-label="評分">

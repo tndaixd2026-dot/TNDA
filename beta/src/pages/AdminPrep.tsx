@@ -30,7 +30,7 @@ const PREP = [
   { id: 'prep-accounts', label: '學生密碼' },
   { id: 'prep-judges', label: '業師名單' },
   { id: 'prep-event', label: '當天時間' },
-  { id: 'prep-order', label: '發表順序' },
+  { id: 'prep-order', label: '上台順序' },
   { id: 'prep-groups', label: '各組作品' },
   { id: 'prep-materials', label: '各組資料' },
   { id: 'prep-board', label: '出席率看板' },
@@ -147,7 +147,7 @@ export function Checklist({ ctx, sc, materials }: { ctx: AdminCtx; sc: AdminScor
   );
 }
 
-// ---------- 發表順序（1/7 抽籤結果） ----------
+// ---------- 上台順序（1/7 抽籤結果） ----------
 
 export function OrderCard({ ctx }: { ctx: AdminCtx }) {
   const courses = COURSE_IDS.filter((c) => ctx.ov.courses[c].groups.length > 0);
@@ -188,10 +188,10 @@ function OrderPicker({ ctx, c }: { ctx: AdminCtx; c: CourseId }) {
     setDirty(true);
   }
   async function save() {
-    if (await act('lab_admin_order', { course: c, groups: draft }, `${courseLabel(c)}發表順序已儲存`)) setDirty(false);
+    if (await act('lab_admin_order', { course: c, groups: draft }, `${courseLabel(c)}上台順序已儲存`)) setDirty(false);
   }
   async function clear() {
-    if (!(await ask({ title: `清除${courseLabel(c)}的發表順序？`, body: '當天會改成照組號順序上台', ok: '清除' }))) return;
+    if (!(await ask({ title: `清除${courseLabel(c)}的上台順序？`, body: '當天會改成照組號順序上台', ok: '清除' }))) return;
     if (await act('lab_admin_order', { course: c, groups: [] }, `${courseLabel(c)}：改回組號順序`)) {
       setDraft([]);
       setDirty(false);
@@ -286,7 +286,7 @@ export function ResetCard({ ctx, poll }: { ctx: AdminCtx; poll: Polled<AdminScor
     if (await blocked([c])) return;
     const ok = await ask({
       title: `只重置${courseLabel(c)}？`,
-      body: '清除這一場的投資、走勢、結果和登入紀錄。名單、發表順序、業師分數、學生互評都保留',
+      body: '清除這一場的投資、走勢、結果和登入紀錄。名單、上台順序、業師分數、學生互評都保留',
       ok: `重置${courseLabel(c)}`,
       tone: 'danger',
     });

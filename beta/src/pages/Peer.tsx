@@ -197,7 +197,7 @@ function WhoSees() {
       <li>
         <PeerIcon name="noName" />
         <span>
-          <strong>業師</strong>看得到平均和印象，不會寫是誰寫的
+          <strong>業師</strong>看得到平均、印象和你的自評，印象不會寫是誰寫的
         </span>
       </li>
     </ul>
@@ -557,7 +557,7 @@ function Filling({ store, slot, course }: { store: PeerStore; slot: PeerSlot; co
           <h2 id="peer-title" tabIndex={-1}>
             {member ? (member.self ? '你給自己打幾分' : `你給${member.name}打幾分`) : '最後兩題，寫一次就好'}
           </h2>
-          {member?.self && <p class="peer-form-note">自己打的分數只當參考，不算分</p>}
+          {member?.self && <p class="peer-form-note">自己打的分數不算分，業師看得到</p>}
           {member &&
             PEER_ITEMS.map((_, i) => (
               <ScaleQuestion

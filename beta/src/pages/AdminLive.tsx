@@ -177,8 +177,17 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
       main = {
         key: `${A}:dark`,
         label: `進入暗盤 · ${darkLabel}`,
-        hint: '倒數結束自動封盤',
-        tier: 2,
+        // 最後一組還沒講完就按：會在台上封盤，要先問清楚
+        hint: live?.stage ? `${short(live.group)}還在${live.stage.label}（剩 ${countdown(live.leftMs)}），結束後再按` : '倒數結束自動封盤',
+        tier: live?.stage ? 3 : 2,
+        confirm: live?.stage
+          ? {
+              title: '最後一組還沒結束，現在進暗盤？',
+              body: `${short(live.group)}還在${live.stage.label}。進暗盤 ${darkLabel}後自動封盤，業師分數也會一起鎖定`,
+              ok: '進入暗盤',
+              cancel: '先不要',
+            }
+          : undefined,
         tone: 'dark',
         run: () => void phase(A, 'dark', '已進入暗盤'),
       };

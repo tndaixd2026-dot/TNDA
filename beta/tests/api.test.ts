@@ -776,7 +776,7 @@ describe('現場來賓', () => {
   });
 });
 
-describe('發表順序', () => {
+describe('上台順序', () => {
   it('管理員設定抽籤順序；沒設定的組依組號接在後面；名單換組後自動略過不存在的組', async () => {
     const before = await call<AdminOverview>('lab_admin_overview', { pw: PW });
     expect(before.courses.wed).toMatchObject({ order: ['第1組', '第2組', '第3組'], orderSet: false });

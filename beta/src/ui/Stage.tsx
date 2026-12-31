@@ -148,7 +148,7 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
           <Sparkle class="stage-spark s3" size="4rem" color="#000" />
           <h1 class="stage-hero">
             <span class="display">Congrats</span>
-            <span class="stage-hero-zh">恭喜所有組別！</span>
+            <span class="stage-hero-zh">恭喜所有組別</span>
           </h1>
           <div class="finale-grid">
             {scene.courses.map((c) => (

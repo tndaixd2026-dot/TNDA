@@ -23,6 +23,7 @@ import { rpc, storageGet, storageSet } from '../api.ts';
 import { Card, Eyebrow } from '../ui/common.tsx';
 import type { AdminCtx } from './AdminLive.tsx';
 import { PrepTitle, downloadBlob } from './AdminPrep.tsx';
+import { SCENE_EVENT } from './AdminScores.tsx';
 
 const message = (err: unknown) => (err instanceof Error ? err.message : '發生錯誤，請再試一次');
 
@@ -63,7 +64,6 @@ const SCENES: { id: SceneId; label: string; hint: string }[] = [
 ];
 const BAR_KEY = 'lab.admin.testbar';
 /** 換了情境：資料全部不同，各張卡要重新讀 */
-const SCENE_EVENT = 'lab:scene';
 function useSceneChange(fn: () => void) {
   const ref = useRef(fn);
   ref.current = fn;
@@ -78,8 +78,8 @@ function useSceneChange(fn: () => void) {
 export function TestBar({ ctx }: { ctx: AdminCtx }) {
   const [open, setOpen] = useState(() => {
     const saved = storageGet(BAR_KEY);
-    // 手機畫面小，先收起來
-    return saved ? saved === 'open' : window.innerWidth > 720;
+    // 手機畫面小（橫拿也是），先收起來
+    return saved ? saved === 'open' : window.innerWidth > 720 && window.innerHeight > 500;
   });
   const [going, setGoing] = useState<SceneId | null>(null);
   if (!ctx.pub.event?.test) return null;
@@ -603,7 +603,7 @@ export function EventCard({ ctx }: { ctx: AdminCtx }) {
 
 const SHEET_NOTES: [string, string][] = [
   ['VSAI 學期成績', '出缺席 25%、作業 25%、期末專題 50%'],
-  ['跨域學期成績', '個人 30%、團隊 40%、自評互評 30%'],
+  ['跨域 學期成績', '個人 30%、團隊 40%、自評互評 30%'],
   ['業師原始分數', '每位業師每一組的三項分數'],
   ['天使投資獎', '各組平均、名次、得獎組'],
   ['互評原始資料', '誰寫的都看得到，不要外傳'],

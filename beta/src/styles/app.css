@@ -65,6 +65,8 @@
   padding: 1px 6px;
 }
 .app-head-title > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13px;
   color: var(--ink-200);
   white-space: nowrap;
@@ -223,6 +225,10 @@
   /* 往下捲時第一列捲走，只留分頁那一列 */
   .app-head-tabs {
     top: calc(-2px - var(--head-row));
+  }
+  /* 用鍵盤走到「登出」：第一列要露出來 */
+  .app-head-tabs:has(.app-head-out:focus-visible) {
+    top: 0;
   }
 }
 @media (max-width: 359px) {

@@ -1054,7 +1054,7 @@ language sql stable set search_path = '' as $$
         'name', g.name, 'group', g.grp,
         'submittedAt', lab.ms(g.submitted_at), 'draftAt', lab.ms(g.draft_at), 'extendUntil', lab.ms(g.extend_until),
         'raters', g.raters, 'mates', g.mates,
-        'peer', case when g.raters > 0 then jsonb_build_array(round(g.avg_join, 2), round(g.avg_discuss, 2), round(g.avg_deliver, 2)) end,
+        'peer', case when g.raters > 0 then jsonb_build_array(round(g.avg_join, 6), round(g.avg_discuss, 6), round(g.avg_deliver, 6)) end,
         'self', case when g.self_join is not null then jsonb_build_array(g.self_join, g.self_discuss, g.self_deliver) end,
         'score', g.score, 'adjusted', g.adjusted, 'reason', g.reason)
         order by lab.group_num(g.grp) nulls last, g.grp collate "C", g.name collate "C"), '[]'::jsonb)

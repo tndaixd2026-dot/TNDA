@@ -182,15 +182,15 @@ describe('六張工作表', () => {
     expect(xml).not.toContain('<f>很會');
   });
 
-  it('互評成績：平均、系統分數、調整後、採用；VSAI 不計入', () => {
+  it('互評成績：平均、系統成績、調整後、採用；VSAI 不計入', () => {
     const rows = table(sheets[5]);
     const thu = Object.fromEntries(rows.filter((r) => r['課堂'] === '跨域（週四）').map((r) => [r['姓名'], r]));
-    expect(thu['甲']).toMatchObject({ 幾人評: 2, 參與度: 4.5, 討論積極性: 4, 說到做到: 3.5, 系統分數: 90, 調整後: null, 採用分數: 90, 計入學期成績: '是' });
-    expect(thu['己']).toMatchObject({ 幾人評: 1, 系統分數: 80, 調整後: 75.5, 調整原因: '請假太多', 採用分數: 75.5 });
-    expect(thu['庚']).toMatchObject({ 幾人評: '未評', 參與度: null, 系統分數: null, 採用分數: '待補' });
+    expect(thu['甲']).toMatchObject({ 幾人評: 2, 參與度: 4.5, 討論積極性: 4, 說到做到: 3.5, 系統成績: 90, 調整後: null, 採用成績: 90, 計入學期成績: '是' });
+    expect(thu['己']).toMatchObject({ 幾人評: 1, 系統成績: 80, 調整後: 75.5, 調整原因: '請假太多', 採用成績: 75.5 });
+    expect(thu['庚']).toMatchObject({ 幾人評: '未評', 參與度: null, 系統成績: null, 採用成績: '待補' });
     const wed = rows.filter((r) => r['課堂'] === 'VSAI（週三）');
     expect(wed).toHaveLength(5);
-    expect(wed.every((r) => r['計入學期成績'] === '否' && r['採用分數'] === '待補')).toBe(true);
+    expect(wed.every((r) => r['計入學期成績'] === '否' && r['採用成績'] === '待補')).toBe(true);
   });
 
   it('沒有資料的地方不會出現 0', () => {

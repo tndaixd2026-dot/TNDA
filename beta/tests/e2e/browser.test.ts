@@ -203,7 +203,7 @@ describe('npm start 啟動後三個頁面都能開', () => {
     await main.click();
     await page.getByText('開盤中', { exact: true }).first().waitFor({ timeout: 3000 });
     expect((await publicState()).courses.wed.phase).toBe('open');
-    // 主按鈕接著變成第一組上台（照發表順序）
+    // 主按鈕接著變成第一組上台（照上台順序）
     const first = (await publicState()).event.orders.wed[0].split('：')[0];
     await expect(main.innerText()).resolves.toContain(`${first}上台`);
     // 事前準備：檢查清單；結算輸出：還沒封盤

@@ -53,7 +53,8 @@ export function Market({ token, live, now, onLogout }: { token: string; live: Li
   const lastGood = useRef<MeState | null>(null);
 
   // 已經揭曉、自己的報酬也拿到了的場次（剛頒完的那一場在上面）
-  const shown = pub && me ? COURSE_IDS.filter((c) => me.courses[c] && !me.courses[c]!.awaiting && pub.courses[c].revealed).reverse() : [];
+  const onScreen = useLateReveal(pub);
+  const shown = pub && me ? COURSE_IDS.filter((c) => me.courses[c] && !me.courses[c]!.awaiting && pub.courses[c].revealed && onScreen(c)).reverse() : [];
   useRevealScroll(pub && me ? shown : null);
 
   function setStep(s: number) {
@@ -125,7 +126,7 @@ export function Market({ token, live, now, onLogout }: { token: string; live: Li
       <h1 class="app-sr">投資</h1>
       {/* 換組、換時段、暗盤、休息時唸一次；倒數不唸 */}
       <p class="app-sr" role="status">
-        {m.kind !== 'wait' || !allShown ? sayMoment(m, pub, now) : null}
+        {m.kind !== 'wait' || !allShown ? sayMoment(m, pub, now, trading) : null}
       </p>
       <p class="app-sr" role="status">
         {shown.map((c) => sayResult(c, me.courses[c]!)).join('，') || null}
@@ -134,7 +135,7 @@ export function Market({ token, live, now, onLogout }: { token: string; live: Li
       {!trading && results}
       {m.kind === 'on' ? (
         <>
-          {pc.phase === 'dark' && <DarkCard left={darkLeft(pc, now)} />}
+          {pc.phase === 'dark' && <DarkCard left={darkLeft(pc, now)} trading={trading} />}
           {trading ? (
             <Trading
               key={course}
@@ -226,12 +227,12 @@ function orderOf(pub: PublicState, pc: PublicCourse): string[] {
   return [...order, ...ids.filter((g) => !order.includes(g))];
 }
 
-function sayMoment(m: Moment, pub: PublicState, now: number): string {
+function sayMoment(m: Moment, pub: PublicState, now: number, trading: boolean): string {
   if (m.kind === 'before') return '還沒開盤';
   if (m.kind === 'break') return '中場休息';
   if (m.kind === 'wait') return '等待頒獎揭曉';
   const pc = pub.courses[pub.active];
-  const dark = pc.phase === 'dark' ? (darkLeft(pc, now) > 0 ? '暗盤，還能改投資' : '封盤了') : '';
+  const dark = pc.phase === 'dark' ? (darkLeft(pc, now) > 0 ? (trading ? '暗盤，還能改投資' : '暗盤') : '封盤了') : '';
   let stage = '';
   if (m.live) {
     const { stage: st, weight, group } = m.live;
@@ -242,6 +243,23 @@ function sayMoment(m: Moment, pub: PublicState, now: number): string {
 
 function sayResult(c: CourseId, mine: MyCourse): string {
   return `${COURSE_SHORT[c]}結果出來了${mine.result ? `，你的報酬 ${wan2(mine.result.payout)} 萬` : ''}`;
+}
+
+/** 大螢幕揭曉前要倒數 3、2、1（約 3 秒）：正在看手機的人晚幾秒才出結果，不要搶先 */
+const REVEAL_LAG_MS = 4000;
+
+/** 大螢幕已經公布了嗎。一打開就揭曉過的不用等；畫面每秒會重畫，時間到就出現 */
+function useLateReveal(pub: PublicState | null): (c: CourseId) => boolean {
+  const seen = useRef<Partial<Record<CourseId, number>> | null>(null);
+  if (pub) {
+    const first = seen.current === null;
+    const at = (seen.current ??= {});
+    for (const c of COURSE_IDS) {
+      if (!pub.courses[c].revealed) delete at[c];
+      else at[c] ??= first ? 0 : Date.now();
+    }
+  }
+  return (c) => Date.now() - (seen.current?.[c] ?? 0) >= REVEAL_LAG_MS;
 }
 
 /** 揭曉的那一刻：直接捲到剛出來的報酬 */
@@ -289,7 +307,7 @@ function whenText(at: number, now: number): string {
   return full.split(' ')[0] === taipeiDateTime(now).split(' ')[0] ? taipeiTime(at) : full;
 }
 
-function DarkCard({ left }: { left: number }) {
+function DarkCard({ left, trading }: { left: number; trading: boolean }) {
   return (
     <section class="mk-now mk-dark" aria-label="暗盤">
       <p class="mk-kicker">暗盤</p>
@@ -297,7 +315,7 @@ function DarkCard({ left }: { left: number }) {
         <strong>{left > 0 ? '最後' : '時間到，封盤了'}</strong>
         {left > 0 && <span class="mk-clock">{countdown(left)}</span>}
       </p>
-      {left > 0 && <p>各組金額先藏起來，時間到之前還能改投資</p>}
+      {left > 0 && <p>各組金額先藏起來{trading && '，時間到之前還能改投資'}</p>}
     </section>
   );
 }
@@ -483,16 +501,16 @@ function Trading(p: TradingProps) {
   );
 }
 
-/** 「最後一組講評完就封盤，約 14:45」：照原定時間；進度落後就往後估（5 分鐘為單位） */
+/** 「最後一組講評完，再 5 分鐘暗盤就封盤，約 14:50」：照原定時間加上暗盤；進度落後就往後估（5 分鐘為單位） */
 function closeText(pub: PublicState, pc: PublicCourse, live: PresentingNow | null, now: number): string {
   const ev: EventInfo = pub.event;
   const planned = pc.course === 'wed' ? ev.breakAt : ev.endAt;
-  const text = '最後一組講評完就封盤';
+  const text = `最後一組講評完，再 ${Math.max(1, Math.round(pub.darkMs / 60_000))} 分鐘暗盤就封盤`;
   if (planned === null) return text;
   const left = orderOf(pub, pc).filter((g) => !pc.presented[g] && g !== live?.group).length;
   const need = left * ev.slotMin * 60_000 + (live ? Math.max(0, PRESENT_WINDOW_MS - live.elapsedMs) : 0);
   const step = 5 * 60_000;
-  return `${text}，約 ${taipeiTime(Math.ceil(Math.max(planned, now + need) / step) * step)}`;
+  return `${text}，約 ${taipeiTime(Math.ceil(Math.max(planned, now + need) / step) * step + pub.darkMs)}`;
 }
 
 /** 按完停手 0.5 秒才唸一次「第3組 25 萬，還剩 30 萬」，連按時不會一直唸 */
@@ -646,6 +664,10 @@ function Sign({ plus }: { plus?: boolean }) {
 function AmountEditor(p: { initial: number; max: number; onSave: (amount: number) => string | null; onCancel: () => void }) {
   const [value, setValue] = useState(wan(p.initial));
   const [error, setError] = useState<string | null>(null);
+  const errRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) errRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [error]);
   const input = useRef<HTMLInputElement>(null);
   const parsed = parseWanInput(value);
   // 打開就能直接打：游標在輸入框，原本的數字全選
@@ -690,6 +712,12 @@ function AmountEditor(p: { initial: number; max: number; onSave: (amount: number
           取消
         </button>
       </div>
+      {/* 緊接在輸入框下面：手機鍵盤打開時才看得到 */}
+      {error && (
+        <p class="form-error" role="alert" ref={errRef}>
+          {error}
+        </p>
+      )}
       <div class="amount-quick">
         {[0, 10, 20, 30, 40, 50].map((w) => (
           <button key={w} type="button" class="chip" disabled={w * 10_000 > p.max} onClick={() => setValue(String(w))}>
@@ -701,11 +729,6 @@ function AmountEditor(p: { initial: number; max: number; onSave: (amount: number
         </button>
       </div>
       <p class="amount-preview">{parsed !== null ? `= ${yuanText(parsed)}` : '單位：萬'}</p>
-      {error && (
-        <p class="form-error" role="alert">
-          {error}
-        </p>
-      )}
     </form>
   );
 }
@@ -782,7 +805,7 @@ function Holdings({ pc, mine }: { pc: PublicCourse; mine: MyCourse }) {
           );
         })}
       </ul>
-      {list.length > 0 && mine.group && mine.remaining > 0 && <p>還有 {wan2(mine.remaining)} 萬沒投完，會從你們組扣</p>}
+      {mine.group && mine.remaining > 0 && <p>還有 {wan2(mine.remaining)} 萬沒投完，會從你們組扣</p>}
     </section>
   );
 }

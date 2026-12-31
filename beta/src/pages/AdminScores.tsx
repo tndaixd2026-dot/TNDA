@@ -54,6 +54,9 @@ export interface Polled<T> {
   setData: (next: T) => void;
 }
 
+/** 測試版換了情境（AdminExtra 的 TestBar 發出） */
+export const SCENE_EVENT = 'lab:scene';
+
 /** 每 intervalMs 查一次；分頁不在前景時停下來，回來馬上補查一次 */
 export function usePoll<T>(ctx: AdminCtx, fn: string, intervalMs: number): Polled<T> {
   const { pw } = ctx;
@@ -96,14 +99,22 @@ export function usePoll<T>(ctx: AdminCtx, fn: string, intervalMs: number): Polle
     const onVisible = () => {
       if (document.visibilityState === 'visible') void tick();
     };
+    // 測試版換情境：舊資料不要再留在畫面上，馬上重查
+    const onScene = () => {
+      applied.current = ++seq.current;
+      setState(null);
+      void tick();
+    };
     void tick();
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('online', onVisible);
+    window.addEventListener(SCENE_EVENT, onScene);
     return () => {
       stopped = true;
       if (timer) clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('online', onVisible);
+      window.removeEventListener(SCENE_EVENT, onScene);
     };
   }, [pw, fn, intervalMs]);
 
@@ -940,7 +951,11 @@ export function JudgesCard({ ctx, poll }: { ctx: AdminCtx; poll: Polled<AdminSco
     issued = next;
     setShown(next);
   };
-  const addIssued = (name: string, password: string) => keep([{ name, password }, ...issued.filter((x) => x.name !== name)]);
+  const addIssued = (name: string, password: string) => {
+    keep([{ name, password }, ...issued.filter((x) => x.name !== name)]);
+    // 密碼只出現這一次，框在卡片最上面：捲過去才看得到
+    setTimeout(() => document.querySelector('.adj-issued')?.scrollIntoView({ block: 'center' }), 60);
+  };
 
   const judges = poll.data?.judges ?? [];
   const checked = (j: AdminJudge, c: CourseId, f: JudgeField) => ticks[tickKey(j.name, c, f)] ?? j.courses[c][f];

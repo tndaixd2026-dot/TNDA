@@ -391,6 +391,7 @@
 }
 .ads-group-nick {
   display: block;
+  overflow-wrap: anywhere;
   font-size: 14px;
   font-weight: 500;
   color: var(--ink-700);

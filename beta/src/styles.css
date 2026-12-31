@@ -275,6 +275,7 @@ small {
 .btn-primary:hover:not(:disabled) {
   background: var(--orange-600);
   border-color: var(--orange-600);
+  color: var(--tnda-black);
 }
 .btn-solid {
   background: var(--tnda-black);
@@ -3984,6 +3985,10 @@ html.screen-mode body {
 .screen-pending .join-big .join-hint {
   font-size: 1.45rem;
 }
+/* 網址長的時候折行，不要把這一欄撐寬、蓋到左邊的大標題 */
+.screen-pending .join-big .join-text {
+  max-width: min(27rem, 25vw);
+}
 /* 星星放在主題標籤右邊的空間 */
 .screen-pending .p1 {
   left: 40%;
@@ -4214,6 +4219,7 @@ html.screen-mode body {
 }
 .live-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   min-width: 0;
 }
@@ -4291,6 +4297,7 @@ html.screen-mode body {
   align-self: center;
 }
 .now-group small {
+  overflow-wrap: anywhere;
   font-size: 1.3rem;
   font-weight: 700;
   color: var(--ink-500);
@@ -4814,6 +4821,8 @@ html.screen-mode body {
   width: min(560px, 100%);
   margin: auto;
   background: var(--tnda-white);
+  /* 大螢幕頁的預設字色是白的 */
+  color: var(--tnda-black);
   border: var(--border-bold) solid var(--tnda-black);
   box-shadow: var(--shadow-pop);
   padding: 28px;
@@ -5059,5 +5068,29 @@ html.screen-mode body {
   }
   .main-label {
     font-size: 2.3rem;
+  }
+}
+
+/* 手機橫拿：「現在」和主按鈕並排，不用捲就按得到 */
+@media (min-width: 640px) and (max-width: 1100px) and (max-height: 500px) {
+  .live-main {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+  .live-main > * {
+    grid-column: 1 / -1;
+  }
+  .live-main > .now {
+    grid-column: 1;
+    min-height: 0;
+    padding: 12px 16px;
+  }
+  .live-main > .now + .main-action {
+    grid-column: 2;
+    align-self: start;
+    min-height: 96px;
+    padding: 10px 12px;
+  }
+  .live-main > .now + .main-action .main-label {
+    font-size: 1.7rem;
   }
 }

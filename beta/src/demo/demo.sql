@@ -135,6 +135,10 @@ begin
     if exists (select 1 from demo.outbox o where o.id = e ->> 'id') then continue; end if;
     select * into tb from demo.tabs d where d.t = e ->> 't';
     if not found or jsonb_typeof(e -> 'k') is distinct from 'object' then continue; end if;
+    -- 帳號被刪：這台裝置上的登入也要失效（密碼不比對：每台裝置的假帳號加鹽不同，雜湊本來就不一樣）
+    if tb.t = 'account' and jsonb_typeof(e -> 'r') is distinct from 'object' then
+      delete from lab.session s where s.name_key = e -> 'k' ->> 'name_key';
+    end if;
     if jsonb_typeof(e -> 'r') is distinct from 'object' then
       execute format('delete from lab.%I x where %s', tb.t,
                      (select string_agg(format('x.%I::text = ($1 ->> %L)', u.c, u.c), ' and ') from unnest(tb.keys) as u(c)))

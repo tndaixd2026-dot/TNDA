@@ -182,6 +182,7 @@ function PeerList(props: ListProps) {
   const groups = [...new Set(students.map((s) => s.group))];
   return (
     <div class="adp-list">
+      <p class="ads-text">系統成績＝組員給的三項平均 × 10 ＋ 50，全拿 5 分是 100，全拿 1 分是 60</p>
       <div class="adp-row adp-cols" aria-hidden="true">
         <span>學生</span>
         <span>狀態</span>

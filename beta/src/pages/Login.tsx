@@ -63,6 +63,11 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
   const [testError, setTestError] = useState<string | null>(null);
   const [intro, setIntro] = useState(() => !notice && shouldPlayIntro());
   const pwRef = useRef<HTMLInputElement>(null);
+  const errRef = useRef<HTMLParagraphElement>(null);
+  // 手機鍵盤打開時畫面很矮：錯誤訊息捲到看得見
+  useEffect(() => {
+    if (error) errRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [error]);
   const nameRef = useRef<HTMLInputElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   // 動畫播完或跳過之後：焦點到姓名欄；手機到標題，免得鍵盤自己跳出來
@@ -164,6 +169,12 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
                 <PeerIcon name={show ? 'eyeOff' : 'eye'} />
               </button>
             </div>
+            {/* 緊接在密碼下面：手機鍵盤打開時才看得到 */}
+            {error && (
+              <p class="login-error" role="alert" ref={errRef}>
+                {error}
+              </p>
+            )}
             <dl class="login-hints" id="login-hints">
               {PASSWORD_HINTS.map((h) => (
                 <div key={h.who}>
@@ -172,11 +183,6 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
                 </div>
               ))}
             </dl>
-            {error && (
-              <p class="login-error" role="alert">
-                {error}
-              </p>
-            )}
             <button class="login-go" type="submit" disabled={busy !== null || !value.trim() || !password.trim()}>
               {busy === 'form' ? (
                 '登入中…'

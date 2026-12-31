@@ -73,7 +73,7 @@ const SYNC_TEXT: Record<SyncStatus, string> = {
   wait: '',
   on: '和其他裝置同步中',
   readonly: '你改的只在這台裝置',
-  off: '資料只在這台裝置',
+  off: '這個分頁自己一份，不會同步',
 };
 const WIDE = '(min-width: 900px)';
 const OVER_CHECK_MS = 20_000;

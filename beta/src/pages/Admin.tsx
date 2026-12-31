@@ -127,7 +127,7 @@ const TABS: { id: Tab; num: string; label: string }[] = [
 ];
 const TAB_KEY = 'lab.admin.tab';
 
-/** 資料庫還沒更新到有「發表順序」的版本時（網站先部署、schema.sql 還沒重跑），照組號順序，畫面不會壞掉 */
+/** 資料庫還沒更新到有「上台順序」的版本時（網站先部署、schema.sql 還沒重跑），照組號順序，畫面不會壞掉 */
 function normalize(ov: AdminOverview): AdminOverview {
   for (const c of COURSE_IDS) {
     const co = ov.courses[c];
