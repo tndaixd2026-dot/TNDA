@@ -1,12 +1,13 @@
 // 現場大螢幕（65 吋橫式）：開盤中顯示走勢與排行，暗盤顯示倒數，封盤後揭曉結果。
-// 網址加 ?course=wed 或 ?course=thu 可固定顯示某一場，否則跟著管理員目前的場次。
-// 網址加 ?tv 是給電視的：中場休息時換成 3D 場景加倒數，其他時候一樣。
+// 一個網址兩種畫面：?led 是 LED 牆（主視覺、中場、頒獎），?tv 是電視（投資即時，中場換成 3D 場景）。
+// 什麼都不加是場控台（ScreenConsole.tsx），選哪個螢幕放什麼。加 ?course=wed 或 ?course=thu 固定顯示某一場。
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { clockTime, countdown, wan } from '../../shared/format.ts';
 import { longCountdown, taipeiDateTime } from '../../shared/score.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import { multiplierForRank, PRESENT_STAGES } from '../../shared/rules.ts';
+import { contentOf, SCREEN_NAME, type ScreenId } from '../../shared/screens.ts';
 import {
   COURSE_IDS,
   COURSE_SHORT,
@@ -24,8 +25,11 @@ import { PayoutTable } from '../ui/Payout.tsx';
 import { PresentingBar, presentingNow } from '../ui/Presenting.tsx';
 import { GroupCarousel } from '../ui/Showcase.tsx';
 import { AwardsView, SlideView } from '../ui/Stage.tsx';
+import { KeyVisual } from '../ui/KeyVisual.tsx';
+import { useOpenMark, useShow } from '../ui/screens.ts';
 import { TvBreak, useTvPage, type BreakInfo } from '../ui/TvBreak.tsx';
 import { Count, Sparkle, Ticker, Wan, WinBar } from '../ui/y2k.tsx';
+import { ScreenConsole } from './ScreenConsole.tsx';
 
 /** 示範版建置時代入正式的分享網址（沒有就是空字串）；其他版本沒有這個值 */
 declare const __DEMO_URL__: string;
@@ -34,37 +38,121 @@ declare const __DEMO_URL__: string;
 const JOIN_URL: string | null =
   import.meta.env.MODE === 'demo' ? __DEMO_URL__ || null : new URL('../', `${location.origin}${location.pathname}`).href;
 
+/** 網址決定這個視窗放什麼：?led、?tv；?course=… 固定顯示某一場的盤況；都沒有就是場控台 */
+function fromUrl(): ScreenId | 'market' | null {
+  const params = new URLSearchParams(location.search);
+  if (params.has('led')) return 'led';
+  if (params.has('tv')) return 'tv';
+  return params.has('course') ? 'market' : null;
+}
+
 export function Screen() {
+  const [view, setView] = useState(fromUrl);
+  if (view === null) return <ScreenConsole onPick={setView} />;
+  if (view === 'market') return <Market />;
+  return <Display key={view} id={view} />;
+}
+
+function forcedCourse(): CourseId | null {
+  const forced = new URLSearchParams(location.search).get('course');
+  return COURSE_IDS.find((c) => c === forced) ?? null;
+}
+
+function Market() {
   const live = useLive({ history: true, intervalMs: 700 });
   const now = useNow(live.offset, 250);
-  const params = new URLSearchParams(location.search);
-  const forced = params.get('course');
-  const course: CourseId = forced === 'wed' || forced === 'thu' ? forced : (live.pub?.active ?? 'wed');
+  return <MainScreen live={live} course={forcedCourse() ?? live.pub?.active ?? 'wed'} now={now} />;
+}
 
-  const version = params.has('tv') ? (live.pub?.event.tvPage ?? null) : null;
-  const html = useTvPage(version);
-  const info = html !== null && live.pub ? breakInfo(live.pub, course, now) : null;
-  /** 3D 場景：null 還在準備、true 播放中、false 這台開不起來（留在原本的中場畫面） */
+/** LED 牆或電視的視窗。放什麼由場控台選，沒選就跟著流程（shared/screens.ts） */
+function Display({ id }: { id: ScreenId }) {
+  const live = useLive({ history: true, intervalMs: 700 });
+  const now = useNow(live.offset, 250);
+  const course = forcedCourse() ?? live.pub?.active ?? 'wed';
+  const [show, setShow] = useShow(id);
+  useOpenMark(id);
+  useScreenMode();
+
+  // 頒獎、總結一開始就換回「跟著流程」：不會因為之前固定在別的畫面，頒獎出不來
+  const mode = live.pub?.stage.mode ?? null;
+  const before = useRef(mode);
+  useEffect(() => {
+    if (before.current === 'market' && mode !== null && mode !== 'market') setShow('auto');
+    before.current = mode;
+  }, [mode]);
+
+  const rest = live.pub ? breakInfo(live.pub, course, now) : null;
+  const content = live.pub ? contentOf(id, show, live.pub.stage.mode, rest !== null) : null;
+
+  // 電視的中場是 3D 場景。準備好之前（或這台開不起來時）放原本的中場畫面；iframe 的位置固定，換過去時才不會重新載入
+  const html = useTvPage(id === 'tv' ? (live.pub?.event.tvPage ?? null) : null);
   const [scene, setScene] = useState<boolean | null>(null);
-  const resting = info !== null;
+  const resting = content === 'break';
   useEffect(() => setScene(null), [resting, html]);
+  const info: BreakInfo = rest ?? { line: '', leftMs: null, first: '' };
 
-  // 準備好之前，原本的中場畫面照常顯示；iframe 的位置固定，換過去時才不會重新載入
+  let body: ComponentChildren = null;
+  if (content === 'off') body = <main class="screen-off" aria-label="黑畫面" />;
+  else if (content === 'kv') body = <KeyVisual connected={live.connected} />;
+  // 流程上還不是中場（場控自己選的）時，原本的中場畫面沒有東西可以放，用主視覺
+  else if (content === 'break' && (id === 'led' || !rest)) body = <KeyVisual rest={info} connected={live.connected} />;
+  else body = <MainScreen key="main" live={live} course={course} now={now} marketOnly={show === 'market'} />;
   return (
     <>
-      {html !== null && info && scene !== false && <TvBreak key="tv" html={html} info={info} connected={live.connected} ready={scene === true} onReady={setScene} />}
-      {!(info && scene === true) && <MainScreen key="main" live={live} course={course} now={now} />}
+      {html !== null && resting && scene !== false && <TvBreak key="tv" html={html} info={info} connected={live.connected} ready={scene === true} onReady={setScene} />}
+      {!(resting && scene === true) && body}
+      <FullButton id={id} />
     </>
   );
 }
 
-function MainScreen({ live, course, now }: { live: ReturnType<typeof useLive>; course: CourseId; now: number }) {
+/** 全螢幕按鈕：剛打開、滑鼠移動時才出現，投影時不會擋到畫面 */
+function FullButton({ id }: { id: ScreenId }) {
+  const [seen, setSeen] = useState(true);
+  const [full, setFull] = useState(() => !!document.fullscreenElement);
+  useEffect(() => {
+    let timer = setTimeout(() => setSeen(false), 8000);
+    const wake = () => {
+      setSeen(true);
+      clearTimeout(timer);
+      timer = setTimeout(() => setSeen(false), 3000);
+    };
+    const change = () => setFull(!!document.fullscreenElement);
+    window.addEventListener('mousemove', wake);
+    window.addEventListener('keydown', wake);
+    document.addEventListener('fullscreenchange', change);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('mousemove', wake);
+      window.removeEventListener('keydown', wake);
+      document.removeEventListener('fullscreenchange', change);
+    };
+  }, []);
+  // 全螢幕時不留滑鼠游標在畫面上
+  useEffect(() => {
+    document.documentElement.classList.toggle('no-cursor', full && !seen);
+    return () => document.documentElement.classList.remove('no-cursor');
+  }, [full, seen]);
+  if (full || !document.fullscreenEnabled) return null;
+  return (
+    <button type="button" class={`screen-full${seen ? ' on' : ''}`} onClick={() => document.documentElement.requestFullscreen().catch(() => undefined)}>
+      {SCREEN_NAME[id]}：拖到定位後，按這裡全螢幕
+    </button>
+  );
+}
+
+function useScreenMode() {
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = 'dark';
     root.classList.add('screen-mode');
     return () => root.classList.remove('screen-mode');
   }, []);
+}
+
+/** marketOnly：頒獎時也只放投資即時 */
+function MainScreen({ live, course, now, marketOnly }: { live: ReturnType<typeof useLive>; course: CourseId; now: number; marketOnly?: boolean }) {
+  useScreenMode();
 
   if (!live.pub)
     return (
@@ -78,7 +166,7 @@ function MainScreen({ live, course, now }: { live: ReturnType<typeof useLive>; c
 
   // 頒獎與業師總結：同一個網址，由管理員頁切換
   const stage = live.pub.stage;
-  if (stage.mode !== 'market') {
+  if (stage.mode !== 'market' && !marketOnly) {
     const sc = stage.scene;
     const ranking = stage.mode === 'awards' && stage.scene.kind === 'ranking' ? stage.scene.course : null;
     const title = stage.mode === 'awards' ? '頒獎典禮' : '業師總結';
@@ -184,7 +272,7 @@ function nextAfterBreak(pub: PublicState, closed: CourseId): CourseId | null {
 }
 
 /** 現在是中場休息才有值：這一場封盤了還沒揭曉、另一場還沒開盤，或是已經切到下一場在等開盤 */
-function breakInfo(pub: PublicState, course: CourseId, now: number): BreakInfo | null {
+export function breakInfo(pub: PublicState, course: CourseId, now: number): BreakInfo | null {
   if (pub.stage.mode !== 'market') return null;
   const pc = pub.courses[course];
   let next: CourseId | null = null;

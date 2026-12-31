@@ -11,44 +11,23 @@ import { PeersTab } from './AdminPeers.tsx';
 import { RehearsalTab } from './AdminRehearsal.tsx';
 import { ResultsTab } from './AdminResults.tsx';
 import { JudgesCard, ScoresTab, useScoring } from './AdminScores.tsx';
-import { ApiError, rpc, storageGet, storageSet, useLive, useNow } from '../api.ts';
+import { ApiError, adminGet, adminSet, rpc, storageGet, storageSet, useLive, useNow } from '../api.ts';
 import { ConnectionDot, Logo, useToast } from '../ui/common.tsx';
 import { useConfirm } from '../ui/confirm.tsx';
 
-const PW_KEY = 'lab.admin';
-
-/** 管理員密碼只存在這個分頁（sessionStorage）：關掉分頁就要重新登入，現場電腦不會一直留著密碼 */
-function pwGet(): string | null {
-  try {
-    return sessionStorage.getItem(PW_KEY);
-  } catch {
-    return null;
-  }
-}
-function pwSet(value: string | null) {
-  try {
-    if (value === null) sessionStorage.removeItem(PW_KEY);
-    else sessionStorage.setItem(PW_KEY, value);
-  } catch {
-    // 私密瀏覽等情況無法存，忽略（重新整理後要再登入）
-  }
-}
+/** 後台帳號登入後拿到的憑證是 64 個十六進位字；不是的話就是備用密碼 */
+const isToken = (pw: string) => /^[0-9a-f]{64}$/.test(pw);
 
 export function Admin() {
-  const [pw, setPw] = useState<string | null>(() => {
-    // 舊版存在 localStorage（明碼、不會過期）：搬到這個分頁後刪掉
-    const old = storageGet(PW_KEY);
-    if (old !== null) {
-      storageSet(PW_KEY, null);
-      pwSet(old);
-    }
-    return pwGet();
-  });
+  const [pw, setPw] = useState<string | null>(adminGet);
+  const [notice, setNotice] = useState<string | null>(null);
   if (!pw) {
     return (
       <AdminLogin
+        notice={notice}
         onOk={(p) => {
-          pwSet(p);
+          adminSet(p);
+          setNotice(null);
           setPw(p);
         }}
       />
@@ -57,15 +36,19 @@ export function Admin() {
   return (
     <AdminPanel
       pw={pw}
-      onLogout={() => {
-        pwSet(null);
+      onLogout={(expired) => {
+        // 登出後憑證馬上失效；過期的不用再登出一次
+        if (!expired && isToken(pw)) rpc('lab_logout', { token: pw }).catch(() => undefined);
+        adminSet(null);
+        setNotice(expired ? '登入過期了，請重新登入' : null);
         setPw(null);
       }}
     />
   );
 }
 
-function AdminLogin({ onOk }: { onOk: (pw: string) => void }) {
+/** 還沒登入：到統一的登入頁。備用密碼收在下面，帳號被鎖住時才用 */
+function AdminLogin({ notice, onOk }: { notice: string | null; onOk: (pw: string) => void }) {
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -90,30 +73,40 @@ function AdminLogin({ onOk }: { onOk: (pw: string) => void }) {
         <Logo tone="white" size={36} />
       </header>
       <main>
-        <form class="card login-card" onSubmit={submit}>
+        <div class="card login-card">
           <h1 class="login-card-title">助教後台</h1>
-          <label class="field-label" for="admin-pw">
-            後台密碼
-          </label>
-          <input
-            ref={input}
-            id="admin-pw"
-            class="text-input"
-            type="password"
-            value={value}
-            onInput={(e) => setValue((e.target as HTMLInputElement).value)}
-            autocomplete="current-password"
-            aria-invalid={error !== null}
-            aria-describedby="admin-pw-error"
-            autoFocus
-          />
-          <p id="admin-pw-error" class="form-error" role="alert">
-            {error}
+          <p class="login-card-text" role="status">
+            {notice ?? '用你的名字和密碼，從登入頁進來'}
           </p>
-          <button class="btn btn-primary btn-lg btn-block" type="submit" disabled={!value || busy}>
-            {busy ? '登入中…' : '登入'}
-          </button>
-        </form>
+          <a class="btn btn-primary btn-lg btn-block" href="../">
+            到登入頁
+          </a>
+          <details class="login-backup">
+            <summary>帳號被鎖住，改用備用密碼</summary>
+            <form onSubmit={submit}>
+              <label class="field-label" for="admin-pw">
+                備用密碼
+              </label>
+              <input
+                ref={input}
+                id="admin-pw"
+                class="text-input"
+                type="password"
+                value={value}
+                onInput={(e) => setValue((e.target as HTMLInputElement).value)}
+                autocomplete="off"
+                aria-invalid={error !== null}
+                aria-describedby="admin-pw-error"
+              />
+              <p id="admin-pw-error" class="form-error" role="alert">
+                {error}
+              </p>
+              <button class="btn btn-block" type="submit" disabled={!value || busy}>
+                {busy ? '登入中…' : '進後台'}
+              </button>
+            </form>
+          </details>
+        </div>
       </main>
     </div>
   );
@@ -140,7 +133,7 @@ function normalize(ov: AdminOverview): AdminOverview {
   return ov;
 }
 
-function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
+function AdminPanel({ pw, onLogout }: { pw: string; onLogout: (expired?: boolean) => void }) {
   const live = useLive({ intervalMs: 2000 });
   const now = useNow(live.offset, 250);
   const toast = useToast();
@@ -192,7 +185,7 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
       setLoadError(null);
     } catch (err) {
       stale.current = true;
-      if (err instanceof ApiError && err.code === 'unauthorized') onLogout();
+      if (err instanceof ApiError && err.code === 'unauthorized') onLogout(true);
       else setLoadError((err as Error).message);
     }
   }
@@ -227,7 +220,7 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
       return true;
     } catch (err) {
       toast.show((err as Error).message, 'error');
-      if (err instanceof ApiError && err.code === 'unauthorized') onLogout();
+      if (err instanceof ApiError && err.code === 'unauthorized') onLogout(true);
       return false;
     } finally {
       setBusy(false);
@@ -278,10 +271,10 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
             學生端
           </a>
           <a href="../screen/" target="_blank" rel="noreferrer">
-            大螢幕
+            場控台
           </a>
           <ConnectionDot connected={live.connected} />
-          <button type="button" class="link-btn" onClick={onLogout}>
+          <button type="button" class="link-btn" onClick={() => onLogout()}>
             登出
           </button>
         </nav>

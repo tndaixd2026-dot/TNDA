@@ -12,6 +12,7 @@ import '../styles/peer.css';
 import '../styles/mentor.css';
 import '../styles/admin-scores.css';
 import '../styles/admin-extra.css';
+import '../styles/console.css';
 import './demo.css';
 import { storageGet } from '../api.ts';
 import { useToast } from '../ui/common.tsx';

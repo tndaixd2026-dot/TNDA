@@ -1,7 +1,7 @@
 // 登入：同一個網址，登入後依身分進到不同畫面（Home.tsx）。
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { LoginResult, PublicState } from '../../shared/types.ts';
-import { rpc } from '../api.ts';
+import { adminSet, rpc } from '../api.ts';
 import { Logo, pad2 } from '../ui/common.tsx';
 import { Intro, shouldPlayIntro } from '../ui/Intro.tsx';
 import { PayoutTable } from '../ui/Payout.tsx';
@@ -19,12 +19,22 @@ const TEST_ACCOUNTS: readonly { name: string; password: string; who: string }[] 
 ];
 
 const PASSWORD_HINTS = [
-  { who: '學生', hint: '生日四碼，例如 0403' },
+  { who: '學生', hint: '生日四碼，例如 0926' },
   { who: '業師、老師、助理', hint: '名牌背面的 4 碼' },
   { who: '來賓', hint: '用名牌上的名字和背面 4 碼' },
 ];
 
 const RULES = ['每場 100 萬，只能投別組', '沒有上限，可以 all in', '沒投完的錢，從自己組扣', '最後 5 分鐘暗盤，金額隱藏'];
+
+/** 後台帳號：憑證只留在這個分頁，然後到助教後台。用連結的方式過去，示範版才接得到（見 demo/shims.ts） */
+function enterAdmin(token: string) {
+  adminSet(token);
+  const link = document.createElement('a');
+  link.href = './admin/';
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
 
 /** 有滑鼠的裝置才自動把游標放進姓名；手機會跳出鍵盤擋住畫面 */
 function finePointer(): boolean {
@@ -85,7 +95,8 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
     setTestError(null);
     try {
       const res = await rpc<LoginResult>('lab_login', { name, password: pw });
-      onLogin(res.token);
+      if (res.me.role === 'admin') enterAdmin(res.token);
+      else onLogin(res.token);
     } catch (err) {
       fail((err as Error).message);
       setBusy(null);
@@ -218,10 +229,6 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
               </ol>
               <PayoutTable />
             </details>
-            <a class="login-admin" href="./admin/">
-              助教入口
-              <PeerIcon name="arrow" size={20} />
-            </a>
           </div>
         </div>
       </main>

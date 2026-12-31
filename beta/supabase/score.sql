@@ -907,6 +907,7 @@ begin
   select * into acc from lab.account a where a.name_key = v_key for update;
   v_new := not found;
   if not v_new and acc.role = 'student' then return lab.err('is_student', format('「%s」是學生，不能當業師', v_name)); end if;
+  if not v_new and acc.role = 'admin' then return lab.err('is_admin', format('「%s」是後台帳號，不能當業師', v_name)); end if;
   if v_new then
     insert into lab.account (name_key, name, role) values (v_key, v_name, 'mentor')
     on conflict (name_key) do update set role = 'mentor', name = excluded.name;

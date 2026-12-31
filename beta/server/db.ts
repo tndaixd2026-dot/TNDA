@@ -17,6 +17,8 @@ export interface DbOptions {
   /** null = 只在記憶體（測試用） */
   dataDir: string | null;
   adminPassword: string;
+  /** 後台帳號：[名字, 密碼] */
+  adminAccount?: [string, string];
   /** 暗盤長度；不給就用資料庫裡的設定（預設 5 分鐘） */
   darkMs?: number;
   /** 名單是空的時候放入的假資料 */
@@ -90,6 +92,7 @@ export async function openDb(opts: DbOptions) {
   await pg.waitReady;
   await pg.exec(SCHEMA_SQL);
   await pg.query('select lab.set_admin_password($1)', [opts.adminPassword]);
+  if (opts.adminAccount) await pg.query('select lab.set_admin_account($1, $2)', opts.adminAccount);
   if (opts.darkMs) await pg.query('update lab.config set dark_ms = $1 where id = 1', [opts.darkMs]);
   if (opts.scene) {
     await pg.exec(TEST_SEED_SQL);

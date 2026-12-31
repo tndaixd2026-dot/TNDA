@@ -279,3 +279,24 @@ export function storageSet(key: string, value: string | null) {
     // 私密瀏覽等情況無法存，忽略
   }
 }
+
+/**
+ * 進後台用的憑證（後台帳號登入後拿到的），或備用密碼；兩種都當成 pw 傳給 lab_admin_*。
+ * 只存在這個分頁（sessionStorage）：關掉分頁就要重新登入，現場電腦不會一直開著後台
+ */
+const ADMIN_KEY = 'lab.admin';
+export function adminGet(): string | null {
+  try {
+    return sessionStorage.getItem(ADMIN_KEY);
+  } catch {
+    return null;
+  }
+}
+export function adminSet(value: string | null) {
+  try {
+    if (value === null) sessionStorage.removeItem(ADMIN_KEY);
+    else sessionStorage.setItem(ADMIN_KEY, value);
+  } catch {
+    // 私密瀏覽等情況無法存，忽略（重新整理後要再登入）
+  }
+}

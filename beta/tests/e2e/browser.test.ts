@@ -13,6 +13,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 // 中文管理員密碼（從管理員頁的輸入框打進去）
 const ADMIN = '測試老師';
+/** 後台帳號：在登入頁登入就進後台 */
+const ADMIN_NAME = '後台測試員';
+const ADMIN_PIN = '5208';
 const DARK_SECONDS = 4;
 
 let server: ChildProcess;
@@ -74,6 +77,8 @@ beforeAll(async () => {
       PORT: String(port),
       HOST: '127.0.0.1',
       ADMIN_PASSWORD: ADMIN,
+      ADMIN_NAME,
+      ADMIN_PIN,
       DATA_DIR: dataDir,
       DARK_SECONDS: String(DARK_SECONDS),
     },
@@ -134,9 +139,7 @@ async function loginStudent(page: Page, name: string) {
 }
 
 async function loginAdmin(page: Page) {
-  await page.goto(base + '/admin/');
-  await page.getByLabel('後台密碼').fill(ADMIN);
-  await page.getByRole('button', { name: '登入', exact: true }).click();
+  await login(page, ADMIN_NAME, ADMIN_PIN);
   await page.locator('.admin-tabs').waitFor();
 }
 
@@ -170,9 +173,9 @@ describe('npm start 啟動後三個頁面都能開', () => {
     await page.context().close();
   });
 
-  it('大螢幕頁：未開盤畫面與 QR code', async () => {
+  it('電視：未開盤畫面與 QR code', async () => {
     const page = await openScreen();
-    const res = await page.goto(base + '/screen/');
+    const res = await page.goto(base + '/screen/?tv');
     expect(res?.status()).toBe(200);
     await page.locator('.pending-kicker', { hasText: /VSAI 開始|等待開盤/ }).waitFor();
     // QR code 指向學生頁
@@ -187,8 +190,11 @@ describe('npm start 啟動後三個頁面都能開', () => {
     // /admin 會導到 /admin/（和 GitHub Pages 一樣）
     expect(page.url()).toBe(`${base}/admin/`);
     expect(res?.status()).toBe(200);
-    await page.getByLabel('後台密碼').fill(ADMIN);
-    await page.getByRole('button', { name: '登入', exact: true }).click();
+    // 還沒登入：到統一的登入頁
+    await page.getByRole('link', { name: '到登入頁' }).click();
+    expect(new URL(page.url()).pathname).toBe('/');
+    await loginAdmin(page);
+    expect(page.url()).toBe(`${base}/admin/`);
     await page.getByText('等待開盤').waitFor();
     const main = page.locator('.main-action');
     await expect(main.innerText()).resolves.toContain('開盤');
@@ -280,7 +286,7 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     await scene('peer');
     await admin('lab_admin_phase', { course: 'wed', action: 'open' });
     const screen = await openScreen();
-    await screen.goto(base + '/screen/');
+    await screen.goto(base + '/screen/?tv');
     await screen.getByText('目前排行').waitFor();
 
     const phone = await openPhone();
@@ -519,11 +525,11 @@ describe('瀏覽器實測：中場休息投到電視', () => {
   const page = (say: string) =>
     `<!DOCTYPE html><html><head></head><body><p id="got"></p><script>onmessage=(e)=>{document.getElementById('got').textContent=JSON.stringify(e.data)};parent.postMessage({type:'${say}'},'*')</script></body></html>`;
 
-  it('電視換成 3D 場景加倒數，倒數也傳進場景；大螢幕不變；後台關掉就回到原本的畫面', async () => {
+  it('電視換成 3D 場景加倒數，倒數也傳進場景；LED 牆是主視覺加倒數；後台關掉就回到原本的畫面', async () => {
     await admin('lab_admin_page_save', { page: 'tv', html: page('tv-ready') });
     await scene('break');
-    const [tv, screen] = [await openScreen(), await openScreen()];
-    await Promise.all([tv.goto(base + '/screen/?tv'), screen.goto(base + '/screen/')]);
+    const [tv, led] = [await openScreen(), await openScreen()];
+    await Promise.all([tv.goto(base + '/screen/?tv'), led.goto(base + '/screen/?led')]);
     await tv.locator('.tvb.on').waitFor();
     await expect(tv.locator('.tvb-time').innerText()).resolves.toMatch(/^0[789]:\d\d$/);
     await expect(tv.locator('.tvb-text').innerText()).resolves.toMatch(/中場休息\s+\d\d:\d\d 跨域開始/);
@@ -534,22 +540,26 @@ describe('瀏覽器實測：中場休息投到電視', () => {
     // 場景碰不到這個網站的資料
     await expect(tv.frames()[1].evaluate(() => self.origin)).resolves.toBe('null');
 
-    await screen.locator('.waiting-title', { hasText: '中場休息' }).waitFor();
-    await expect(screen.locator('.tvb').count()).resolves.toBe(0);
+    // LED 牆：主視覺加倒數，沒有 3D 場景
+    await led.locator('.kv .tvb-text', { hasText: '中場休息' }).waitFor();
+    await expect(led.locator('.kv .tvb-time').innerText()).resolves.toMatch(/^0[789]:\d\d$/);
+    await expect(led.locator('.tvb').count()).resolves.toBe(0);
 
     await admin('lab_admin_tv', { on_off: false });
     await tv.locator('.waiting-title', { hasText: '中場休息' }).waitFor();
     await expect(tv.locator('.tvb').count()).resolves.toBe(0);
     await admin('lab_admin_tv', { on_off: true });
     await tv.locator('.tvb.on').waitFor();
-    // 跨域開盤：電視跟著大螢幕換成走勢圖
+    // 跨域開盤：電視換成走勢圖，LED 牆只剩主視覺
     await admin('lab_admin_set_active', { course: 'thu' });
     await tv.locator('.tvb.on').waitFor();
     await admin('lab_admin_phase', { course: 'thu', action: 'open' });
     await tv.getByText('目前排行').waitFor();
     await expect(tv.locator('.tvb').count()).resolves.toBe(0);
+    await led.locator('.tvb-bar').waitFor({ state: 'detached' });
+    await expect(led.locator('.kv-art').isVisible()).resolves.toBe(true);
     await tv.context().close();
-    await screen.context().close();
+    await led.context().close();
   });
 
   it('3D 開不起來：電視留在原本的中場畫面', async () => {
@@ -563,5 +573,90 @@ describe('瀏覽器實測：中場休息投到電視', () => {
     await expect(tv.locator('.waiting-title').isVisible()).resolves.toBe(true);
     await admin('lab_admin_page_save', { page: 'tv', html: null });
     await tv.context().close();
+  });
+});
+
+describe('瀏覽器實測：場控台', () => {
+  it('打開 LED 牆和電視兩個視窗，各自選要放什麼；頒獎開始就換回跟著流程', async () => {
+    await scene('live');
+    const con = await openLaptop();
+    await con.goto(base + '/screen/');
+    const card = (name: string) => con.locator('.console-card', { hasText: name });
+    const [led, tv] = [card('LED 牆'), card('電視')];
+    await led.getByText('視窗還沒打開').waitFor();
+    await expect(led.locator('.console-now strong').innerText()).resolves.toBe('主視覺');
+    await expect(tv.locator('.console-now strong').innerText()).resolves.toBe('投資即時');
+
+    const open = async (c: typeof led) => (await Promise.all([con.waitForEvent('popup'), c.getByRole('button', { name: '打開視窗' }).click()]))[0];
+    const ledWin = await open(led);
+    const tvWin = await open(tv);
+    await ledWin.locator('.kv-art').waitFor();
+    // 主視覺真的有畫出來
+    await expect.poll(() => ledWin.locator('.kv-art').evaluate((i) => (i as HTMLImageElement).naturalWidth), { timeout: 5000 }).toBeGreaterThan(0);
+    await tvWin.getByText('目前排行').waitFor();
+    await led.getByText('視窗開著').waitFor();
+    await tv.getByText('視窗開著').waitFor();
+
+    // 只換 LED 牆，電視不動
+    await led.getByText('投資即時', { exact: true }).click();
+    await ledWin.getByText('目前排行').waitFor();
+    await led.getByText('黑畫面', { exact: true }).click();
+    await ledWin.locator('.screen-off').waitFor();
+    await expect(tvWin.getByText('目前排行').isVisible()).resolves.toBe(true);
+    // 重新整理後還是同一個；再按一次只叫到前面，不重新載入
+    await ledWin.reload();
+    await ledWin.locator('.screen-off').waitFor();
+    await ledWin.evaluate(() => Object.assign(window, { kept: true }));
+    await led.getByRole('button', { name: '把視窗叫到前面' }).click();
+    await expect(ledWin.evaluate(() => (window as unknown as { kept?: boolean }).kept)).resolves.toBe(true);
+    expect(con.context().pages()).toHaveLength(3);
+    // 還沒到中場也可以先放中場畫面
+    await led.getByText('中場休息', { exact: true }).click();
+    await ledWin.locator('.kv .tvb-text', { hasText: '中場休息' }).waitFor();
+
+    await scene('award');
+    await admin('lab_admin_stage', { action: 'awards' });
+    await ledWin.locator('.stage-mode-awards').waitFor();
+    await tvWin.locator('.stage-mode-awards').waitFor();
+    await expect(led.getByRole('radio', { name: '跟著流程' }).isChecked()).resolves.toBe(true);
+    // 頒獎時電視也可以固定放投資即時
+    await tv.getByText('投資即時', { exact: true }).click();
+    await tvWin.locator('.stage-mode-awards').waitFor({ state: 'detached' });
+
+    await ledWin.close();
+    await led.getByText('視窗還沒打開').waitFor();
+    await con.context().close();
+  });
+});
+
+describe('瀏覽器實測：後台帳號', () => {
+  it('在登入頁登入就進後台；重新整理還在；登出後要重新登入；鎖住時用備用密碼進來解鎖', async () => {
+    const page = await openLaptop();
+    await loginAdmin(page);
+    expect(page.url()).toBe(`${base}/admin/`);
+    await page.reload();
+    await page.locator('.admin-tabs').waitFor();
+    // 憑證不留在瀏覽器裡：關掉分頁就沒了
+    await expect(page.evaluate(() => Object.values(localStorage).some((v) => /^[0-9a-f]{64}$/.test(v)))).resolves.toBe(false);
+    const token = await page.evaluate(() => sessionStorage.getItem('lab.admin'));
+    await page.getByRole('button', { name: '登出' }).click();
+    await page.getByRole('link', { name: '到登入頁' }).waitFor();
+    await expect.poll(async () => ((await rpcJson('lab_admin_check', { pw: token })) as { error?: string }).error).toBe('unauthorized');
+
+    for (let i = 0; i < 3; i++) {
+      await login(page, ADMIN_NAME, '0000');
+      await page.locator('.login-error', { hasText: '密碼不對' }).waitFor();
+    }
+    await login(page, ADMIN_NAME, ADMIN_PIN);
+    await page.locator('.login-error', { hasText: '錯太多次' }).waitFor();
+    await page.goto(base + '/admin/');
+    await page.getByText('帳號被鎖住，改用備用密碼').click();
+    await page.getByLabel('備用密碼', { exact: true }).fill(ADMIN);
+    await page.getByRole('button', { name: '進後台' }).click();
+    await page.getByRole('button', { name: /事前準備/ }).click();
+    await page.getByRole('button', { name: `解鎖：${ADMIN_NAME}` }).click();
+    await page.getByText(`「${ADMIN_NAME}」可以登入了`).waitFor();
+    await loginAdmin(await (await browser.newContext()).newPage());
+    await page.context().close();
   });
 });

@@ -488,10 +488,10 @@ describe('帳號與密碼', () => {
     expect((await call<Err>('lab_login', { name: '乙', password: STUDENT_PW })).error).toBe('locked');
     // 管理員重設密碼：解鎖，而且舊的登入失效
     const s1 = await call<{ ok: boolean }>('lab_admin_account_save', {
-      pw: PW, entries: [{ name: '甲', role: 'student', password: '0403' }], apply: true });
+      pw: PW, entries: [{ name: '甲', role: 'student', password: '0926' }], apply: true });
     expect(s1.ok).toBe(true);
     expect((await call<Err>('lab_me', { token: ok.token })).error).toBe('bad_session');
-    expect((await call<{ token?: string }>('lab_login', { name: '甲', password: '0403' })).token).toBeTruthy();
+    expect((await call<{ token?: string }>('lab_login', { name: '甲', password: '0926' })).token).toBeTruthy();
     expect((await call<Err>('lab_admin_account_save', { pw: 'x', entries: [], apply: true })).error).toBe('unauthorized');
   });
 
@@ -587,12 +587,12 @@ describe('登入憑證', () => {
     expect(await works(token)).toBe(true);
   });
 
-  it('密碼不對的提示說得出下一步：學生是生日，其他人看名牌背面', async () => {
+  it('密碼不對的提示說得出下一步：學生是生日，其他人是 4 碼數字', async () => {
     const wrong = async (name: string) => (await call<Err>('lab_login', { name, password: 'nope' })).message;
     await account('巴菲特');
     await call('lab_admin_account_save', { pw: PW, entries: [{ name: '王業師', role: 'mentor' }], apply: true });
-    expect(await wrong('甲')).toBe('密碼不對，請輸入生日四碼，例如 0403');
-    for (const name of ['巴菲特', '王業師']) expect(await wrong(name)).toBe('密碼不對，請輸入名牌背面的 4 碼數字');
+    expect(await wrong('甲')).toBe('密碼不對，請輸入生日四碼，例如 0926');
+    for (const name of ['巴菲特', '王業師']) expect(await wrong(name)).toBe('密碼不對，請再輸入一次 4 碼數字');
   });
 });
 
@@ -619,9 +619,9 @@ describe('先建成別的身分，後來進了學生名單', () => {
     for (const password of ['7777', STUDENT_PW, '']) expect((await call<Err>('lab_login', { name: '插班生', password })).error).toBe('no_password');
     const inserted = async () => (await call<AdminOverview>('lab_admin_overview', { pw: PW })).accounts.find((a) => a.name === '插班生');
     expect(await inserted()).toMatchObject({ role: 'student', hasPassword: false, pin: null });
-    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '插班生', role: 'student', password: '0403' }], apply: true });
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '插班生', role: 'student', password: '0926' }], apply: true });
     expect(await inserted()).toMatchObject({ hasPassword: true, pin: null });
-    const l = await call<{ me: MeState }>('lab_login', { name: '插班生', password: '0403' });
+    const l = await call<{ me: MeState }>('lab_login', { name: '插班生', password: '0926' });
     expect(l.me.courses.wed?.alloc).toEqual({ 第1組: 10 * W });
     expect((await db.pg.query(`select 1 from lab.alloc where course = 'thu'`)).rows).toEqual([]);
     // 再匯入同一份：已經是學生，密碼不動
@@ -1010,8 +1010,8 @@ describe('全面檢查（2026-12-08）', () => {
     expect(r.applied).toBe(true);
     // 業師的密碼不能用了，要重新設定成生日四碼
     expect((await call<Err>('lab_login', { name: '庚', password: '8888' })).error).toBe('no_password');
-    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '庚', role: 'student', password: '0403' }], apply: true });
-    const l = await call<{ token: string; me: MeState }>('lab_login', { name: '庚', password: '0403' });
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '庚', role: 'student', password: '0926' }], apply: true });
+    const l = await call<{ token: string; me: MeState }>('lab_login', { name: '庚', password: '0926' });
     expect(l.me.role).toBe('student');
     expect(l.me.courses.wed?.group).toBe('第2組');
     await phase('wed', 'open');

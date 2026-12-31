@@ -7,6 +7,8 @@ import { buildCall, headersFor, RpcError, SCHEMA_SQL, SIGNATURE_SQL, TEST_SEED_S
 export interface PgOptions {
   url: string;
   adminPassword: string;
+  /** 後台帳號：[名字, 密碼] */
+  adminAccount?: [string, string];
   /** 暗盤長度；不給就用資料庫裡的設定 */
   darkMs?: number;
   /** 測試版：載入假資料的函式，名單是空的時候切到這個情境 */
@@ -42,6 +44,7 @@ export async function openPg(opts: PgOptions): Promise<RpcDb & { pool: pg.Pool }
     await ensureRoles(client);
     await client.query(SCHEMA_SQL);
     await client.query('select lab.set_admin_password($1)', [opts.adminPassword]);
+    if (opts.adminAccount) await client.query('select lab.set_admin_account($1, $2)', opts.adminAccount);
     if (opts.darkMs) await client.query('update lab.config set dark_ms = $1 where id = 1', [opts.darkMs]);
     if (opts.scene) {
       await client.query(TEST_SEED_SQL);

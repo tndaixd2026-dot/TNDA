@@ -6,8 +6,8 @@ const acc = (name: string, role: Role, pin: string | null = null): AdminAccount 
 
 describe('名牌帳號', () => {
   it('每行一個名字，可以自己指定 4 碼；重複、不是 4 碼數字會說是哪一行', () => {
-    expect(parseBadges(' 巴菲特 \r\n\n郭台銘, 2317\n王小美\t0403\n')).toEqual({
-      entries: [{ name: '巴菲特' }, { name: '郭台銘', password: '2317' }, { name: '王小美', password: '0403' }], errors: [] });
+    expect(parseBadges(' 巴菲特 \r\n\n郭台銘, 2317\n王小美\t0926\n')).toEqual({
+      entries: [{ name: '巴菲特' }, { name: '郭台銘', password: '2317' }, { name: '王小美', password: '0926' }], errors: [] });
     expect(parseBadges('巴菲特\n巴菲特\n庫克, AAPL\n, 1234').errors).toEqual(['第 2 行：「巴菲特」重複了', '第 3 行：「庫克」的密碼要是 4 碼數字', '第 4 行沒有名字']);
   });
 

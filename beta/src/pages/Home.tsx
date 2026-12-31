@@ -1,5 +1,5 @@
 // 同一個網址的入口：登入 → 依身分分流。
-//   學生：投資＋互評　業師：評分＋投資　老師、助理、來賓：投資　助教：登入頁的「助教入口」→ admin/
+//   學生：投資＋互評　業師：評分＋投資　老師、助理、來賓：投資　後台帳號：admin/（Login.tsx）
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { COURSE_IDS, ROLE_LABEL, courseLabel, type MeState, type PublicState } from '../../shared/types.ts';

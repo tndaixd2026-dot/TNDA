@@ -196,6 +196,7 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
   const [editing, setEditing] = useState<string | null>(null);
   const students = ov.accounts.filter((a) => a.role === 'student');
   const noPw = students.filter((a) => !a.hasPassword);
+  const admins = ov.accounts.filter((a) => a.role === 'admin');
 
   async function save(entries: PasswordEntry[], done: string) {
     setBusy(true);
@@ -222,7 +223,7 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
     for (const line of pwCsv.split(/\r?\n/)) {
       const [name, raw] = line.split(/[\t,，]/).map((s) => s?.trim() ?? '');
       if (!name || !raw || name === '姓名') continue;
-      // 從試算表貼上時，生日四碼常被當成數字吃掉開頭的 0（0403 → 403）：補回 4 碼
+      // 從試算表貼上時，生日四碼常被當成數字吃掉開頭的 0（0926 → 926）：補回 4 碼
       const password = /^\d{1,3}$/.test(raw) ? raw.padStart(4, '0') : raw;
       entries.push({ name, role: 'student', password });
     }
@@ -237,7 +238,7 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
       {editing === a.name ? (
         <PasswordForm
           name={a.name}
-          placeholder="生日四碼，例如 0403"
+          placeholder="生日四碼，例如 0926"
           busy={busy}
           onCancel={() => setEditing(null)}
           onSave={async (password) => {
@@ -246,9 +247,11 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
         />
       ) : (
         <span class="account-tools">
-          <button type="button" class="link-btn" disabled={busy} aria-label={`${a.hasPassword ? '改密碼' : '設定密碼'}：${a.name}`} onClick={() => setEditing(a.name)}>
-            {a.hasPassword ? '改密碼' : '設定密碼'}
-          </button>
+          {a.role !== 'admin' && (
+            <button type="button" class="link-btn" disabled={busy} aria-label={`${a.hasPassword ? '改密碼' : '設定密碼'}：${a.name}`} onClick={() => setEditing(a.name)}>
+              {a.hasPassword ? '改密碼' : '設定密碼'}
+            </button>
+          )}
           {a.locked && (
             <button type="button" class="link-btn" disabled={busy} aria-label={`解鎖：${a.name}`} onClick={() => void save([{ name: a.name, role: a.role, unlock: true }], `「${a.name}」可以登入了`)}>
               解鎖
@@ -268,6 +271,12 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
       <p class="muted">
         業師、老師、助理、來賓在<a class="adm-inline-link" href="#prep-badges">名牌帳號</a>
       </p>
+      {admins.length > 0 && (
+        <>
+          <p class="muted">後台帳號：在登入頁登入就進後台，錯 3 次會鎖住，在這裡解鎖</p>
+          <ul class="account-list">{admins.map(row)}</ul>
+        </>
+      )}
       {noPw.length > 0 && (
         <>
           <p class="form-error">{noPw.length} 位還沒有密碼，不能登入</p>
@@ -286,7 +295,7 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
         class="text-area"
         rows={3}
         value={pwCsv}
-        placeholder={'王小明, 0403\n李小華, 1103'}
+        placeholder={'王小明, 0926\n李小華, 1103'}
         spellcheck={false}
         onInput={(e) => setPwCsv((e.target as HTMLTextAreaElement).value)}
       />
