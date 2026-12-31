@@ -385,12 +385,16 @@ begin
             where mv.new_grp is not null and exists (select 1 from lab.score s where s.course = c and s.grp = mv.old_grp
                                                        and num_nonnulls(s.creative, s.visual, s.experience) > 0)
             group by mv.new_grp having count(*) > 1) m);
-    -- 填好的道具擺位跟不到新的組：組名和組員一起改了一半以上
+    -- 填好的道具擺位：跟不到新的組（組名和組員一起改了一半以上、整組拿掉），或兩組併成一組只能留一份
     res := res || array(
-      select format('「%s」填好的道具擺位對不到新的組，匯入後要請他們重填', mv.old_grp)
-      from lab.group_moves(c, cmp) with ordinality as mv(old_grp, new_grp, o)
-      join lab.placement p on p.course = c and p.grp = mv.old_grp
-      where mv.new_grp is null order by mv.o);
+      select case when m.new_grp is null then format('「%s」填好的道具擺位不會帶到新名單', m.olds[1])
+                  else format('「%s」併成「%s」，道具擺位只留「%s」的', array_to_string(m.olds, '」和「'), m.new_grp, m.olds[1]) end
+      from (select mv.new_grp, array_agg(mv.old_grp order by mv.o) as olds, min(mv.o) as o
+            from lab.group_moves(c, cmp) with ordinality as mv(old_grp, new_grp, o)
+            join lab.placement p on p.course = c and p.grp = mv.old_grp
+            group by mv.new_grp, case when mv.new_grp is null then mv.old_grp end
+            having mv.new_grp is null or count(*) > 1) m
+      order by m.o);
   end loop;
   -- 和業師、老師、助理、來賓同名：匯入後變成學生（見 ensure_student_accounts）
   res := res || array(

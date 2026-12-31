@@ -62,7 +62,11 @@ export const PLACEMENT_MAX = 500;
 export const emptyPlacement = (): PlacementForm => ({ code: null, lines: [], place: '', own: '', note: '' });
 export const placementForm = (s: PlacementForm | null): PlacementForm => (s ? { code: s.code, lines: s.lines, place: s.place, own: s.own, note: s.note } : emptyPlacement());
 
-export const samePlacement = (a: PlacementForm, b: PlacementForm): boolean => JSON.stringify([a.code, a.lines, a.place, a.own, a.note]) === JSON.stringify([b.code, b.lines, b.place, b.own, b.note]);
+/** 內容一不一樣。頭尾的空白不算：資料庫存的時候會去掉 */
+export const samePlacement = (a: PlacementForm, b: PlacementForm): boolean => {
+  const key = (f: PlacementForm) => JSON.stringify([f.code, f.lines, f.place.trim(), f.own.trim(), f.note.trim()]);
+  return key(a) === key(b);
+};
 
 /** 道具放哪裡：照圖擺的是一樣一行，用文字寫的就是那一段 */
 export const placeLines = (f: PlacementForm): string[] => (f.code !== null ? f.lines : f.place.split('\n').filter((x) => x.trim()));
@@ -71,6 +75,8 @@ export const placeLines = (f: PlacementForm): string[] => (f.code !== null ? f.l
 const OWN_LINE = '自備道具：';
 /** 圖上有沒有放自備道具：和「自己帶的道具」要對得起來，助教才知道是什麼、放哪裡 */
 export const ownOnPlan = (f: PlacementForm): boolean => f.code !== null && f.lines.some((x) => x.startsWith(OWN_LINE));
+/** 圖上只有自備道具（只用 LED 牆的組）：沒有要帶就選「不用另外擺道具」，不是把道具拿掉 */
+export const onlyOwnOnPlan = (f: PlacementForm): boolean => ownOnPlan(f) && f.lines.every((x) => x.startsWith(OWN_LINE) || x.startsWith('擺法：'));
 
 /** 給助教貼到群組的文字 */
 export function placementText(groups: AdminPlacementGroup[]): string {

@@ -165,6 +165,7 @@ export function RehearsalTab({ ctx }: { ctx: AdminCtx }) {
           </label>
         )}
         {page?.updatedAt != null && <span class="ads-note">{taipeiDateTime(page.updatedAt)} 更新。換新版時，把資料夾裡的檔案全部選起來</span>}
+        {url && <span class="ads-note">在這裡拖動道具只是試看，不會存</span>}
         {url && filled > 0 && <span class="ads-note">{filled >= total ? '每一組都照他們填的擺' : `有 ${filled} 組照他們填的擺，其他組先用第一種擺法`}</span>}
       </div>
     </div>

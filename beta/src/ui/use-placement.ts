@@ -77,11 +77,14 @@ export interface Draft {
   form: PlacementForm;
   /** 開始填的時候看到的那一份 */
   base: number;
+  /** 換成圖之前寫的文字、換成文字之前的擺位代碼：反悔時拿得回來 */
+  wrote?: string;
+  plan?: string;
 }
-const draftKey = (name: string, c: PlacementCourse) => `lab.placement:${name}:${c.course}:${c.group}`;
 export const baseOf = (c: PlacementCourse) => c.saved?.at ?? 0;
 /** 是不是同一組：只改組名（還是同一個組號）不算換組 */
 export const sameGroup = (c: PlacementCourse) => `${c.course}:${c.stage ?? c.group}`;
+const draftKey = (name: string, c: PlacementCourse) => `lab.placement:${name}:${sameGroup(c)}`;
 
 /** 之後有組員存了新的一份也留著：打開接著改，儲存時會再問要留哪一份 */
 export function readDraft(name: string, c: PlacementCourse): Draft | null {
@@ -90,11 +93,15 @@ export function readDraft(name: string, c: PlacementCourse): Draft | null {
     if (!d || typeof d.form?.own !== 'string' || typeof d.base !== 'number') return null;
     const form = { ...placementForm(null), ...d.form };
     // 和現在存好的一樣（送出去了，只是沒收到回覆）就不用再留
-    return c.saved && samePlacement(form, placementForm(c.saved)) ? null : { form, base: d.base };
+    if (c.saved && samePlacement(form, placementForm(c.saved))) {
+      writeDraft(name, c, null);
+      return null;
+    }
+    return { form, base: d.base, wrote: typeof d.wrote === 'string' ? d.wrote : undefined, plan: typeof d.plan === 'string' ? d.plan : undefined };
   } catch {
     return null;
   }
 }
-export function writeDraft(name: string, c: PlacementCourse, base: number, form: PlacementForm | null) {
-  storageSet(draftKey(name, c), form ? JSON.stringify({ form, base } satisfies Draft) : null);
+export function writeDraft(name: string, c: PlacementCourse, draft: Draft | null) {
+  storageSet(draftKey(name, c), draft && JSON.stringify(draft));
 }

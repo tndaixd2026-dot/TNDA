@@ -655,7 +655,7 @@ describe('瀏覽器實測：道具擺位', () => {
     await other.getByRole('button', { name: '開始填' }).click();
     await other.getByText('擺位圖沒有打開').waitFor();
     await other.getByRole('button', { name: '儲存' }).click();
-    await other.getByText('還沒寫').waitFor();
+    await other.getByText('還沒寫道具要放在哪裡').waitFor();
     await other.getByLabel('放在哪裡').fill('電視放台前正中間');
     await other.getByRole('button', { name: '儲存' }).click();
     await other.getByRole('heading', { name: '你已經填好了' }).waitFor();
@@ -689,16 +689,46 @@ describe('瀏覽器實測：道具擺位', () => {
     await page.locator('.plc-foot').getByText('擺法：燈板側').waitFor();
     await page.getByRole('button', { name: '回上一頁' }).click();
     await page.getByText('你上次改到一半').waitFor();
+    // 助教改了組名：草稿還在
+    const { roster } = (await rpcJson('lab_admin_overview', {})) as { roster: { name: string; course: string; group: string }[] };
+    const old = roster.find((r) => r.name === '王小明' && r.course === 'wed')!.group;
+    const renamed = roster.map((x) => (x.course === 'wed' && x.group === old ? { ...x, group: `${old}二號` } : x));
+    expect(((await rpcJson('lab_admin_roster', { entries: renamed, apply: true })) as { errors: string[] }).errors).toEqual([]);
+    await page.reload();
+    await page.locator('.peer-what', { hasText: '二號' }).waitFor();
+    await page.getByText('你上次改到一半').waitFor();
     await page.getByRole('button', { name: '不要了，用存好的這一份' }).click();
     await page.getByText('需要再修改嗎').waitFor();
     await expect(page.locator('.plc-ans').innerText()).resolves.toBe(saved);
+    // 圖打不開先改用文字，圖回來以後從原本的位置開始，不是第一種擺法
+    await page.getByRole('button', { name: '我要修改' }).click();
+    await plan(page).getByRole('button', { name: '擺法3' }).click();
+    await page.getByRole('button', { name: '回上一頁' }).click();
+    await admin('lab_admin_page_save', { page: 'public', html: null });
+    await page.reload();
+    await page.getByRole('button', { name: '接著改我的' }).click();
+    await page.getByText('擺位圖沒有打開').waitFor();
+    await page.getByRole('button', { name: '改用文字寫' }).click();
+    await page.getByRole('button', { name: '回上一頁' }).click();
+    await admin('lab_admin_page_save', { page: 'public', html: PLAN_STUB });
+    await page.reload();
+    await page.getByRole('button', { name: '接著改我的' }).click();
+    await page.getByRole('button', { name: '改在圖上擺' }).click();
+    await plan(page).getByText('vsai-1 3').waitFor();
+    // 換成圖、動過以後離開：原本寫的文字也還拿得回來
+    await plan(page).getByRole('button', { name: '擺法2' }).click();
+    await page.getByRole('button', { name: '回上一頁' }).click();
+    await page.getByRole('button', { name: '接著改我的' }).click();
+    await page.getByRole('button', { name: '用原本寫的' }).click();
+    await expect(page.getByLabel('放在哪裡').inputValue()).resolves.toContain('擺法：講台側');
+    await page.getByRole('button', { name: '回上一頁' }).click();
     // 換到沒有人填的那一組：放了自備道具就要寫
     await page.locator('.peer-course', { hasText: '跨域' }).click();
     await page.getByRole('button', { name: '開始填' }).click();
     await plan(page).getByRole('button', { name: '加自備道具' }).click();
     await page.getByRole('button', { name: '下一步' }).click();
     await page.getByRole('button', { name: '儲存' }).click();
-    await page.getByText('還沒寫').waitFor();
+    await page.getByText('還沒寫自備道具是什麼').waitFor();
     await expect.poll(() => page.evaluate(() => document.activeElement?.id), { timeout: 2000 }).toBe('plc-own');
     await page.getByLabel('自己帶的道具').fill('摺疊桌 1 張');
     await page.getByRole('button', { name: '儲存' }).click();
@@ -729,6 +759,13 @@ describe('瀏覽器實測：道具擺位', () => {
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await page.getByText('助教把你換到這一組了').waitFor();
     await page.locator('.peer-what', { hasText: '第3組' }).waitFor();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.className), { timeout: 2000 }).toBe('plc-moved');
+    // 移出跨域的名單：說不在名單上，不是說換到 VSAI 那一組
+    await page.getByRole('button', { name: /開始填|我要修改/ }).click();
+    await page.locator('.plc-head').waitFor();
+    await rpcJson('lab_admin_roster', { entries: roster.filter((x) => !(x.name === '王小明' && x.course === 'thu')), apply: true });
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.getByText('你已經不在跨域（週四）的名單上').waitFor();
     await page.context().close();
     await scene('peer');
   });

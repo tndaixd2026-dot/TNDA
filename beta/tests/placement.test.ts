@@ -178,9 +178,17 @@ describe('助教', () => {
     await save('丁', 'thu', FORM);
     const rows = ROSTER.filter((x) => !(x.name === '丁')).map((x) => (x.group === '第二組：積木' ? { ...x, group: '第二組：新積木' } : x));
     const r = await call<{ errors: string[]; warnings: string[] }>('lab_admin_roster', { pw: PW, entries: rows, apply: false });
-    expect(r.warnings).toContain('「第二組：積木」填好的道具擺位對不到新的組，匯入後要請他們重填');
+    expect(r.warnings).toContain('「第二組：積木」填好的道具擺位不會帶到新名單');
     const same = await call<{ errors: string[]; warnings: string[] }>('lab_admin_roster', { pw: PW, entries: ROSTER.map((x) => ({ ...x, group: x.group.replace('積木', '新積木') })), apply: false });
     expect(same.warnings.join()).not.toContain('道具擺位');
+    // 兩組併成一組：只留得下一份，說清楚留哪一組的
+    await save('甲', 'wed', FORM);
+    await save('丙', 'wed', { ...FORM, own: '陀螺' });
+    const one = ROSTER.map((x) => (x.course === 'wed' ? { ...x, group: '第一組：合併' } : x)).concat({ name: '己', course: 'wed', group: '第二組：新的' });
+    const merged = await call<{ errors: string[]; warnings: string[] }>('lab_admin_roster', { pw: PW, entries: one, apply: true });
+    expect(merged.errors).toEqual([]);
+    expect(merged.warnings).toContain('「第一組：風箏」和「第四組：陀螺」併成「第一組：合併」，道具擺位只留「第一組：風箏」的');
+    expect(course(await load('丙'), 'wed').saved).toMatchObject({ by: '甲', own: '摺疊桌 1 張' });
   });
 
   it('填好的代碼跟著 3D 頁面一起給；沒有姓名和文字', async () => {

@@ -56,7 +56,7 @@ export function PlacementTab({ ctx }: { ctx: AdminCtx }) {
             <strong>{done}</strong> / {data.groups.length} 組填好了
           </p>
           <p class="apl-state" role="status">
-            {data.open ? '收件中，同組的人都可以改' : '已經停止收件，學生只能看'}
+            {data.open ? '收件中，同組的人都可以改' : '已經停止收件，學生只能看。要改就先重新開放，請那一組改'}
           </p>
         </div>
         <div class="apl-actions">

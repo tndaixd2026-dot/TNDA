@@ -155,6 +155,7 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
   const [say, setSay] = useSay();
   // 填完回來：游標放到結果那裡，用鍵盤和螢幕報讀的人才接得下去
   const land = useRef(false);
+  const [why, setWhy] = useState<{ at: string; text: string } | null>(null);
   function onLogout(msg?: string) {
     // 剛打的字馬上開始送，endSession 才等得到
     peer.store.flush();
@@ -167,6 +168,7 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
     if (t === tab) return;
     tabSet(t);
     setTabState(t);
+    setWhy(null);
     window.scrollTo(0, 0);
   }
 
@@ -185,17 +187,20 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
   const filling = tab === 'place' && placing !== null && !!placeCur && placing === sameGroup(placeCur);
   function endPlacing(text: string | null) {
     land.current = true;
+    setWhy(null);
     setPlacing(null);
     setSay(text);
     window.scrollTo(0, 0);
   }
-  // 填到一半助教把人換到別組：這一份是原本那一組的，回到摘要看新的組
+  // 填到一半助教把人換到別組、移出那堂課：這一份是原本那一組的，回到摘要說清楚。at＝說給哪一組看的
   const moved = placing !== null && !!placeCur && placing !== sameGroup(placeCur);
-  const [movedTo, setMovedTo] = useState<string | null>(null);
   useEffect(() => {
     if (!moved) return;
-    setMovedTo(sameGroup(placeCur!));
-    endPlacing(null);
+    const from = COURSE_IDS.find((c) => placing!.startsWith(`${c}:`));
+    const text = from && from !== placeCur!.course ? `你已經不在${courseLabel(from)}的名單上，剛剛填的沒有存進去。名單有錯請找助教` : '助教把你換到這一組了。你剛剛填的是原本那一組的，沒有存進去';
+    setWhy({ at: sameGroup(placeCur!), text });
+    setPlacing(null);
+    window.scrollTo(0, 0);
   }, [moved]);
   return (
     <>
@@ -220,13 +225,16 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
               me={me.name}
               place={place}
               course={placeCourse}
-              onCourse={setPlaceCourse}
+              onCourse={(c) => {
+                setWhy(null);
+                setPlaceCourse(c);
+              }}
               onEdit={(c) => {
-                setMovedTo(null);
+                setWhy(null);
                 setPlacing(sameGroup(c));
               }}
               land={land}
-              moved={!!placeCur && movedTo === sameGroup(placeCur)}
+              moved={placeCur && why?.at === sameGroup(placeCur) ? why.text : null}
             />
           )}
           {tab === 'peer' && <Peer {...props} peer={peer} onInvest={on ? () => setTab('invest') : undefined} />}

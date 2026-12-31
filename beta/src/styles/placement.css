@@ -51,6 +51,7 @@
 }
 .plc-moved {
   margin-bottom: 16px !important;
+  outline: none;
 }
 
 /* 填好的內容 */
@@ -334,6 +335,22 @@
   }
   .plc-foot .btn {
     min-height: 44px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .plc-news {
+    padding-top: 4px;
+    padding-bottom: 4px;
+    font-size: 14px;
+  }
+  .plc-wrote {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .plc-wrote p {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 

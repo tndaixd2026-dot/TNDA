@@ -2,7 +2,7 @@
 // 有人填過時先給看是誰、什麼時候、填了什麼，再問要不要修改；真的要改才打開擺位圖。
 import type { ComponentChildren, RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { ownOnPlan, PLACEMENT_MAX, placeLines, placementForm, samePlacement, type PlacementCourse, type PlacementForm, type PlacementSaved } from '../../shared/placement.ts';
+import { onlyOwnOnPlan, ownOnPlan, PLACEMENT_MAX, placeLines, placementForm, samePlacement, type PlacementCourse, type PlacementForm, type PlacementSaved } from '../../shared/placement.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import { taipeiDateTime } from '../../shared/score.ts';
 import { courseLabel, type CourseId } from '../../shared/types.ts';
@@ -20,8 +20,8 @@ interface PlacementProps {
   onEdit: (c: PlacementCourse) => void;
   /** 剛從填寫的畫面回來：游標放到標題 */
   land: RefObject<boolean>;
-  /** 填到一半被換到這一組 */
-  moved: boolean;
+  /** 填到一半被換到別組、不在那堂課了：要說的話 */
+  moved: string | null;
 }
 
 export function Placement({ me, place, course, onCourse, onEdit, land, moved }: PlacementProps) {
@@ -75,7 +75,7 @@ export function Placement({ me, place, course, onCourse, onEdit, land, moved }: 
         <p class="peer-when">你們上台時，電視、鏡頭和自己帶的道具要放在哪裡</p>
       </Head>
       <div class="peer-body">
-        {moved && <p class="plc-moved">助教把你換到這一組了。你剛剛填的是原本那一組的，沒有存進去</p>}
+        {moved && <Moved text={moved} />}
         <Body key={cur.course} me={me} cur={cur} open={data.open} onEdit={() => onEdit(cur)} land={land} />
       </div>
     </main>
@@ -90,6 +90,17 @@ function Head({ children }: { children?: ComponentChildren }) {
         {children}
       </div>
     </div>
+  );
+}
+
+/** 填寫的畫面被關掉的原因：游標放過來，報讀的人才知道發生什麼事 */
+function Moved({ text }: { text: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => ref.current?.focus({ preventScroll: true }), []);
+  return (
+    <p class="plc-moved" ref={ref} tabIndex={-1}>
+      {text}
+    </p>
   );
 }
 
@@ -118,7 +129,7 @@ function Body({ me, cur, open, onEdit, land }: { me: string; cur: PlacementCours
   }, []);
   const draft = readDraft(me, cur);
   function drop() {
-    writeDraft(me, cur, 0, null);
+    writeDraft(me, cur, null);
     redraw((n) => n + 1);
     title.current?.focus({ preventScroll: true });
   }
@@ -288,8 +299,9 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
   const [noPlan, setNoPlan] = useState(cur.stage === null);
   // 之前是用文字寫的：先看那段文字，自己要換成圖才換，不然圖一打開就會把它蓋掉
   const [byText, setByText] = useState(form.code === null && form.place.trim() !== '');
-  // 換成圖之前寫的文字，反悔時拿回來
-  const [wrote, setWrote] = useState('');
+  // 換成圖之前寫的文字、換成文字之前的擺位代碼：反悔時拿得回來
+  const [wrote, setWrote] = useState(form.code !== null ? (draft?.wrote ?? '') : '');
+  const plan = useRef(form.code ?? draft?.plan ?? cur.saved?.code ?? '');
   const [round, setRound] = useState(0);
   const planOn = !noPlan && !byText;
   const [step, setStep] = useState<Step>(planOn ? 'plan' : 'text');
@@ -311,13 +323,17 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
     title.current?.focus({ preventScroll: true });
   }, [step]);
 
-  function change(part: Partial<PlacementForm>, keep = true) {
+  function keep(next: PlacementForm, on: number, text = wrote) {
+    writeDraft(me, opened, samePlacement(next, placementForm(opened.saved)) ? null : { form: next, base: on, wrote: text || undefined, plan: plan.current || undefined });
+  }
+  function change(part: Partial<PlacementForm>, how: { draft?: boolean; wrote?: string } = {}) {
     const next = { ...latest.current, ...part };
     latest.current = next;
+    if (next.code !== null) plan.current = next.code;
     setForm(next);
     setError(null);
     setMissing(null);
-    if (keep) writeDraft(me, opened, base, samePlacement(next, placementForm(opened.saved)) ? null : next);
+    if (how.draft !== false) keep(next, base, how.wrote);
   }
 
   function toPlan() {
@@ -329,7 +345,7 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
     setStep('plan');
   }
   function backToText() {
-    change({ code: null, lines: [], place: wrote });
+    change({ code: null, lines: [], place: wrote }, { wrote: '' });
     setWrote('');
     setByText(true);
     setStep('text');
@@ -350,7 +366,7 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
     try {
       if ((await place.save(opened, form, on)) === 'conflict') setStep('clash');
       else {
-        writeDraft(me, opened, on, null);
+        writeDraft(me, opened, null);
         onDone('存好了，同組的人都看得到');
         return;
       }
@@ -364,7 +380,13 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
   // 填的時候組員存了新的一份
   const newer = step !== 'clash' && !busy && theirs && theirs.at !== base && !samePlacement(form, placementForm(theirs)) ? theirs : null;
   const steps = !planOn ? null : step === 'plan' ? '1／2' : '2／2';
-  const ownTip = !planOn || writing ? null : ownOnPlan(form) ? (form.own.trim() ? null : '你在圖上放了自備道具，寫一下是什麼') : form.own.trim() ? '圖上還沒有放自備道具。要放到台上的話，按「回圖上改」加上去' : null;
+  // 圖上的自備道具和這裡寫的要對得起來，助教才知道是什麼、放哪裡
+  const onPlan = ownOnPlan(form);
+  const ownHint = !onPlan
+    ? '你們自己準備、要放到台上的東西，寫名稱和數量。沒有就留空'
+    : `你們在圖上放了自備道具，寫名稱和數量${planOn ? `。沒有要帶的話，回圖上${onlyOwnOnPlan(form) ? '選「不用另外擺道具」' : '把它拿掉'}` : ''}`;
+  const ownTip = planOn && !writing && !onPlan && form.own.trim() ? '圖上還沒有放自備道具。要放到台上的話，按「回圖上改」加上去' : null;
+  const say = error ?? (missing === 'own' ? '還沒寫自備道具是什麼' : missing === 'place' ? '還沒寫道具要放在哪裡' : null);
 
   return (
     <main class="plc peer">
@@ -405,12 +427,12 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
           <PlacePlan
             key={round}
             stage={cur.stage!}
-            code={form.code ?? ''}
+            code={form.code ?? plan.current}
             title={`${short} ${nick}的道具擺位圖`}
             onChange={(c) => {
               const first = fresh.current;
               fresh.current = false;
-              change({ code: c.code, lines: c.lines, place: '' }, !first);
+              change({ code: c.code, lines: c.lines, place: '' }, { draft: !first });
             }}
             onFail={() => {
               setNoPlan(true);
@@ -464,12 +486,12 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
                 </button>
               </div>
             )}
-            <Field id="plc-own" label="自己帶的道具" hint="你們自己準備、要放到台上的東西，寫名稱和數量。沒有就留空" tip={ownTip} value={form.own} missing={missing === 'own'} rows={3} onInput={(own) => change({ own })} />
+            <Field id="plc-own" label="自己帶的道具" hint={ownHint} tip={ownTip} value={form.own} missing={missing === 'own'} rows={3} onInput={(own) => change({ own })} />
             <Field id="plc-note" label="補充" hint="要請助教注意的事，例如需要插座、不能碰到水。沒有就留空" value={form.note} rows={2} onInput={(note) => change({ note })} />
           </div>
           <footer class="plc-foot">
-            <p role={error ? 'alert' : undefined} class={error ? 'plc-error' : undefined}>
-              {error ?? (closed ? '已經截止，要改請找助教' : '儲存後同組的人都看得到，也都可以改')}
+            <p role={say ? 'alert' : undefined} class={say ? 'plc-error' : undefined}>
+              {say ?? (closed ? '已經截止，要改請找助教' : '儲存後同組的人都看得到，也都可以改')}
             </p>
             <button type="submit" class="btn btn-solid btn-lg" disabled={busy || closed}>
               {busy ? '儲存中…' : '儲存'}
@@ -491,7 +513,7 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
                   class="btn btn-lg btn-outline"
                   disabled={busy}
                   onClick={() => {
-                    writeDraft(me, opened, base, null);
+                    writeDraft(me, opened, null);
                     onDone(theirs.mine ? '留下已經存好的那一份' : `留下${theirs.by}的那一份`);
                   }}
                 >
@@ -506,7 +528,7 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
                   onClick={() => {
                     // 看過那一份、決定用自己的：就算這次沒送出去，草稿也記得是看過的
                     setBase(theirs.at);
-                    writeDraft(me, opened, theirs.at, form);
+                    keep(form, theirs.at);
                     void save(theirs.at);
                   }}
                 >
