@@ -1,7 +1,7 @@
 // 登入：同一個網址，登入後依身分進到不同畫面（Home.tsx）。
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { LoginResult, PublicState } from '../../shared/types.ts';
-import { rpc } from '../api.ts';
+import { deviceId, rpc } from '../api.ts';
 import { Logo, pad2 } from '../ui/common.tsx';
 import { Intro, shouldPlayIntro } from '../ui/Intro.tsx';
 import { PayoutTable } from '../ui/Payout.tsx';
@@ -78,13 +78,13 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
   }, [intro]);
   const test = useTestMode();
 
-  async function login(who: string, name: string, pw: string, fail: (msg: string) => void) {
+  async function login(who: string, name: string, pw: string, fail: (msg: string) => void, device?: string) {
     if (busy) return;
     setBusy(who);
     setError(null);
     setTestError(null);
     try {
-      const res = await rpc<LoginResult>('lab_login', { name, password: pw });
+      const res = await rpc<LoginResult>('lab_login', { name, password: pw, ...(device ? { device } : {}) });
       onLogin(res.token);
     } catch (err) {
       fail((err as Error).message);
@@ -98,7 +98,7 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
     void login('form', value, password, (msg) => {
       setError(msg);
       pwRef.current?.select();
-    });
+    }, deviceId());
   }
 
   return (
@@ -128,6 +128,10 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
                   </button>
                 ))}
               </div>
+              {/* 重播要重新載入網頁：開場動畫只在一進來時播 */}
+              <a class="login-replay" href="./?intro=1">
+                重播開場動畫
+              </a>
               {testError && (
                 <p class="login-test-error" role="alert">
                   {testError}

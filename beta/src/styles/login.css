@@ -188,6 +188,19 @@
   font-size: 14px;
   white-space: nowrap;
 }
+.login-replay {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 6px 0 -10px;
+  color: var(--tnda-white);
+  font-size: 15px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.login-test .login-replay:focus-visible {
+  outline-color: var(--tnda-orange);
+}
 .login-test .login-test-error {
   margin: 12px 0 0;
   padding: 8px 12px;

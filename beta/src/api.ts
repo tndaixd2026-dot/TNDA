@@ -22,7 +22,6 @@ const SLOW_RPC = new Set([
   'lab_admin_group',
   'lab_admin_slides',
   'lab_admin_roster',
-  'lab_admin_attendance',
   'lab_admin_account_save',
   'lab_group_cover',
   'lab_slide_image',
@@ -279,4 +278,15 @@ export function storageSet(key: string, value: string | null) {
   } catch {
     // 私密瀏覽等情況無法存，忽略
   }
+}
+
+let device: string | null = null;
+/** 這台裝置的代號（亂數）：來賓登入時送出，同一台裝置不能換名字重複投資 */
+export function deviceId(): string {
+  device ??= storageGet('lab.device');
+  if (!device || !/^[0-9a-f]{32}$/.test(device)) {
+    device = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    storageSet('lab.device', device);
+  }
+  return device;
 }

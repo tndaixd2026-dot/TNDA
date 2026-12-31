@@ -2033,253 +2033,169 @@ html.screen-mode body {
 }
 
 /* =====================================================================
-   進場動畫（學生登入頁）：出席率行情看板
-   漲＝橘（台股紅漲）、跌＝綠、平盤＝白；只用文字顏色＋淡底色，不做整片高對比閃爍
+   開場動畫（登入頁）：走勢線往上爬，捲成一顆殼（Intro.tsx）
+   位置和大小由 Intro.tsx 依螢幕算好，這裡只管顏色和時間
    ===================================================================== */
 .intro {
-  --up: var(--tnda-orange);
-  --down: #2fd47c;
   position: fixed;
   inset: 0;
   z-index: 50;
-  display: grid;
-  place-items: center;
-  background-color: var(--tnda-orange);
-  background-image: var(--dots-dark);
+  background-color: var(--tnda-black);
+  background-image: var(--dots-light);
   background-size: 14px 14px;
-  transition: opacity 520ms var(--ease-standard);
+  color: var(--tnda-white);
   cursor: pointer;
   overflow: hidden;
 }
-.intro-has-board {
-  background: #050505;
-}
 .intro-stage-out {
-  opacity: 0;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms var(--ease-standard) 420ms;
 }
-.board-screen {
+.intro-art {
   position: absolute;
   inset: 0;
-  grid-template-columns: minmax(0, 1fr);
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
-  display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
-  color: var(--tnda-white);
-  font-family: var(--font-ui);
-  font-variant-numeric: tabular-nums;
-  animation: fade-in 300ms var(--ease-standard) both;
+  width: 100%;
+  height: 100%;
 }
-.intro-title .pop,
-.intro-stamp {
-  will-change: transform;
+.intro-art path {
+  fill: none;
 }
-.bs-top {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px 10px;
-  background: var(--tnda-black);
-  border-bottom: var(--border-thin) solid var(--tnda-orange);
+.intro-trail {
+  stroke: var(--tnda-orange);
+  stroke-width: 4;
+  stroke-linejoin: round;
 }
-.bs-title {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.1;
-  margin-right: auto;
+.intro-spiral {
+  stroke: var(--tnda-orange);
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.bs-title {
-  min-width: 0;
+/* K 棒：線走到哪裡就長到哪裡（漲＝橘、跌＝白，都壓暗當背景） */
+.intro-candle {
+  opacity: 0;
+  transform: scaleY(0);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: opacity 160ms linear, transform 260ms var(--ease-spring);
 }
-.bs-title-en {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-family: var(--font-pixel);
-  font-size: 10px;
-  letter-spacing: 0.08em;
+.intro-candle-on {
+  opacity: 0.34;
+  transform: none;
+}
+.intro-candle line {
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.intro-candle rect {
+  fill: currentColor;
+}
+.intro-candle-up {
   color: var(--tnda-orange);
-  text-transform: uppercase;
 }
-.bs-title-zh {
-  font-family: var(--font-cjk);
-  font-weight: 700;
-  font-size: 16px;
+.intro-art .intro-head {
+  fill: var(--tnda-white);
 }
-.bs-week {
-  font-family: var(--font-display);
-  font-synthesis: none;
-  font-size: 18px;
-  padding: 4px 8px;
-  border: var(--border-thin) solid var(--tnda-white);
+.intro-art .intro-fill {
+  fill: var(--tnda-orange);
+  stroke: var(--tnda-orange);
+  stroke-width: 5;
+  stroke-linejoin: round;
+  opacity: 0;
 }
-.bs-index {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  padding: 10px 14px;
-  background: #101010;
+.intro-art .intro-chamber {
+  stroke: var(--tnda-black);
+  stroke-width: 2.5;
+  opacity: 0;
 }
-.bs-index-label {
-  font-family: var(--font-cjk);
-  font-weight: 700;
-  font-size: 13px;
-  color: rgba(255, 255, 255, 0.7);
-  margin-right: auto;
+/* 殼成形：填滿橘色、線變黑、長出隔間，走勢退到背景 */
+.intro-stage-shell .intro-shell,
+.intro-stage-out .intro-shell {
+  transform-box: fill-box;
+  /* 從殼口長大，才不會和走勢線脫開 */
+  transform-origin: 38% 100%;
+  animation: intro-shell 520ms var(--ease-spring) both;
 }
-.bs-index-value {
-  font-family: var(--font-display);
-  font-synthesis: none;
-  font-size: 28px;
-  line-height: 1;
+.intro-stage-shell .intro-fill,
+.intro-stage-out .intro-fill {
+  opacity: 1;
+  transition: opacity 160ms linear;
 }
-.bs-index-change {
-  font-weight: 800;
-  font-size: 15px;
-  min-width: 4.4em;
-  text-align: right;
+.intro-stage-shell .intro-spiral,
+.intro-stage-out .intro-spiral {
+  stroke: var(--tnda-black);
+  transition: stroke 160ms linear;
 }
-.bs-head,
-.bs-row {
-  display: grid;
-  grid-template-columns: 3em minmax(0, 1fr) 4.1em 4.6em 3.4em;
-  align-items: center;
-  gap: 6px;
-  padding: 0 12px;
+.intro-stage-shell .intro-chamber,
+.intro-stage-out .intro-chamber {
+  opacity: 1;
+  transition: opacity 140ms linear;
+  transition-delay: calc(90ms + var(--i) * 22ms);
 }
-.bs-head {
-  padding-top: 6px;
-  padding-bottom: 6px;
-  background: var(--ink-700);
-  font-family: var(--font-cjk);
-  font-weight: 700;
-  font-size: 12px;
-  color: var(--tnda-white);
+.intro-stage-shell .intro-chart,
+.intro-stage-out .intro-chart {
+  opacity: 0.22;
+  transition: opacity 320ms var(--ease-standard);
 }
-.bs-head .r,
-.bs-rate,
-.bs-change,
-.bs-vol {
-  text-align: right;
+.intro-stage-shell .intro-head,
+.intro-stage-out .intro-head {
+  opacity: 0;
 }
-.bs-viewport {
-  position: relative;
-  overflow: hidden;
-}
-.bs-list {
-  transition-property: transform;
-  transition-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
-}
-.bs-row {
-  height: 34px;
-  border-bottom: 1px solid #1c1c1c;
-  font-size: 15px;
-  animation: rise-in 360ms var(--ease-out) both;
-}
-.bs-code {
-  font-family: var(--font-pixel);
-  font-size: 10px;
-  color: rgba(255, 255, 255, 0.55);
-}
-.board-screen .bs-name {
-  color: var(--tnda-white);
-}
-.bs-name {
-  font-family: var(--font-cjk);
-  font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.bs-rate {
-  font-weight: 800;
-  font-size: 17px;
-  padding: 1px 3px;
-  animation: cell-flash 420ms var(--ease-out);
-}
-.bs-change {
-  font-weight: 700;
-  font-size: 13px;
-}
-.bs-vol {
-  font-size: 13px;
-  color: rgba(255, 255, 255, 0.7);
-}
-.board-screen .up {
-  color: var(--up);
-}
-.board-screen .down {
-  color: var(--down);
-}
-.board-screen .flat {
-  color: var(--tnda-white);
-}
-.bs-rate.up {
-  --flash: rgba(255, 79, 44, 0.24);
-}
-.bs-rate.down {
-  --flash: rgba(47, 212, 124, 0.2);
-}
-.bs-rate.flat {
-  --flash: transparent;
-}
-@keyframes cell-flash {
+@keyframes intro-shell {
   from {
-    background: var(--flash, transparent);
+    transform: scale(0.86);
   }
   to {
-    background: transparent;
+    transform: none;
   }
 }
-/* 收尾：看板變暗，標題蓋上來 */
-.intro-title .display,
-.intro-title-zh {
-  text-shadow: none;
-}
-.intro-stage-title .board-screen,
-.intro-stage-out .board-screen {
-  opacity: 0.25;
-  transition: opacity 400ms var(--ease-standard);
-}
-.intro-stamp {
-  position: relative;
-  z-index: 2;
-  display: grid;
-  place-items: center;
-  padding: 26px 30px;
-  background: var(--tnda-black);
-  border: var(--border-bold) solid var(--tnda-orange);
-  box-shadow: 6px 6px 0 var(--tnda-orange);
-  animation: pop-in 520ms var(--ease-spring) both;
-}
-.intro-stamp-wait {
-  background: transparent;
-  border: none;
-  box-shadow: none;
-}
-.intro-title {
+.intro-words {
+  position: absolute;
+  left: 16px;
+  right: 16px;
   display: grid;
   justify-items: center;
-  gap: 8px;
-  color: var(--tnda-white);
+  gap: 10px;
   text-align: center;
-}
-.intro-title .display {
-  font-size: clamp(30px, 10vw, 46px);
-  line-height: 1;
-}
-.intro-title-zh {
   font-family: var(--font-cjk);
-  font-weight: 700;
-  font-size: clamp(26px, 8vw, 36px);
+}
+.intro-title {
+  display: block;
+  font-size: clamp(38px, min(13.5vw, 14vh), 88px);
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  /* 全形驚嘆號右邊有空白：往右補一點才會看起來置中 */
+  padding-left: 0.3em;
+  white-space: nowrap;
+}
+.intro-title span {
+  display: inline-block;
+  animation: pop-in 460ms var(--ease-spring) both;
+  animation-delay: calc(120ms + var(--i) * 70ms);
+}
+.intro-title .intro-ke {
   color: var(--tnda-orange);
-  animation: rise-in 520ms var(--ease-out) 120ms both;
 }
-.intro-title .pop {
-  animation: pop-in 700ms var(--ease-spring) both, spin 4s linear 700ms infinite;
+.intro-sub {
+  font-size: clamp(15px, 2.4vh, 20px);
+  font-weight: 700;
+  animation: rise-in 420ms var(--ease-out) 560ms both;
 }
-.spin {
-  animation: spin 1.6s linear infinite;
+/* 收場：橘色從殼的位置漫開，接到橘底的登入頁 */
+.intro-wipe {
+  position: absolute;
+  width: 100px;
+  height: 100px;
+  margin: -50px 0 0 -50px;
+  border-radius: 50%;
+  background: var(--tnda-orange);
+  transform: scale(0);
+}
+.intro-stage-out .intro-wipe {
+  transform: scale(var(--cover));
+  transition: transform 420ms cubic-bezier(0.6, 0, 0.8, 0.4);
 }
 .intro-skip {
   position: fixed;
@@ -2295,19 +2211,8 @@ html.screen-mode body {
   font-size: 18px;
   font-weight: 700;
 }
-/* 寬螢幕（平板、電腦）：看板置中，最寬 720px */
-@media (min-width: 760px) {
-  .board-screen {
-    left: 50%;
-    width: 720px;
-    transform: translateX(-50%);
-    border-left: 1px solid #222;
-    border-right: 1px solid #222;
-  }
-  .bs-row {
-    height: 38px;
-    font-size: 17px;
-  }
+.intro-stage-out .intro-skip {
+  visibility: hidden;
 }
 
 /* 減少動態效果：關掉所有動畫與轉場（進場動畫也不播） */
@@ -2327,15 +2232,6 @@ html.screen-mode body {
 @media (max-height: 500px) {
   .topbar {
     position: static;
-  }
-}
-@media (max-width: 374px) {
-  .bs-title-en {
-    font-size: 9px;
-    letter-spacing: 0.02em;
-  }
-  .bs-top {
-    gap: 8px;
   }
 }
 
@@ -2380,15 +2276,6 @@ html.screen-mode body {
 }
 .screen-pending .theme-tag {
   animation: pop-in 700ms var(--ease-spring) both;
-}
-.intro-theme {
-  font-family: var(--font-cjk);
-  font-weight: 700;
-  font-size: 13px;
-  letter-spacing: 0.1em;
-  color: var(--tnda-white);
-  opacity: 0.85;
-  animation: rise-in 420ms var(--ease-out) both;
 }
 .admin-theme {
   font-family: var(--font-cjk);

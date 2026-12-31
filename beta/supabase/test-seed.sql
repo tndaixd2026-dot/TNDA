@@ -93,16 +93,6 @@ begin
     ('feedback', '第 14 週 office hour', '', '感測器距離已經改善，接下來把聲音和畫面的時間對準，並準備斷線時的備用畫面。', 2)
   ) as x(kind, title, url, body, pos);
 
-  delete from lab.attendance a where true;
-  perform setseed(0.42);
-  insert into lab.attendance (course, name_key, week, status)
-  select t.course, t.name_key, t.w,
-         case when t.r1 < t.habit then (case when t.r2 < 0.12 then 'late' else 'present' end) when t.r2 < 0.3 then 'leave' else 'absent' end
-  from (select r.course, r.name_key, w, random() as r1, random() as r2,
-               0.6 + 0.4 * (get_byte(decode(md5(r.name_key || r.course), 'hex'), 0) / 255.0) as habit
-        from lab.roster r cross join generate_series(2, 17) w) t
-  on conflict do nothing;
-
   -- 助教平常另外算的分數：故意留幾位沒有，看「待補」長什麼樣子
   delete from lab.extra_grade g where true;
   insert into lab.extra_grade (course, name_key, attendance, homework, personal)

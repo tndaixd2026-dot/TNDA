@@ -428,7 +428,6 @@ describe('名單改學生姓名', () => {
     await draft('庚', { scores: { 甲: [1, 2, 3], 庚: [4, 4, 4] }, notes: { 甲: '庚寫給甲' } }, 'thu');
     await call('lab_admin_peer_adjust', { pw: PW, course: 'wed', name: '甲', score: 77, reason: '補交' });
     await call('lab_admin_grades_save', { pw: PW, course: 'thu', entries: [{ name: '甲', personal: 66 }], apply: true });
-    await call('lab_admin_attendance', { pw: PW, entries: [{ course: 'wed', name: '甲', week: 2, status: '參' }], apply: true });
     await phase('wed', 'open');
     await invest('甲', W2, 30 * W);
     const old = await token('甲');
@@ -459,8 +458,6 @@ describe('名單改學生姓名', () => {
     expect(courseOf(await peer('庚'), 'thu').draft).toMatchObject({ scores: { 甲乙: [1, 2, 3], 庚: [4, 4, 4] }, notes: { 甲乙: '庚寫給甲' } });
     const x = await call<ExportData>('lab_admin_export', { pw: PW });
     expect(x.extra.thu['甲乙'].personal).toBe(66);
-    const board = await call<{ rows: { name: string; attended: number }[] }>('lab_intro_board');
-    expect(board.rows.find((r) => r.name === '甲乙')?.attended).toBe(1);
     // 舊名字在任何一張表都不剩
     const { rows } = await db.pg.query<{ t: string; c: string }>(`select c.table_name as t, c.column_name as c from information_schema.columns c
       where c.table_schema = 'lab' and c.column_name in ('name_key', 'rater', 'target')`);

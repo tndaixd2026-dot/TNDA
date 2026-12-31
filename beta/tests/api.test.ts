@@ -469,81 +469,6 @@ describe('管理員', () => {
   });
 });
 
-describe('登入動畫：出席率行情看板', () => {
-  type Board = { course: string; weeks: number[]; rows: { name: string; group: string; series: (number | null)[]; attended: number; total: number }[] };
-  const board = () => call<Board>('lab_intro_board', {});
-  const importAtt = (entries: unknown[], apply = true) =>
-    call<{ ok: boolean; applied: boolean; records: number; unmatched: { name: string }[]; errors: string[] } & Err>(
-      'lab_admin_attendance', { pw: PW, entries, apply });
-
-  it('出席率 = (參＋遲) ÷ (參＋遲＋假＋缺)，請假也算未出席；每週累計成走勢；只顯示目前場次', async () => {
-    const r = await importAtt([
-      { course: 'wed', name: '甲', week: 2, status: '參' },
-      { course: 'wed', name: '甲', week: 3, status: '缺' },
-      { course: 'wed', name: '甲', week: 4, status: '假' },
-      { course: 'wed', name: '甲', week: 5, status: '遲' },
-      { course: 'wed', name: '乙', week: 3, status: '參' },
-      { course: 'thu', name: '丁', week: 2, status: '缺' },
-    ]);
-    expect(r.applied).toBe(true);
-    expect(r.records).toBe(6);
-    const b = await board();
-    expect(b.course).toBe('wed');
-    expect(b.weeks).toEqual([2, 3, 4, 5]);
-    const jia = b.rows.find((x) => x.name === '甲')!;
-    expect(jia.series).toEqual([100, 50, 33.3, 50]);
-    expect([jia.attended, jia.total]).toEqual([2, 4]);
-    const yi = b.rows.find((x) => x.name === '乙')!;
-    expect(yi.series).toEqual([null, 100, 100, 100]);
-    // 丙沒有紀錄：列出但沒有數字；丁是週四的學生，不在週三看板上
-    expect(b.rows.find((x) => x.name === '丙')!.series).toEqual([null, null, null, null]);
-    expect(b.rows.some((x) => x.name === '丁')).toBe(false);
-
-    await call('lab_admin_set_active', { pw: PW, course: 'thu' });
-    const t = await board();
-    expect(t.course).toBe('thu');
-    expect(t.rows.find((x) => x.name === '丁')!.series).toEqual([0]);
-  });
-
-  it('名單上找不到的姓名不匯入；未紀錄略過；預覽不寫入；匯入會取代舊資料', async () => {
-    const preview = await importAtt([
-      { course: 'wed', name: '甲', week: 2, status: '參' },
-      { course: 'wed', name: '路人', week: 2, status: '參' },
-      { course: 'wed', name: '乙', week: 2, status: '未紀錄' },
-    ], false);
-    expect(preview.ok).toBe(true);
-    expect(preview.applied).toBe(false);
-    expect(preview.records).toBe(1);
-    expect(preview.unmatched.map((u) => u.name)).toEqual(['路人']);
-    expect((await board()).rows).toEqual([]);
-
-    await importAtt([{ course: 'wed', name: '甲', week: 2, status: '參' }]);
-    await importAtt([{ course: 'wed', name: '乙', week: 7, status: '缺' }]);
-    const b = await board();
-    expect(b.weeks).toEqual([7]);
-    expect(b.rows.find((x) => x.name === '甲')!.series).toEqual([null]);
-  });
-
-  it('沒有出席資料或管理員關閉看板時，不回傳任何姓名；管理功能需要密碼', async () => {
-    expect((await board()).rows).toEqual([]);
-    await importAtt([{ course: 'wed', name: '甲', week: 2, status: '參' }]);
-    expect((await board()).rows.length).toBe(3);
-
-    expect((await call<Err>('lab_admin_board', { pw: 'x', visible: false })).error).toBe('unauthorized');
-    expect((await call<Err>('lab_admin_attendance', { pw: 'x', entries: [], apply: true })).error).toBe('unauthorized');
-    await call('lab_admin_board', { pw: PW, visible: false });
-    const hidden = await board();
-    expect(hidden.rows).toEqual([]);
-    expect(JSON.stringify(hidden)).not.toContain('甲');
-    const ov = await call<AdminOverview>('lab_admin_overview', { pw: PW });
-    expect(ov.board).toEqual({ visible: false, wed: { students: 1, weeks: 1 }, thu: { students: 0, weeks: 0 } });
-
-    await call('lab_admin_board', { pw: PW, visible: true });
-    await importAtt([], true);
-    expect((await board()).rows).toEqual([]);
-  });
-});
-
 describe('帳號與密碼', () => {
   it('學生要輸入姓名＋密碼（生日後四碼）；錯 5 次鎖 1 分鐘；憑證失效要重新登入', async () => {
     const ok = await call<{ token?: string; me?: MeState } & Err>('lab_login', { name: ' 甲 ', password: STUDENT_PW });
@@ -773,6 +698,47 @@ describe('現場來賓', () => {
     // 管理員頁看得到現場來賓，可以刪除
     const ov = await call<AdminOverview>('lab_admin_overview', { pw: PW });
     expect(ov.accounts.find((x) => x.name === '林來賓')?.role).toBe('guest');
+  });
+
+  it('一台裝置限一位來賓：換名字會被擋、同一個名字和別的身分不受影響；刪掉來賓或關掉限制就能換人', async () => {
+    const [d1, d2] = ['a', 'b'].map((c) => c.repeat(32));
+    const login = (name: string, device?: string, password = 'TNDA') =>
+      call<{ token?: string } & Err>('lab_login', { name, password, ...(device ? { device } : {}) });
+    expect((await login('林來賓', d1)).token).toBeTruthy();
+    const no = await login('林來賓二號', d1);
+    expect(no).toMatchObject({ error: 'guest_device', message: '這台裝置已經用「林來賓」登入過，請用同一個名字' });
+    const ov = await call<AdminOverview>('lab_admin_overview', { pw: PW });
+    expect(ov.guestOneDevice).toBe(true);
+    expect(ov.accounts.some((x) => x.name === '林來賓二號')).toBe(false); // 被擋的名字不會留下帳號
+    // 同一個人：同一台再登入、換另一台都可以；換到另一台以後，兩台都算他的
+    expect((await login('林來賓', d1)).token).toBeTruthy();
+    expect((await login('林來賓', d2)).token).toBeTruthy();
+    for (const d of [d1, d2]) expect((await login('路過', d)).error).toBe('guest_device');
+    // 別人已經有的來賓帳號也不能在這台登入
+    expect((await login('陳來賓')).token).toBeTruthy();
+    expect((await login('陳來賓', d1)).error).toBe('guest_device');
+    // 學生借用這台手機登入：不受影響，也不會占用
+    expect((await login('甲', d1, STUDENT_PW)).token).toBeTruthy();
+    expect((await login('林來賓', d1)).token).toBeTruthy();
+    // 亂填的代號當作沒給，不會壞掉
+    expect((await login('亂填', "x' or 1=1")).token).toBeTruthy();
+
+    await call('lab_admin_account_delete', { pw: PW, name: '林來賓' });
+    expect((await login('路過', d1)).token).toBeTruthy();
+    expect((await login('路過二號', d1)).error).toBe('guest_device');
+
+    expect((await call<Err>('lab_admin_guest_rule', { pw: 'x', on_off: false })).error).toBe('unauthorized');
+    expect((await call<AdminOverview>('lab_admin_guest_rule', { pw: PW, on_off: false })).guestOneDevice).toBe(false);
+    expect((await login('路過二號', d1)).token).toBeTruthy();
+    expect((await call<AdminOverview>('lab_admin_guest_rule', { pw: PW, on_off: true })).guestOneDevice).toBe(true);
+    // 重新打開之後，這台最後登入的是「路過二號」
+    expect((await login('路過', d1)).error).toBe('guest_device');
+  });
+
+  it('同一台裝置同時用兩個名字登入：只有一個成功', async () => {
+    const r = await Promise.all(['甲客', '乙客', '丙客'].map((name) => call<{ token?: string } & Err>('lab_login', { name, password: 'TNDA', device: 'c'.repeat(32) })));
+    expect(r.filter((x) => x.token)).toHaveLength(1);
+    expect(r.filter((x) => x.error === 'guest_device')).toHaveLength(2);
   });
 });
 

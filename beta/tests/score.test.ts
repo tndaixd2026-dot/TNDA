@@ -53,7 +53,7 @@ describe('權限', () => {
       `select p.proname as name, p.proargnames as args from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'public' and p.proname like 'lab\\_%' order by 1`);
     const open = rows.filter((r) => !r.args?.includes('token') && !r.args?.includes('pw')).map((r) => r.name);
-    expect(open).toEqual(['lab_group_cover', 'lab_history', 'lab_intro_board', 'lab_login', 'lab_slide_image', 'lab_state']);
+    expect(open).toEqual(['lab_group_cover', 'lab_history', 'lab_login', 'lab_slide_image', 'lab_state']);
   });
 
   it('後台的每一個函式：密碼錯、密碼空白都只拿到錯誤訊息', async () => {
@@ -64,7 +64,7 @@ describe('權限', () => {
     expect(rows.length).toBeGreaterThan(30);
     const sample: Record<string, unknown> = {
       course: 'wed', grp: W1, name: '甲', item: 'creative', entries: [], items: [], groups: [], slides: [], courses: {}, patch: {},
-      action: 'close', stage: 'demo', step: 1, visible: true, apply: true, scene: 'live', password: 'abcd', score: 100, reason: 'x', until: 1,
+      action: 'close', stage: 'demo', step: 1, on_off: true, apply: true, scene: 'live', password: 'abcd', score: 100, reason: 'x', until: 1,
       reset_password: true, slogan: 'x', cover: null, clear_cover: true,
     };
     for (const { name, args } of rows) {
@@ -498,7 +498,6 @@ describe('天使投資獎', () => {
       const views = {
         state: await call<PublicState>('lab_state', {}),
         history: await call('lab_history', {}),
-        board: await call('lab_intro_board', {}),
         student: await call('lab_me', { token: student }),
         guest: await call('lab_me', { token: guest }),
         mentor: await call('lab_me', { token: judgeTokens.get('陳') }),

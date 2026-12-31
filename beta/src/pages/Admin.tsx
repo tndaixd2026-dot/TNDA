@@ -4,7 +4,7 @@ import type { AdminMaterials } from '../../shared/score.ts';
 import { COURSE_IDS, type AdminOverview } from '../../shared/types.ts';
 import { AccountsCard, GroupsCard, SlidesCard } from './AdminEvent.tsx';
 import { LiveTab, useWakeLock, type AdminCtx } from './AdminLive.tsx';
-import { BoardCard, Checklist, OfficialCard, OrderCard, ResetCard, RosterCard } from './AdminPrep.tsx';
+import { Checklist, OfficialCard, OrderCard, ResetCard, RosterCard } from './AdminPrep.tsx';
 import { EventCard, ExportCard, MaterialsCard, TestBar } from './AdminExtra.tsx';
 import { PeersTab } from './AdminPeers.tsx';
 import { ResultsTab } from './AdminResults.tsx';
@@ -330,7 +330,6 @@ function PrepTab({ ctx, pw, setOv, refresh }: { ctx: AdminCtx; pw: string; setOv
       <OrderCard ctx={ctx} />
       <GroupsCard ov={ov} act={act} busy={busy} notify={notify} />
       <MaterialsCard ctx={ctx} onLoaded={setMaterials} />
-      <BoardCard ov={ov} pw={pw} onChanged={setOv} notify={notify} />
       <SlidesCard ov={ov} act={act} busy={busy} notify={notify} />
       <ResetCard ctx={ctx} poll={poll} />
       <OfficialCard ctx={ctx} poll={poll} />

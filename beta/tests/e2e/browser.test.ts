@@ -220,21 +220,16 @@ describe('npm start 啟動後三個頁面都能開', () => {
   });
 });
 
-describe('學生登入頁的進場動畫：出席率行情看板', () => {
-  it('第一次開啟會播：目前場次每位學生一列、數字從第一週快轉到最近一週；播完才能登入；同一分頁不再播', async () => {
+describe('登入頁的開場動畫：走勢線捲成一顆殼', () => {
+  it('第一次開啟會播：走勢線捲成殼，再出現主題；播完才能登入；同一分頁不再播', async () => {
     const page = await openPhone();
     await page.goto(base + '/');
     await page.locator('.intro').waitFor();
     await expect(page.locator('.login-inner').getAttribute('inert')).resolves.not.toBeNull();
-    // 本機版的假名單：週三 20 人、第 2～17 週
-    await page.locator('.bs-row').first().waitFor();
-    await expect(page.locator('.bs-row').count()).resolves.toBe(20);
-    const firstWeek = await page.locator('.bs-week').innerText();
-    await page.locator('.intro-stamp .intro-title').waitFor({ timeout: 8000 });
-    expect(firstWeek).toBe('W02');
-    await expect(page.locator('.bs-week').innerText()).resolves.toBe('W17');
-    // 最後一週的出席／應到次數
-    await expect(page.locator('.bs-vol').first().innerText()).resolves.toMatch(/^\d+\/\d+$/);
+    // 走勢線畫完（殼成形）才出現標題
+    await page.locator('.intro-art').waitFor();
+    await expect(page.locator('.intro-title').count()).resolves.toBe(0);
+    await page.locator('.intro-title').waitFor({ timeout: 8000 });
     await page.locator('.intro').waitFor({ state: 'detached', timeout: 4000 });
     await expect(page.locator('.login-inner').getAttribute('inert')).resolves.toBeNull();
     await page.getByLabel('你的姓名').fill('王小明');
@@ -246,25 +241,28 @@ describe('學生登入頁的進場動畫：出席率行情看板', () => {
   it('可以按「跳過」', async () => {
     const page = await openPhone();
     await page.goto(base + '/?intro=1');
-    await page.locator('.bs-row').first().waitFor();
+    await page.locator('.intro-art').waitFor();
     await page.getByRole('button', { name: /跳過/ }).click();
     await page.locator('.intro').waitFor({ state: 'detached', timeout: 2000 });
     await page.getByLabel('你的姓名').waitFor();
     await page.context().close();
   });
 
-  it('管理員關閉看板後，只播標題，頁面上沒有任何學生姓名', async () => {
-    await admin('lab_admin_board', { visible: false });
+  it('播完自己收掉；整段動畫和伺服器回傳的資料都沒有學生姓名、出席', async () => {
     const page = await openPhone();
+    const calls: string[] = [];
+    page.on('request', (r) => {
+      const m = r.url().match(/rpc\/(\w+)/);
+      if (m) calls.push(m[1]);
+    });
     await page.goto(base + '/?intro=1');
     await page.locator('.intro-title').waitFor();
-    await expect(page.locator('.bs-row').count()).resolves.toBe(0);
-    // 登入頁下面有測試帳號（只有測試版才有），所以看的是動畫本身，和不在測試帳號裡的學生
-    expect(await page.locator('.intro').innerText()).not.toContain('王小明');
+    expect((await page.locator('.intro').innerText()).replace(/\s/g, '')).toBe('這個殼以！115-1期末提報跳過');
+    expect(new Set(calls)).toEqual(new Set(['lab_state']));
+    await page.locator('.intro').waitFor({ state: 'detached', timeout: 5000 });
+    // 登入頁下面有測試帳號（只有測試版才有），所以看不在測試帳號裡的學生
     expect(await page.evaluate(() => document.body.innerText)).not.toContain('李小華');
-    await page.locator('.intro').waitFor({ state: 'detached', timeout: 4000 });
     await page.context().close();
-    await admin('lab_admin_board', { visible: true });
   });
 
   it('系統設定「減少動態效果」時不播', async () => {

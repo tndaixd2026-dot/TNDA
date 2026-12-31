@@ -266,10 +266,10 @@ begin
 
   delete from lab.session s where s.name_key = k_new;
   delete from lab.judge j where j.name_key = k_new;
+  delete from lab.guest_device d where d.name_key = k_new;
   delete from lab.account a where a.name_key = k_new;
   delete from lab.alloc a where a.name_key = k_new and exists (select 1 from lab.alloc o where o.name_key = k_old and o.course = a.course);
   delete from lab.presence n where n.name_key = k_new and exists (select 1 from lab.presence o where o.name_key = k_old and o.course = n.course);
-  delete from lab.attendance n where n.name_key = k_new and exists (select 1 from lab.attendance o where o.name_key = k_old and o.course = n.course);
   delete from lab.peer_form n where n.name_key = k_new and exists (select 1 from lab.peer_form o where o.name_key = k_old and o.course = n.course);
   delete from lab.peer_adjust n where n.name_key = k_new and exists (select 1 from lab.peer_adjust o where o.name_key = k_old and o.course = n.course);
   delete from lab.extra_grade n where n.name_key = k_new and exists (select 1 from lab.extra_grade o where o.name_key = k_old and o.course = n.course);
@@ -285,7 +285,6 @@ begin
   update lab.account a set name_key = k_new, name = new_name where a.name_key = k_old;
   update lab.session s set name_key = k_new where s.name_key = k_old;
   update lab.presence p set name_key = k_new where p.name_key = k_old;
-  update lab.attendance a set name_key = k_new where a.name_key = k_old;
   update lab.peer_form f set name_key = k_new where f.name_key = k_old;
   update lab.peer_adjust a set name_key = k_new where a.name_key = k_old;
   update lab.extra_grade g set name_key = k_new where g.name_key = k_old;

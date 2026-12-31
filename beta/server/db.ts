@@ -29,8 +29,6 @@ export interface DbOptions {
   seedSlogans?: Record<string, string>;
   /** 測試版：放入假名單、假業師，並切到這個情境（peer／live／dark／award）；已經有名單就不動 */
   scene?: string;
-  /** 假的出席紀錄：只在名單是空的、正在放入 seed 名單時一起放入 */
-  seedAttendance?: { course: string; name: string; week: number; status: string }[];
 }
 
 export class RpcError extends Error {
@@ -127,15 +125,6 @@ export async function openDb(opts: DbOptions) {
         await pg.query(
           `insert into lab.group_info (course, grp, slogan) values ($1, $2, $3) on conflict (course, grp) do update set slogan = excluded.slogan`,
           [course, grp, slogan],
-        );
-      }
-      if (opts.seedAttendance?.length) {
-        await pg.query(
-          `insert into lab.attendance (course, name_key, week, status)
-           select e ->> 'course', lab.name_key(e ->> 'name'), (e ->> 'week')::int, e ->> 'status'
-           from jsonb_array_elements($1::jsonb) e
-           on conflict do nothing`,
-          [JSON.stringify(opts.seedAttendance)],
         );
       }
     }

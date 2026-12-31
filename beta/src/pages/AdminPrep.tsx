@@ -2,8 +2,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { parseRosterCsv, rosterToCsv, splitGroupLabel } from '../../shared/roster.ts';
 import { taipeiDateTime, taipeiTime, type AdminMaterials, type AdminScoring } from '../../shared/score.ts';
-import { COURSE_IDS, COURSE_SHORT, courseLabel, type AdminOverview, type AttendancePreview, type CourseId, type RosterPreview } from '../../shared/types.ts';
-import { parseAttendanceCsv } from '../../shared/attendance.ts';
+import { COURSE_IDS, COURSE_SHORT, courseLabel, type AdminOverview, type CourseId, type RosterPreview } from '../../shared/types.ts';
 import { rpc } from '../api.ts';
 import { Card, Eyebrow, pad2, seriesColor } from '../ui/common.tsx';
 import { useConfirm } from '../ui/confirm.tsx';
@@ -33,7 +32,6 @@ const PREP = [
   { id: 'prep-order', label: '上台順序' },
   { id: 'prep-groups', label: '各組作品' },
   { id: 'prep-materials', label: '各組資料' },
-  { id: 'prep-board', label: '出席率看板' },
   { id: 'prep-slides', label: '總結投影片' },
   { id: 'prep-reset', label: '彩排還原' },
   { id: 'prep-start', label: '正式評分' },
@@ -99,10 +97,6 @@ export function Checklist({ ctx, sc, materials }: { ctx: AdminCtx; sc: AdminScor
       detail: `封面 ${covers}/${info.length}｜一句話介紹 ${slogans}/${info.length}`,
     },
     'prep-materials': { ok: groups.length > 0 && withFiles === groups.length, detail: materials ? `${withFiles}/${groups.length} 組有資料` : '檢查中…' },
-    'prep-board': {
-      ok: !ov.board.visible || ov.board.wed.weeks + ov.board.thu.weeks > 0,
-      detail: ov.board.visible ? `開啟｜${ov.board.wed.students + ov.board.thu.students} 筆學生紀錄` : '關閉',
-    },
     'prep-slides': { ok: ov.slides.length > 0, detail: `${ov.slides.length} 頁` },
     'prep-reset': {
       ok: clean && ov.stage.mode === 'market',
@@ -525,180 +519,6 @@ export function RosterCard({
                   </li>
                 ))}
               </ul>
-            </div>
-          )}
-        </div>
-      )}
-    </Card>
-  );
-}
-/** 登入動畫的「出席率行情看板」：匯入出席紀錄、開關 */
-export function BoardCard({
-  ov,
-  pw,
-  onChanged,
-  notify,
-}: {
-  ov: AdminOverview;
-  pw: string;
-  onChanged: (ov: AdminOverview) => void;
-  notify: (text: string, tone?: 'info' | 'error') => void;
-}) {
-  const [csv, setCsv] = useState('');
-  const [preview, setPreview] = useState<AttendancePreview | null>(null);
-  const [busy, setBusy] = useState(false);
-  const { ask, node: confirmNode } = useConfirm();
-  const board = ov.board;
-
-  async function reload() {
-    onChanged(await rpc<AdminOverview>('lab_admin_overview', { pw }));
-  }
-
-  async function send(apply: boolean, clear = false): Promise<AttendancePreview> {
-    if (clear) return rpc<AttendancePreview>('lab_admin_attendance', { pw, entries: [], apply: true });
-    const parsed = parseAttendanceCsv(csv);
-    if (parsed.errors.length) {
-      return { ok: false, applied: false, errors: parsed.errors, records: 0, summary: [], unmatched: [] };
-    }
-    return rpc<AttendancePreview>('lab_admin_attendance', { pw, entries: parsed.entries, apply });
-  }
-
-  async function run(fn: () => Promise<void>) {
-    setBusy(true);
-    try {
-      await fn();
-    } catch (err) {
-      notify((err as Error).message, 'error');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function loadFile(e: Event) {
-    const input = e.target as HTMLInputElement;
-    const file = input.files?.[0];
-    // 清掉選取，同一個檔案改完再選一次也會重新讀
-    input.value = '';
-    if (!file) return;
-    setCsv(await file.text());
-    setPreview(null);
-  }
-
-  return (
-    <Card id="prep-board">
-      {confirmNode && <OnTop>{confirmNode}</OnTop>}
-      <PrepTitle id="prep-board" note="（登入動畫）" />
-      <p class="muted">
-        登入前播放出席率看板。<strong>會公開姓名與出席率</strong>
-      </p>
-      <div class="stat-row">
-        {COURSE_IDS.map((c) => (
-          <div class="stat" key={c}>
-            <div class="stat-label">{COURSE_SHORT[c]}</div>
-            <div class="stat-value">{board[c].students}</div>
-            <div class="muted">位學生 · {board[c].weeks} 週紀錄</div>
-          </div>
-        ))}
-        <div class="stat">
-          <div class="stat-label">登入動畫</div>
-          <div class="stat-value">{board.visible ? '開' : '關'}</div>
-          <div class="muted">{board.visible ? '顯示姓名與出席率' : '只播標題'}</div>
-        </div>
-      </div>
-      <div class="btn-row">
-        <button
-          class={`btn ${board.visible ? 'btn-outline' : 'btn-accent'}`}
-          disabled={busy}
-          onClick={() =>
-            run(async () => {
-              await rpc('lab_admin_board', { pw, visible: !board.visible });
-              await reload();
-              notify(board.visible ? '已關閉出席率看板' : '已開啟出席率看板');
-            })
-          }
-        >
-          {board.visible ? '關閉看板' : '開啟看板'}
-        </button>
-        <a class="btn" href="../?intro=1" target="_blank" rel="noopener">
-          預覽登入動畫
-        </a>
-      </div>
-
-      <h3 class="sub-title">匯入出席紀錄</h3>
-      <p class="muted" id="board-help">
-        Notion 出勤 CSV，或「課堂, 姓名, 週次, 狀態（參遲假缺）」
-      </p>
-      <label class="btn file-btn">
-        選擇 CSV 檔
-        <input type="file" accept=".csv,text/csv,text/plain" aria-label="選擇 CSV 檔：出席紀錄" onChange={loadFile} />
-      </label>
-      <textarea
-        class="text-area"
-        rows={5}
-        aria-label="貼上出席紀錄"
-        aria-describedby="board-help"
-        value={csv}
-        placeholder={'課堂,姓名,週次,狀態\nVSAI,王小明,2,參\n跨域,王小明,2,遲'}
-        onInput={(e) => {
-          setCsv((e.target as HTMLTextAreaElement).value);
-          setPreview(null);
-        }}
-      />
-      <div class="btn-row">
-        <button class="btn" disabled={busy || !csv.trim()} onClick={() => run(async () => setPreview(await send(false)))}>
-          預覽
-        </button>
-        <button
-          class="btn btn-primary"
-          disabled={busy || !preview?.ok}
-          onClick={() =>
-            run(async () => {
-              if (!(await ask({ title: '用這份紀錄取代全部出席資料？', ok: '取代出席資料', tone: 'danger' }))) return;
-              const result = await send(true);
-              setPreview(result.applied ? null : result);
-              if (result.applied) {
-                setCsv('');
-                await reload();
-                notify(`已匯入 ${result.records} 筆出席紀錄`);
-              }
-            })
-          }
-        >
-          確認匯入
-        </button>
-        <button
-          class="btn btn-danger"
-          disabled={busy || (board.wed.students === 0 && board.thu.students === 0)}
-          onClick={() =>
-            run(async () => {
-              if (!(await ask({ title: '清除全部出席紀錄？', ok: '清除', tone: 'danger' }))) return;
-              await send(true, true);
-              await reload();
-              notify('已清除出席紀錄');
-            })
-          }
-        >
-          清除出席紀錄
-        </button>
-      </div>
-      {preview && (
-        <div class="preview">
-          {preview.errors.length > 0 && (
-            <ul class="form-error">
-              {preview.errors.map((e) => (
-                <li key={e}>{e}</li>
-              ))}
-            </ul>
-          )}
-          {preview.ok && <div>共 {preview.records} 筆可匯入</div>}
-          {preview.summary.map((s) => (
-            <div key={s.course}>
-              <strong>{courseLabel(s.course)}</strong>：{s.students} 位學生、{s.weeks} 週
-            </div>
-          ))}
-          {preview.unmatched.length > 0 && (
-            <div class="warn-list">
-              名單上找不到、不會匯入：{preview.unmatched.map((u) => `${u.name}（${COURSE_SHORT[u.course]}）`).join('、')}
             </div>
           )}
         </div>

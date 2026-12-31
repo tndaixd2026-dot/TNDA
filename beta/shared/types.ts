@@ -276,8 +276,8 @@ export interface AdminOverview {
   darkMs: number;
   roster: RosterEntry[];
   courses: Record<CourseId, AdminCourse>;
-  /** 登入動畫的出席率看板 */
-  board: { visible: boolean; wed: { students: number; weeks: number }; thu: { students: number; weeks: number } };
+  /** 一台裝置限一位來賓（擋同一支手機換名字重複投資） */
+  guestOneDevice: boolean;
   stage: Stage & { awardLabels: string[]; slideLabels: string[] };
   groupInfo: Record<CourseId, { group: string; slogan: string; coverVer: number | null }[]>;
   slides: AdminSlide[];
@@ -293,16 +293,6 @@ export interface AdminSlide {
   imageVer?: number | null;
   /** 只在要換圖時送出：data URL，或 null 刪除圖片 */
   image?: string | null;
-}
-
-export interface AttendancePreview {
-  ok: boolean;
-  applied: boolean;
-  errors: string[];
-  records: number;
-  summary: { course: CourseId; students: number; weeks: number }[];
-  /** 名單上找不到的姓名（不會匯入） */
-  unmatched: { course: CourseId; name: string }[];
 }
 
 export interface RosterPreview {

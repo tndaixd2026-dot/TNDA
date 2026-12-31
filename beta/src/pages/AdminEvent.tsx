@@ -248,6 +248,19 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
     }
   }
 
+  async function guestRule() {
+    setBusy(true);
+    try {
+      await rpc('lab_admin_guest_rule', { pw, on_off: !ov.guestOneDevice });
+      await onChanged();
+      notify(ov.guestOneDevice ? '同一台裝置可以登入多位來賓' : '一台裝置限一位來賓');
+    } catch (err) {
+      notify((err as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const row = (a: AdminOverview['accounts'][number]) => (
     <li key={a.name}>
       <span class="account-name">{a.name}</span>
@@ -332,6 +345,16 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
       </div>
 
       <h3 class="sub-title">來賓</h3>
+      <p class="muted">
+        {ov.guestOneDevice
+          ? '一台裝置限一位來賓，同一支手機換名字會被擋。刪掉來賓後，那台裝置就能換人登入'
+          : '沒有限制，同一支手機換名字就能再投一次，投資會算進一飛沖天獎'}
+      </p>
+      <div class="btn-row">
+        <button type="button" class="btn btn-outline" disabled={busy} onClick={() => void guestRule()}>
+          {ov.guestOneDevice ? '取消這個限制' : '改成一台裝置限一位來賓'}
+        </button>
+      </div>
       {guests.length === 0 ? <p class="muted">還沒有來賓登入</p> : <ul class="account-list">{guests.map(row)}</ul>}
       {confirm.node && <OnTop>{confirm.node}</OnTop>}
     </Card>

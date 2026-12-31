@@ -76,17 +76,6 @@ create table if not exists lab.history (
 );
 create index if not exists history_course_id on lab.history (course, id);
 
--- 出席紀錄（登入動畫的「出席率行情看板」用）：一列 = 一位學生 × 一場 × 一週
-create table if not exists lab.attendance (
-  course text not null check (course in ('wed', 'thu')),
-  name_key text not null,
-  week int not null check (week between 0 and 60),
-  status text not null check (status in ('present', 'late', 'leave', 'absent')),
-  primary key (course, name_key, week)
-);
--- 看板是否公開（學生登入頁看得到姓名與出席率）
-alter table lab.config add column if not exists board_visible boolean not null default true;
-
 -- 帳號：學生（名單匯入時自動建立，密碼 = 生日後四碼）、業師／老師、訪客（密碼預設 TNDA）
 -- 業師、老師、訪客兩場都能投、每場各 100 萬；投資算進各組總額，但不倒扣、不參加股神獎
 create table if not exists lab.account (
@@ -101,6 +90,15 @@ create table if not exists lab.account (
 );
 -- 最後一次登入成功（後台的「登入過」；重設密碼就歸零）
 alter table lab.account add column if not exists login_at timestamptz;
+-- 一台裝置限一位來賓：來賓的投資也算進一飛沖天獎，不能讓同一支手機換名字一直投。
+-- 裝置代號是手機自己產生的亂數，資料庫只存 SHA-256。一位來賓可以用很多台裝置；帳號刪掉後，那台裝置就能換人用
+create table if not exists lab.guest_device (
+  device_hash text primary key,
+  name_key text not null,
+  at timestamptz not null default now()
+);
+create index if not exists guest_device_key on lab.guest_device (name_key);
+alter table lab.config add column if not exists guest_one_device boolean not null default true;
 -- 登入後發給手機的憑證（存在手機的 localStorage）。資料庫只存 SHA-256：就算資料外流也不能拿來登入
 create table if not exists lab.session (
   token_hash text primary key,
@@ -184,9 +182,9 @@ alter table lab.course enable row level security;
 alter table lab.alloc enable row level security;
 alter table lab.presence enable row level security;
 alter table lab.history enable row level security;
-alter table lab.attendance enable row level security;
 alter table lab.account enable row level security;
 alter table lab.session enable row level security;
+alter table lab.guest_device enable row level security;
 alter table lab.group_info enable row level security;
 alter table lab.slide enable row level security;
 alter table lab.lot enable row level security;
@@ -1094,12 +1092,7 @@ language sql stable set search_path = '' as $$
                        order by r.course desc, r.name collate "C")
       from lab.roster r), '[]'::jsonb),
     'courses', jsonb_build_object('wed', lab.admin_course('wed'), 'thu', lab.admin_course('thu')),
-    'board', jsonb_build_object(
-      'visible', cfg.board_visible,
-      'wed', (select jsonb_build_object('students', count(distinct a.name_key), 'weeks', count(distinct a.week))
-              from lab.attendance a where a.course = 'wed'),
-      'thu', (select jsonb_build_object('students', count(distinct a.name_key), 'weeks', count(distinct a.week))
-              from lab.attendance a where a.course = 'thu')),
+    'guestOneDevice', cfg.guest_one_device,
     'stage', lab.admin_stage(),
     'groupInfo', jsonb_build_object(
       'wed', (select coalesce(jsonb_agg(jsonb_build_object('group', u.g, 'slogan', coalesce(gi.slogan, ''),
@@ -1121,46 +1114,6 @@ language sql stable set search_path = '' as $$
                  where a.role <> 'student' or exists (select 1 from lab.roster r where r.name_key = a.name_key))
   )
   from lab.config cfg where cfg.id = 1
-$$;
-
--- 出席率行情：目前場次每位學生「每週累計出席率」的走勢
--- 出席 = 參＋遲；應到 = 參＋遲＋假＋缺（請假也算未出席）。還沒有任何應到的週次為 null。
-create or replace function lab.attendance_board(c text) returns jsonb
-language sql stable set search_path = '' as $$
-  with w as (
-    select coalesce(array_agg(distinct a.week order by a.week), '{}') as weeks
-    from lab.attendance a where a.course = c
-  ),
-  r as (select ro.name_key, ro.name, ro.grp from lab.roster ro where ro.course = c),
-  grid as (
-    select r.name_key, wk.week, a.status
-    from r cross join w cross join unnest(w.weeks) as wk(week)
-    left join lab.attendance a on a.course = c and a.name_key = r.name_key and a.week = wk.week
-  ),
-  cum as (
-    select g.name_key, g.week,
-           sum(case when g.status in ('present', 'late') then 1 else 0 end) over (partition by g.name_key order by g.week) as att,
-           sum(case when g.status in ('present', 'late', 'leave', 'absent') then 1 else 0 end) over (partition by g.name_key order by g.week) as cnt
-    from grid g
-  ),
-  ser as (
-    select cu.name_key,
-           jsonb_agg(case when cu.cnt > 0 then round(cu.att * 1000.0 / cu.cnt) / 10 end order by cu.week) as series,
-           (array_agg(cu.att order by cu.week desc))[1] as att,
-           (array_agg(cu.cnt order by cu.week desc))[1] as cnt
-    from cum cu group by cu.name_key
-  )
-  select jsonb_build_object(
-    'course', c,
-    'weeks', to_jsonb(w.weeks),
-    -- 還沒匯入任何出席資料時不回傳姓名
-    'rows', case when coalesce(array_length(w.weeks, 1), 0) = 0 then '[]'::jsonb else coalesce((
-      select jsonb_agg(jsonb_build_object('name', r.name, 'group', r.grp, 'series', s.series,
-                                          'attended', s.att, 'total', s.cnt)
-                       order by lab.group_num(r.grp) nulls last, r.grp collate "C", r.name collate "C")
-      from r join ser s using (name_key)), '[]'::jsonb) end
-  )
-  from w
 $$;
 
 -- =====================================================================
@@ -1202,12 +1155,17 @@ $$;
 drop function if exists public.lab_me(text);
 drop function if exists public.lab_invest(text, text, text, numeric);
 
-create or replace function public.lab_login(name text, password text) returns jsonb
+drop function if exists public.lab_login(text, text);
+
+-- device：這台裝置自己產生的亂數（32 個十六進位字）。只有來賓會用到；沒給就不檢查
+create or replace function public.lab_login(name text, password text, device text default null) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   v_input text := name;
   v_key text := lab.name_key(name);
   v_pw text := password;
+  v_device text := case when device ~ '^[0-9a-f]{32}$' then lab.token_hash(device) end;
+  v_taken text;
   acc lab.account;
   v_token text;
   v_active text;
@@ -1218,11 +1176,18 @@ begin
   -- 要封盤就先封（會鎖場次），再鎖帳號
   select cfg.active into v_active from lab.config cfg where cfg.id = 1;
   perform lab.expire_due(v_active);
+  if v_device is not null and exists (select 1 from lab.config cfg where cfg.id = 1 and cfg.guest_one_device) then
+    -- 同一台裝置同時用兩個名字登入：排隊，後面的那個看得到前面的
+    perform pg_advisory_xact_lock(hashtextextended(v_device, 0));
+    select a.name into v_taken from lab.guest_device d join lab.account a on a.name_key = d.name_key and a.role = 'guest'
+     where d.device_hash = v_device and d.name_key <> v_key;
+  end if;
   select * into acc from lab.account a where a.name_key = v_key for update;
   if not found or (acc.role = 'student' and not exists (select 1 from lab.roster r where r.name_key = v_key)) then
     -- 現場來賓：名單、業師以外的人，輸入自己的姓名＋來賓密碼 TNDA（大小寫不拘）就自動建立來賓帳號
     if upper(lab.norm_name(coalesce(v_pw, ''))) = 'TNDA' and lab.norm_name(v_input) <> '' then
       if length(lab.norm_name(v_input)) > 40 then return lab.err('bad_login', '姓名太長'); end if;
+      if v_taken is not null then return lab.err('guest_device', format('這台裝置已經用「%s」登入過，請用同一個名字', v_taken)); end if;
       insert into lab.account (name_key, name, role) values (v_key, lab.norm_name(v_input), 'guest')
       on conflict (name_key) do update set role = 'guest', name = excluded.name where lab.account.role = 'student';
       -- 連點兩下登入時，另一個請求可能剛建好同一個帳號：不要重設密碼（會把先登入的那次登出）
@@ -1247,6 +1212,13 @@ begin
       case when acc.role = 'student' then '密碼不對，請輸入生日四碼，例如 0403'
            when acc.role = 'guest' and acc.pw_hash = lab.pw_hash(acc.salt, 'TNDA') then '密碼不對，來賓密碼是 TNDA'
            else '密碼不對，請用助教給你的那組' end);
+  end if;
+  if acc.role = 'guest' then
+    if v_taken is not null then return lab.err('guest_device', format('這台裝置已經用「%s」登入過，請用同一個名字', v_taken)); end if;
+    if v_device is not null then
+      insert into lab.guest_device (device_hash, name_key) values (v_device, v_key)
+      on conflict (device_hash) do update set name_key = excluded.name_key, at = now() where lab.guest_device.name_key <> excluded.name_key;
+    end if;
   end if;
   update lab.account set fails = 0, locked_until = null, login_at = now() where name_key = v_key;
   delete from lab.session s where s.name_key = v_key and s.created_at <= now() - interval '60 days';
@@ -1559,7 +1531,7 @@ begin
 end
 $$;
 
--- 重置某一場（彩排用）：清除投資、走勢、結果與出席紀錄，名單保留
+-- 重置某一場（彩排用）：清除投資、走勢、結果與登入紀錄，名單保留
 create or replace function public.lab_admin_reset(pw text, course text) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -1796,92 +1768,13 @@ begin
 end
 $$;
 
--- 學生登入頁的進場動畫：目前場次的出席率行情看板（管理員可關閉）
-create or replace function public.lab_intro_board() returns jsonb
-language sql stable security definer set search_path = '' as $$
-  select case when cfg.board_visible then lab.attendance_board(cfg.active)
-              else jsonb_build_object('course', cfg.active, 'weeks', '[]'::jsonb, 'rows', '[]'::jsonb) end
-  from lab.config cfg where cfg.id = 1
-$$;
-
--- 匯入出席紀錄（整份取代）。entries = [{course: wed|thu, name, week, status: 參|遲|假|缺}]
--- 名單上找不到的姓名不匯入、列在 unmatched；apply = false 只預覽。entries = [] 且 apply = true 會清空。
-create or replace function public.lab_admin_attendance(pw text, entries jsonb, apply boolean default false) returns jsonb
-language plpgsql volatile security definer set search_path = '' as $$
-declare
-  v_apply boolean := coalesce(apply, false);
-  v_errors text[] := '{}';
-  v_clean jsonb := '{}'::jsonb;  -- key: course:name_key:week → row（重複的以最後一筆為準）
-  v_unmatched jsonb := '{}'::jsonb;
-  e jsonb;
-  i int := 0;
-  v_course text;
-  v_name text;
-  v_key text;
-  v_week int;
-  v_status text;
-  v_raw text;
-begin
-  if not lab.check_admin(pw) then return lab.admin_denied(); end if;
-  if entries is null or jsonb_typeof(entries) <> 'array' then return lab.err('bad_attendance', '出席資料格式錯誤'); end if;
-
-  for e in select x from jsonb_array_elements(entries) x loop
-    i := i + 1;
-    v_course := e ->> 'course';
-    v_name := lab.norm_name(e ->> 'name');
-    v_raw := btrim(coalesce(e ->> 'status', ''));
-    v_status := case
-      when v_raw in ('參', '出席', '到', 'present', 'P') then 'present'
-      when v_raw in ('遲', '遲到', 'late', 'L') then 'late'
-      when v_raw in ('假', '請假', 'leave', 'E') then 'leave'
-      when v_raw in ('缺', '缺席', '曠', 'absent', 'A') then 'absent'
-      else null end;
-    if v_course is null or v_course not in ('wed', 'thu') then
-      v_errors := v_errors || format('第 %s 筆：課堂必須是週三（VSAI）或週四（跨域）', i); continue;
-    end if;
-    if v_name = '' then v_errors := v_errors || format('第 %s 筆：姓名是空的', i); continue; end if;
-    if (e ->> 'week') !~ '^\s*\d{1,2}\s*$' then v_errors := v_errors || format('第 %s 筆：週次要是數字', i); continue; end if;
-    v_week := (e ->> 'week')::int;
-    -- 未紀錄、尚未加入：略過不算
-    if v_status is null then continue; end if;
-    v_key := lab.name_key(v_name);
-    if not exists (select 1 from lab.roster ro where ro.course = v_course and ro.name_key = v_key) then
-      v_unmatched := v_unmatched || jsonb_build_object(v_course || ':' || v_key,
-                       jsonb_build_object('course', v_course, 'name', v_name));
-      continue;
-    end if;
-    v_clean := v_clean || jsonb_build_object(format('%s:%s:%s', v_course, v_key, v_week),
-                 jsonb_build_object('course', v_course, 'key', v_key, 'week', v_week, 'status', v_status));
-  end loop;
-
-  if v_apply and coalesce(array_length(v_errors, 1), 0) = 0 then
-    -- Supabase 的 safeupdate 不允許沒有 WHERE 的 DELETE
-    delete from lab.attendance a where a.course in ('wed', 'thu');
-    insert into lab.attendance (course, name_key, week, status)
-    select x ->> 'course', x ->> 'key', (x ->> 'week')::int, x ->> 'status' from jsonb_each(v_clean) as t(k, x);
-  end if;
-
-  return jsonb_build_object(
-    'ok', coalesce(array_length(v_errors, 1), 0) = 0,
-    'applied', v_apply and coalesce(array_length(v_errors, 1), 0) = 0,
-    'errors', to_jsonb(v_errors[1:20]),
-    'records', (select count(*) from jsonb_each(v_clean)),
-    'summary', coalesce((
-      select jsonb_agg(jsonb_build_object('course', s.course, 'students', s.students, 'weeks', s.weeks) order by s.course desc)
-      from (select x ->> 'course' as course, count(distinct x ->> 'key') as students,
-                   count(distinct x ->> 'week') as weeks
-            from jsonb_each(v_clean) as t(k, x) group by 1) s), '[]'::jsonb),
-    'unmatched', coalesce((select jsonb_agg(x order by x ->> 'course' desc, x ->> 'name') from jsonb_each(v_unmatched) as t(k, x)), '[]'::jsonb)
-  );
-end
-$$;
-
-create or replace function public.lab_admin_board(pw text, visible boolean) returns jsonb
+-- 一台裝置限一位來賓：現場有狀況（例如兩位來賓共用一支手機）時可以先關掉
+create or replace function public.lab_admin_guest_rule(pw text, on_off boolean) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 begin
   if not lab.check_admin(pw) then return lab.admin_denied(); end if;
-  update lab.config set board_visible = coalesce(visible, true) where id = 1;
-  return jsonb_build_object('visible', coalesce(visible, true));
+  update lab.config set guest_one_device = coalesce(on_off, true) where id = 1;
+  return lab.admin_overview();
 end
 $$;
 
@@ -2140,6 +2033,7 @@ begin
   delete from lab.session s where s.name_key = v_key;
   delete from lab.score sc where sc.name_key = v_key;
   delete from lab.judge j where j.name_key = v_key;
+  delete from lab.guest_device d where d.name_key = v_key;
   delete from lab.account a where a.name_key = v_key;
   foreach c in array array['wed', 'thu'] loop
     if exists (select 1 from lab.course co where co.course = c and co.phase in ('open', 'dark')) then
@@ -2179,8 +2073,7 @@ begin
     'lab_invest(text, text, text, numeric)', 'lab_admin_check(text)', 'lab_admin_overview(text)',
     'lab_admin_set_active(text, text)', 'lab_admin_phase(text, text, text)', 'lab_admin_reset(text, text)',
     'lab_admin_roster(text, jsonb, boolean)', 'lab_admin_results(text, text)',
-    'lab_intro_board()', 'lab_admin_attendance(text, jsonb, boolean)', 'lab_admin_board(text, boolean)',
-    'lab_login(text, text)', 'lab_logout(text)', 'lab_group_cover(text, text)', 'lab_slide_image(bigint)',
+    'lab_login(text, text, text)', 'lab_admin_guest_rule(text, boolean)', 'lab_logout(text)', 'lab_group_cover(text, text)', 'lab_slide_image(bigint)',
     'lab_admin_stage(text, text, integer)', 'lab_admin_group(text, text, text, text, text, boolean)',
     'lab_admin_slides(text, jsonb)', 'lab_admin_account_save(text, jsonb, boolean)', 'lab_admin_account_delete(text, text)',
     'lab_admin_present(text, text, text)', 'lab_admin_angel(text, text, jsonb)', 'lab_admin_order(text, text, jsonb)',
