@@ -11,20 +11,42 @@ import { PeersTab } from './AdminPeers.tsx';
 import { RehearsalTab } from './AdminRehearsal.tsx';
 import { ResultsTab } from './AdminResults.tsx';
 import { JudgesCard, ScoresTab, useScoring } from './AdminScores.tsx';
-import { ApiError, adminGet, adminSet, rpc, storageGet, storageSet, useLive, useNow } from '../api.ts';
+import { ADMIN_DENIED, ApiError, adminGet, adminSet, rpc, storageGet, storageSet, useLive, useNow } from '../api.ts';
 import { ConnectionDot, Logo, useToast } from '../ui/common.tsx';
 import { useConfirm } from '../ui/confirm.tsx';
 
 /** 後台帳號登入後拿到的憑證是 64 個十六進位字；不是的話就是備用密碼 */
 const isToken = (pw: string) => /^[0-9a-f]{64}$/.test(pw);
 
+/** ?login：這個瀏覽器有學生或業師登入著，也先給登入頁（Home.tsx）。示範版換頁不看網址 */
+const LOGIN_URL = import.meta.env.MODE === 'demo' ? '../' : '../?login';
+
 export function Admin() {
   const [pw, setPw] = useState<string | null>(adminGet);
   const [notice, setNotice] = useState<string | null>(null);
+  /** 剛從後台出來：畫面整個換掉，焦點要接到新的標題 */
+  const [left, setLeft] = useState(false);
+  const current = useRef(pw);
+  current.current = pw;
+  function leave(why: string | null) {
+    adminSet(null);
+    setNotice(why);
+    setLeft(true);
+    setPw(null);
+  }
+  useEffect(() => {
+    const on = (e: Event) => {
+      // 登出前送出去、現在才回來的不算
+      if (current.current && (e as CustomEvent<unknown>).detail === current.current) leave('登入過期了，請重新登入');
+    };
+    window.addEventListener(ADMIN_DENIED, on);
+    return () => window.removeEventListener(ADMIN_DENIED, on);
+  }, []);
   if (!pw) {
     return (
       <AdminLogin
         notice={notice}
+        focus={left}
         onOk={(p) => {
           adminSet(p);
           setNotice(null);
@@ -36,23 +58,25 @@ export function Admin() {
   return (
     <AdminPanel
       pw={pw}
-      onLogout={(expired) => {
-        // 登出後憑證馬上失效；過期的不用再登出一次
-        if (!expired && isToken(pw)) rpc('lab_logout', { token: pw }).catch(() => undefined);
-        adminSet(null);
-        setNotice(expired ? '登入過期了，請重新登入' : null);
-        setPw(null);
+      onLogout={() => {
+        // 登出後憑證馬上失效
+        if (isToken(pw)) rpc('lab_logout', { token: pw }).catch(() => undefined);
+        leave(null);
       }}
     />
   );
 }
 
 /** 還沒登入：到統一的登入頁。備用密碼收在下面，帳號被鎖住時才用 */
-function AdminLogin({ notice, onOk }: { notice: string | null; onOk: (pw: string) => void }) {
+function AdminLogin({ notice, focus, onOk }: { notice: string | null; focus: boolean; onOk: (pw: string) => void }) {
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (focus) title.current?.focus();
+  }, []);
   async function submit(e: Event) {
     e.preventDefault();
     if (busy || !value) return;
@@ -74,14 +98,16 @@ function AdminLogin({ notice, onOk }: { notice: string | null; onOk: (pw: string
       </header>
       <main>
         <div class="card login-card">
-          <h1 class="login-card-title">助教後台</h1>
-          <p class="login-card-text" role="status">
+          <h1 ref={title} class="login-card-title" tabIndex={-1} aria-describedby="admin-login-text">
+            助教後台
+          </h1>
+          <p id="admin-login-text" class="login-card-text">
             {notice ?? '用你的名字和密碼，從登入頁進來'}
           </p>
-          <a class="btn btn-primary btn-lg btn-block" href="../">
+          <a class="btn btn-primary btn-lg btn-block" href={LOGIN_URL}>
             到登入頁
           </a>
-          <details class="login-backup">
+          <details class="login-backup" open={location.hash === '#backup'}>
             <summary>帳號被鎖住，改用備用密碼</summary>
             <form onSubmit={submit}>
               <label class="field-label" for="admin-pw">
@@ -133,7 +159,7 @@ function normalize(ov: AdminOverview): AdminOverview {
   return ov;
 }
 
-function AdminPanel({ pw, onLogout }: { pw: string; onLogout: (expired?: boolean) => void }) {
+function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
   const live = useLive({ intervalMs: 2000 });
   const now = useNow(live.offset, 250);
   const toast = useToast();
@@ -185,8 +211,7 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: (expired?: boolean
       setLoadError(null);
     } catch (err) {
       stale.current = true;
-      if (err instanceof ApiError && err.code === 'unauthorized') onLogout(true);
-      else setLoadError((err as Error).message);
+      setLoadError((err as Error).message);
     }
   }
 
@@ -220,7 +245,6 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: (expired?: boolean
       return true;
     } catch (err) {
       toast.show((err as Error).message, 'error');
-      if (err instanceof ApiError && err.code === 'unauthorized') onLogout(true);
       return false;
     } finally {
       setBusy(false);

@@ -588,7 +588,7 @@ describe('瀏覽器實測：場控台', () => {
     await expect(tv.locator('.console-now strong').innerText()).resolves.toBe('投資即時');
 
     const open = async (c: typeof led) => (await Promise.all([con.waitForEvent('popup'), c.getByRole('button', { name: '打開視窗' }).click()]))[0];
-    const ledWin = await open(led);
+    let ledWin = await open(led);
     const tvWin = await open(tv);
     await ledWin.locator('.kv-art').waitFor();
     // 主視覺真的有畫出來
@@ -614,14 +614,33 @@ describe('瀏覽器實測：場控台', () => {
     await led.getByText('中場休息', { exact: true }).click();
     await ledWin.locator('.kv .tvb-text', { hasText: '中場休息' }).waitFor();
 
+    // 固定在黑畫面、視窗剛好關著的時候開始頒獎：重新打開直接是頒獎
+    await led.getByText('黑畫面', { exact: true }).click();
+    await ledWin.close();
+    await led.getByText('視窗還沒打開').waitFor();
     await scene('award');
     await admin('lab_admin_stage', { action: 'awards' });
+    ledWin = await open(led);
     await ledWin.locator('.stage-mode-awards').waitFor();
     await tvWin.locator('.stage-mode-awards').waitFor();
     await expect(led.getByRole('radio', { name: '跟著流程' }).isChecked()).resolves.toBe(true);
     // 頒獎時電視也可以固定放投資即時
+    await tv.locator('.console-now strong', { hasText: '頒獎' }).waitFor();
     await tv.getByText('投資即時', { exact: true }).click();
     await tvWin.locator('.stage-mode-awards').waitFor({ state: 'detached' });
+
+    // 視窗跑到別的頁面去：再按一次就換回來
+    await ledWin.goto(base + '/admin/');
+    await led.getByText('視窗還沒打開').waitFor();
+    await led.getByRole('button', { name: '打開視窗' }).click();
+    await ledWin.locator('.stage-mode-awards').waitFor();
+    // 另外開一個場控台：叫不到原本的視窗，但不能再開第二個
+    const con2 = await con.context().newPage();
+    await con2.goto(base + '/screen/');
+    await con2.locator('.console-card', { hasText: 'LED 牆' }).getByRole('button', { name: '把視窗叫到前面' }).click();
+    await con2.getByText('LED 牆的視窗已經開著').waitFor();
+    await expect.poll(() => con.context().pages().length).toBe(4);
+    await con2.close();
 
     await ledWin.close();
     await led.getByText('視窗還沒打開').waitFor();
@@ -632,6 +651,7 @@ describe('瀏覽器實測：場控台', () => {
 describe('瀏覽器實測：後台帳號', () => {
   it('在登入頁登入就進後台；重新整理還在；登出後要重新登入；鎖住時用備用密碼進來解鎖', async () => {
     const page = await openLaptop();
+    await page.goto(base + '/screen/');
     await loginAdmin(page);
     expect(page.url()).toBe(`${base}/admin/`);
     await page.reload();
@@ -642,6 +662,10 @@ describe('瀏覽器實測：後台帳號', () => {
     await page.getByRole('button', { name: '登出' }).click();
     await page.getByRole('link', { name: '到登入頁' }).waitFor();
     await expect.poll(async () => ((await rpcJson('lab_admin_check', { pw: token })) as { error?: string }).error).toBe('unauthorized');
+    // 焦點接到新的標題；按「上一頁」不會回到還填著名字和密碼的登入頁
+    await expect(page.evaluate(() => document.activeElement?.tagName)).resolves.toBe('H1');
+    await page.goBack();
+    expect(page.url()).toBe(`${base}/screen/`);
 
     for (let i = 0; i < 3; i++) {
       await login(page, ADMIN_NAME, '0000');
@@ -649,14 +673,39 @@ describe('瀏覽器實測：後台帳號', () => {
     }
     await login(page, ADMIN_NAME, ADMIN_PIN);
     await page.locator('.login-error', { hasText: '錯太多次' }).waitFor();
-    await page.goto(base + '/admin/');
-    await page.getByText('帳號被鎖住，改用備用密碼').click();
+    // 直接打開備用密碼那一格
+    await page.getByRole('link', { name: '用備用密碼進後台' }).click();
     await page.getByLabel('備用密碼', { exact: true }).fill(ADMIN);
     await page.getByRole('button', { name: '進後台' }).click();
     await page.getByRole('button', { name: /事前準備/ }).click();
     await page.getByRole('button', { name: `解鎖：${ADMIN_NAME}` }).click();
     await page.getByText(`「${ADMIN_NAME}」可以登入了`).waitFor();
     await loginAdmin(await (await browser.newContext()).newPage());
+    await page.context().close();
+  });
+
+  it('登入過期：在哪一個分頁都會回到登入；這個瀏覽器有學生登入著，也看得到登入頁', async () => {
+    const page = await openLaptop();
+    await login(page, '王小明', '0101');
+    await page.locator('.app-head').waitFor();
+    const student = await page.evaluate(() => localStorage.getItem('lab.token'));
+    await page.goto(base + '/?login');
+    await page.getByLabel('名牌上的名字').fill(ADMIN_NAME);
+    await page.getByLabel('密碼', { exact: true }).fill(ADMIN_PIN);
+    await page.getByRole('button', { name: '進入', exact: true }).click();
+    await page.getByRole('button', { name: /結算輸出/ }).click();
+    const download = page.getByRole('button', { name: /下載/ }).first();
+    await download.waitFor();
+    const token = await page.evaluate(() => sessionStorage.getItem('lab.admin'));
+    await rpcJson('lab_logout', { token, pw: undefined });
+    await download.click();
+    await page.getByText('登入過期了，請重新登入').waitFor();
+    await page.getByRole('link', { name: '到登入頁' }).click();
+    await page.getByLabel('名牌上的名字').waitFor();
+    // 學生原本的登入沒有被動到
+    await expect(page.evaluate(() => localStorage.getItem('lab.token'))).resolves.toBe(student);
+    await page.goto(base + '/');
+    await page.locator('.app-head', { hasText: '王小明' }).waitFor();
     await page.context().close();
   });
 });

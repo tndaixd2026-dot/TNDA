@@ -15,7 +15,10 @@ const SHELL_MS = 1700;
 const OUT_MS = 640;
 
 export function shouldPlayIntro(): boolean {
-  const q = new URLSearchParams(location.search).get('intro');
+  const params = new URLSearchParams(location.search);
+  // 從助教後台過來登入的，不用再看一次
+  if (params.has('login')) return false;
+  const q = params.get('intro');
   if (q === '0') return false;
   if (q === '1') return true;
   if (reducedMotion()) return false;

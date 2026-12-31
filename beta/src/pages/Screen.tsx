@@ -2,7 +2,7 @@
 // 一個網址兩種畫面：?led 是 LED 牆（主視覺、中場、頒獎），?tv 是電視（投資即時，中場換成 3D 場景）。
 // 什麼都不加是場控台（ScreenConsole.tsx），選哪個螢幕放什麼。加 ?course=wed 或 ?course=thu 固定顯示某一場。
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { clockTime, countdown, wan } from '../../shared/format.ts';
 import { longCountdown, taipeiDateTime } from '../../shared/score.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
@@ -59,6 +59,7 @@ function forcedCourse(): CourseId | null {
 }
 
 function Market() {
+  useScreenMode();
   const live = useLive({ history: true, intervalMs: 700 });
   const now = useNow(live.offset, 250);
   return <MainScreen live={live} course={forcedCourse() ?? live.pub?.active ?? 'wed'} now={now} />;
@@ -69,17 +70,9 @@ function Display({ id }: { id: ScreenId }) {
   const live = useLive({ history: true, intervalMs: 700 });
   const now = useNow(live.offset, 250);
   const course = forcedCourse() ?? live.pub?.active ?? 'wed';
-  const [show, setShow] = useShow(id);
+  const [show] = useShow(id, live.pub?.stage.mode ?? null);
   useOpenMark(id);
   useScreenMode();
-
-  // 頒獎、總結一開始就換回「跟著流程」：不會因為之前固定在別的畫面，頒獎出不來
-  const mode = live.pub?.stage.mode ?? null;
-  const before = useRef(mode);
-  useEffect(() => {
-    if (before.current === 'market' && mode !== null && mode !== 'market') setShow('auto');
-    before.current = mode;
-  }, [mode]);
 
   const rest = live.pub ? breakInfo(live.pub, course, now) : null;
   const content = live.pub ? contentOf(id, show, live.pub.stage.mode, rest !== null) : null;
@@ -141,8 +134,9 @@ function FullButton({ id }: { id: ScreenId }) {
   );
 }
 
+/** 整頁的字級跟著螢幕大小（:root 的 class）：整個視窗只在最外層用一次，換畫面時才不會閃一下 */
 function useScreenMode() {
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = 'dark';
     root.classList.add('screen-mode');
@@ -152,8 +146,6 @@ function useScreenMode() {
 
 /** marketOnly：頒獎時也只放投資即時 */
 function MainScreen({ live, course, now, marketOnly }: { live: ReturnType<typeof useLive>; course: CourseId; now: number; marketOnly?: boolean }) {
-  useScreenMode();
-
   if (!live.pub)
     return (
       <main class="screen screen-loading">

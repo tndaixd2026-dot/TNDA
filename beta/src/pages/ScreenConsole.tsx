@@ -6,7 +6,7 @@ import { contentOf, CONTENT_NAME, SCREEN_NAME, SCREENS, SHOW_NAME, SHOWS, type S
 import { courseLabel } from '../../shared/types.ts';
 import { useLive, useNow, type Live } from '../api.ts';
 import { ConnectionDot, Logo, PhaseBadge, useToast } from '../ui/common.tsx';
-import { useOpenScreens, useShow } from '../ui/screens.ts';
+import { openScreens, useOpenScreens, useShow } from '../ui/screens.ts';
 import { breakInfo } from './Screen.tsx';
 
 /** 示範版在沙盒裡，不能另外開視窗：直接在這一頁換過去 */
@@ -20,7 +20,7 @@ const AUTO_NOTE: Record<ScreenId, string> = {
 const SIZE: Record<ScreenId, string> = { led: 'width=1200,height=600', tv: 'width=1200,height=675' };
 
 export function ScreenConsole({ onPick }: { onPick: (id: ScreenId) => void }) {
-  const live = useLive({ intervalMs: 2000 });
+  const live = useLive({ intervalMs: 1000 });
   const now = useNow(live.offset, 1000);
   const open = useOpenScreens();
   const toast = useToast();
@@ -28,12 +28,24 @@ export function ScreenConsole({ onPick }: { onPick: (id: ScreenId) => void }) {
     document.title = '場控台｜這個殼以！';
   }, []);
 
-  function show(id: ScreenId) {
+  async function show(id: ScreenId) {
     if (DEMO) return onPick(id);
     // 已經開著的只叫到前面，不重新載入（正在投影，不能閃一下）
     const win = window.open('', `lab-${id}`, `popup,${SIZE[id]}`);
     if (!win) return toast.show('瀏覽器擋住了新視窗，請在網址列允許彈出式視窗', 'error');
-    if (win.location.href === 'about:blank') win.location.href = new URL(`?${id}`, location.href).href;
+    const url = new URL(`?${id}`, location.href).href;
+    let at = '';
+    try {
+      at = win.location.href;
+    } catch {
+      // 斷線時的錯誤頁：讀不到網址，下面重新載入
+    }
+    // 拿到空白視窗，可是那個畫面明明開著：是別的場控台分頁打開的，這裡叫不到它，也不要再開第二個
+    if (at === 'about:blank' && (await openScreens())?.[id]) {
+      win.close();
+      return toast.show(`${SCREEN_NAME[id]}的視窗已經開著，請從工作列切換過去`);
+    }
+    if (at !== url) win.location.href = url;
     win.focus();
   }
 
@@ -54,7 +66,7 @@ export function ScreenConsole({ onPick }: { onPick: (id: ScreenId) => void }) {
       </header>
       <main class="console-main">
         {SCREENS.map((id) => (
-          <ScreenCard key={id} id={id} live={live} now={now} open={open?.[id] ?? null} onOpen={() => show(id)} />
+          <ScreenCard key={id} id={id} live={live} now={now} open={open?.[id] ?? null} onOpen={() => void show(id)} />
         ))}
       </main>
       {!DEMO && (
@@ -71,7 +83,7 @@ export function ScreenConsole({ onPick }: { onPick: (id: ScreenId) => void }) {
 }
 
 function ScreenCard({ id, live, now, open, onOpen }: { id: ScreenId; live: Live; now: number; open: boolean | null; onOpen: () => void }) {
-  const [show, setShow] = useShow(id);
+  const [show, setShow] = useShow(id, live.pub?.stage.mode ?? null);
   const content = live.pub && contentOf(id, show, live.pub.stage.mode, breakInfo(live.pub, live.pub.active, now) !== null);
   const title = `screen-${id}`;
   return (
@@ -85,7 +97,7 @@ function ScreenCard({ id, live, now, open, onOpen }: { id: ScreenId; live: Live;
         <strong>{content ? CONTENT_NAME[content] : '連線中…'}</strong>
       </p>
       <fieldset class="console-pick">
-        <legend>{show === 'auto' ? AUTO_NOTE[id] : '固定放這個，頒獎開始時會換回跟著流程'}</legend>
+        <legend>{show === 'auto' ? AUTO_NOTE[id] : '固定放這個，頒獎或總結開始時會換回跟著流程'}</legend>
         {SHOWS.map((s) => (
           <label key={s} class={show === s ? 'on' : undefined}>
             <input type="radio" name={title} checked={show === s} onChange={() => setShow(s)} />

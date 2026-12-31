@@ -56,6 +56,23 @@ describe('後台帳號登入', () => {
     expect((await overview(token)).error).toBeUndefined();
   });
 
+  it('備用密碼 12 個字以上：同一個 IP 被鎖住時也能進；短的照鎖。剛好是 64 個十六進位字的也能用', async () => {
+    const check = async (pw: string) => (await call<Err>('lab_admin_check', { pw })).error;
+    const setPw = (pw: string) => db.pg.query('select lab.set_admin_password($1)', [pw]);
+    for (const [pw, error] of [['很長的備用密碼有十二個字', undefined], ['long-backup-1', undefined], ['短的備用密碼', 'locked']] as const) {
+      await db.pg.exec('delete from lab.admin_guard where true');
+      await setPw(pw);
+      for (let i = 0; i < 12; i++) await check('wrong');
+      expect(await check('wrong')).toBe('locked');
+      expect([pw, await check(pw)]).toEqual([pw, error]);
+    }
+    await db.pg.exec('delete from lab.admin_guard where true');
+    await setPw('a1'.repeat(32));
+    expect(await check('a1'.repeat(32))).toBeUndefined();
+    expect(await check('b2'.repeat(32))).toBe('unauthorized');
+    await setPw(PW);
+  });
+
   it('所有後台功能都認憑證：學生的憑證一律擋掉', async () => {
     const { token } = await call<LoginResult>('lab_login', { name: '甲', password: '0101' });
     const fns = await adminFunctions();
@@ -78,7 +95,7 @@ describe('後台帳號的鎖定', () => {
       expect((await enter('0000')).error).toBe('bad_password');
       mins.push(await until());
       if (i % 3 === 0) {
-        expect((await enter()).error).toBe('locked');
+        expect((await enter()).error).toBe('admin_locked');
         await expire();
       }
     }
@@ -90,7 +107,7 @@ describe('後台帳號的鎖定', () => {
   it('被鎖住時，已經登入的不受影響；用備用密碼進後台可以解鎖', async () => {
     const { token } = await enter();
     for (let i = 0; i < 3; i++) await enter('0000');
-    expect((await enter()).error).toBe('locked');
+    expect(await enter()).toMatchObject({ error: 'admin_locked', message: '錯太多次，5 分鐘後再試，急的話用備用密碼' });
     expect((await overview(token)).error).toBeUndefined();
     expect(await row()).toMatchObject({ locked: true, fails: 3, role: 'admin' });
     expect((await save({ role: 'admin', unlock: true })).ok).toBe(true);
@@ -151,6 +168,6 @@ describe('後台帳號和其他身分分開', () => {
   it('已經是學生或其他身分的名字，不能建成後台帳號', async () => {
     await account('助理乙', 'staff');
     for (const n of ['甲', '助理乙', ' ']) await expect(create(n)).rejects.toThrow();
-    await expect(create('新名字', '123')).rejects.toThrow();
+    for (const pin of ['123', '    ', ' 12 ']) await expect(create('新名字', pin)).rejects.toThrow();
   });
 });

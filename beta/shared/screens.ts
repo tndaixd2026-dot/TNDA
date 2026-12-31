@@ -13,8 +13,25 @@ export const SHOW_NAME: Record<Show, string> = { auto: '跟著流程', kv: '主�
 export type Content = Exclude<Show, 'auto'> | 'awards' | 'summary';
 export const CONTENT_NAME: Record<Content, string> = { ...SHOW_NAME, awards: '頒獎', summary: '業師總結' };
 
+export type StageMode = 'market' | 'awards' | 'summary';
+
+/** 場控選的存起來：選了什麼、那時候後台在哪一段、哪一天選的 */
+export function packShow(show: Show, stage: StageMode, day: string): string | null {
+  return show === 'auto' ? null : [show, stage, day].join('|');
+}
+
+/**
+ * 讀回來：開始頒獎、開始總結時換回「跟著流程」，前幾天選的也不算，不然視窗晚一點才打開時，頒獎會出不來。
+ * stage 是現在的階段，還沒連上時是 null
+ */
+export function readShow(saved: string | null, stage: StageMode | null, day: string): Show {
+  const [name, at, on] = (saved ?? '').split('|');
+  if (on !== day || (stage !== null && stage !== 'market' && stage !== at)) return 'auto';
+  return SHOWS.find((s) => s === name) ?? 'auto';
+}
+
 /** 跟著流程：頒獎、總結和中場兩邊都會換；其他時候 LED 牆放主視覺、電視放投資即時 */
-export function contentOf(id: ScreenId, show: Show, stage: 'market' | 'awards' | 'summary', resting: boolean): Content {
+export function contentOf(id: ScreenId, show: Show, stage: StageMode, resting: boolean): Content {
   if (show !== 'auto') return show;
   if (stage !== 'market') return stage;
   if (resting) return 'break';

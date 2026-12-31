@@ -56,8 +56,8 @@ npm run build:demo                    # 預覽版：一個 index.html，不用�
 推到預設分支時，`.github/workflows/deploy.yml` 會把它建到 `…/beta/`。測試版的步驟沒有過，只會少掉測試版，不會擋住正式網站。
 後台有兩種進法，都用 SQL 設定，**名字和密碼不要寫進 repo**：
 
-- 後台帳號（`select lab.set_admin_account('名字', '密碼')`）：在登入頁登入就進後台，12 小時後要重新登入。連錯 3 次鎖 5 分鐘、6 次 30 分鐘、之後每 3 次 12 小時；已經登入的不受影響
-- 備用密碼（`select lab.set_admin_password('…')`）：帳號被鎖住時，在 `./admin/` 用它進來解鎖。要長、不能猜得到
+- 後台帳號（`select lab.set_admin_account('名字', '密碼')`）：在登入頁登入就進後台，12 小時後要重新登入。連錯 3 次鎖 5 分鐘、6 次 30 分鐘、之後每 3 次 12 小時；已經登入的不受影響。換一個名字執行不會取代舊的；要撤掉某一個：`delete from lab.account where name = '名字' and role = 'admin'`，登入中的也馬上失效
+- 備用密碼（`select lab.set_admin_password('…')`）：帳號被鎖住時，在 `./admin/` 用它進來解鎖。要 12 個字以上、猜不到的（短的會跟著 IP 一起被鎖，也擋不住一直猜的人）
 
 ## 主視覺
 

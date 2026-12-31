@@ -121,6 +121,13 @@
   font-size: 16px;
   font-weight: 700;
 }
+.login-error a {
+  display: block;
+  padding: 8px 0 2px;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
 .login-go {
   display: flex;
   align-items: center;

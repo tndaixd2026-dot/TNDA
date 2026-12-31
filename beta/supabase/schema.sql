@@ -330,7 +330,8 @@ language sql stable set search_path = '' as $$
 $$;
 
 -- pw 可以是備用密碼，也可以是後台帳號登入後拿到的憑證（lab_login，64 個十六進位字）。
--- 憑證猜不到，所以不受「同一個 IP 錯太多次」的限制：現場大家共用一個 IP，別人亂猜時，已經登入的助教不會被擋在外面
+-- 憑證和 12 個字以上的備用密碼猜不到，所以不受「同一個 IP 錯太多次」的限制：現場大家共用一個 IP，別人亂猜時，助教不會被擋在外面。
+-- 比較短的備用密碼照鎖
 create or replace function lab.check_admin(pw text) returns boolean
 language plpgsql volatile set search_path = '' as $$
 declare
@@ -338,13 +339,14 @@ declare
   v_fails int;
   v_ok boolean;
 begin
-  if pw ~ '^[0-9a-f]{64}$' then return lab.role_of(lab.session_key(pw)) = 'admin'; end if;
-  select ag.fails into v_fails from lab.admin_guard ag where ag.ip = v_ip;
-  if lab.admin_locked() then return false; end if;
   select cfg.admin_hash is not null
          and cfg.admin_hash = encode(sha256(convert_to(lab.norm_name(pw), 'UTF8')), 'hex')
     into v_ok from lab.config cfg where cfg.id = 1;
   v_ok := coalesce(v_ok, false);
+  if pw ~ '^[0-9a-f]{64}$' then return v_ok or lab.role_of(lab.session_key(pw)) = 'admin'; end if;
+  if v_ok and length(lab.norm_name(pw)) >= 12 then return true; end if;
+  select ag.fails into v_fails from lab.admin_guard ag where ag.ip = v_ip;
+  if lab.admin_locked() then return false; end if;
   if v_ok then
     if v_fails is not null then delete from lab.admin_guard ag where ag.ip = v_ip; end if;
   else
@@ -379,7 +381,7 @@ language plpgsql volatile set search_path = '' as $$
 declare
   v_key text := lab.name_key(p_name);
 begin
-  if v_key = '' or length(coalesce(pw, '')) < 4 then raise exception '名字是空的，或密碼不到 4 個字'; end if;
+  if v_key = '' or length(coalesce(lab.norm_name(pw), '')) < 4 then raise exception '名字是空的，或密碼不到 4 個字'; end if;
   if exists (select 1 from lab.roster r where r.name_key = v_key)
      or exists (select 1 from lab.account a where a.name_key = v_key and a.role <> 'admin') then
     raise exception '這個名字已經有其他身分的帳號';
@@ -1217,7 +1219,10 @@ begin
     return lab.err('no_password', '尚未設定密碼，請洽助教');
   end if;
   if acc.locked_until is not null and acc.locked_until > now() then
-    return lab.err('locked', format('錯太多次，%s 分鐘後再試，急的話請助教解鎖', ceil(extract(epoch from acc.locked_until - now()) / 60)));
+    -- 後台帳號：登入頁會多一個連結到備用密碼（Login.tsx）
+    return case when acc.role = 'admin'
+      then lab.err('admin_locked', format('錯太多次，%s 分鐘後再試，急的話用備用密碼', ceil(extract(epoch from acc.locked_until - now()) / 60)))
+      else lab.err('locked', format('錯太多次，%s 分鐘後再試，急的話請助教解鎖', ceil(extract(epoch from acc.locked_until - now()) / 60))) end;
   end if;
   if lab.pw_hash(acc.salt, coalesce(v_pw, '')) <> acc.pw_hash then
     -- 密碼只有 4 碼：一直猜錯就越鎖越久（第 5 次 1 分鐘、第 10 次 5 分鐘、之後每 5 次 30 分鐘），登入成功才歸零。
