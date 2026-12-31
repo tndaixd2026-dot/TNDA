@@ -1,9 +1,12 @@
 // 中場休息投到電視（大螢幕網址加 ?tv）：3D 場景在上面自動播放，下面是原有的中場倒數。
 // 場景存在資料庫（後台「3D 預演」換新版時一起更新），用沙盒 iframe 打開；開不起來就留在原本的中場畫面。
 import { useEffect, useRef, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import type { Song } from '../../shared/music.ts';
 import { longCountdown } from '../../shared/score.ts';
 import { rpc } from '../api.ts';
 import { Logo } from './common.tsx';
+import { SongCard } from './NowPlaying.tsx';
 
 interface PageData {
   updatedAt: number | null;
@@ -45,7 +48,7 @@ export function useTvPage(version: number | null): string | null {
   return version === null ? null : (page?.html ?? null);
 }
 
-export function TvBreak({ html, info, connected, ready, onReady }: { html: string; info: BreakInfo; connected: boolean; ready: boolean; onReady: (ok: boolean) => void }) {
+export function TvBreak({ html, info, song, connected, ready, onReady }: { html: string; info: BreakInfo; song: Song | null; connected: boolean; ready: boolean; onReady: (ok: boolean) => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [url, setUrl] = useState<string | null>(null);
   const done = useRef(onReady);
@@ -80,7 +83,7 @@ export function TvBreak({ html, info, connected, ready, onReady }: { html: strin
   return (
     <main class={`tvb${ready ? ' on' : ''}`} aria-hidden={ready ? undefined : true}>
       {url && <iframe ref={frame} class="tvb-scene" src={`${url}#tv`} title="現場的 3D 場景" sandbox="allow-scripts" tabIndex={-1} />}
-      <BreakBar info={info} connected={connected} />
+      <BreakBar info={info} song={song} connected={connected} />
     </main>
   );
 }
@@ -88,22 +91,32 @@ export function TvBreak({ html, info, connected, ready, onReady }: { html: strin
 const wholeSecond = (leftMs: number | null) => (leftMs === null ? null : Math.ceil(leftMs / 1000));
 
 /** 中場休息的倒數：電視放在 3D 場景下面，LED 牆放在主視覺下面 */
-export function BreakBar({ info, connected }: { info: BreakInfo; connected: boolean }) {
+export function BreakBar({ info, song, connected }: { info: BreakInfo; song: Song | null; connected: boolean }) {
   const second = wholeSecond(info.leftMs);
   return (
-    <div class="tvb-bar">
-      <Logo tone="white" size={56} />
-      <div class="tvb-text">
-        <h1>中場休息</h1>
-        {info.line && <p>{info.line}</p>}
-      </div>
-      {!connected && <span class="screen-offline">重新連線中…</span>}
+    <InfoBar title="中場休息" line={info.line} song={song} connected={connected}>
       {second !== null && (
         <div class="tvb-left" role="timer" aria-live="off">
           <span class="tvb-label">還有</span>
           <span class="tvb-time">{longCountdown(second * 1000)}</span>
         </div>
       )}
+    </InfoBar>
+  );
+}
+
+/** 大螢幕最下面那一條：現在是什麼、現在播的歌 */
+export function InfoBar({ title, line, song, connected, children }: { title: string; line?: string; song: Song | null; connected: boolean; children?: ComponentChildren }) {
+  return (
+    <div class="tvb-bar">
+      <Logo tone="white" size={56} />
+      <div class="tvb-text">
+        <h1>{title}</h1>
+        {line && <p>{line}</p>}
+      </div>
+      {!connected && <span class="screen-offline">重新連線中…</span>}
+      {song && <SongCard song={song} />}
+      {children}
     </div>
   );
 }

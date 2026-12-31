@@ -2033,20 +2033,20 @@ html.screen-mode body {
 }
 
 /* =====================================================================
-   開場動畫（登入頁）：走勢線往上爬，捲成一顆殼（Intro.tsx）
-   位置和大小由 Intro.tsx 依螢幕算好，這裡只管顏色和時間
+   開場動畫（登入頁）：主視覺的蛋裂開、小雞出來（Intro.tsx 和 introScene.ts）
+   畫面都在 canvas 裡，這裡只管底色、狀態列和「跳過」
    ===================================================================== */
 .intro {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background-color: var(--tnda-black);
-  background-image: var(--dots-light);
-  background-size: 14px 14px;
+  /* 主視覺的底色 */
+  background-color: #120b13;
   color: var(--tnda-white);
   cursor: pointer;
   overflow: hidden;
 }
+/* 收場：方塊鋪滿之後淡出，露出同一個橘底的登入頁 */
 .intro-stage-out {
   pointer-events: none;
   opacity: 0;
@@ -2055,147 +2055,35 @@ html.screen-mode body {
 .intro-art {
   position: absolute;
   inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
 }
-.intro-art path {
-  fill: none;
-}
-.intro-trail {
-  stroke: var(--tnda-orange);
-  stroke-width: 4;
-  stroke-linejoin: round;
-}
-.intro-spiral {
-  stroke: var(--tnda-orange);
-  stroke-width: 5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-/* K 棒：線走到哪裡就長到哪裡（漲＝橘、跌＝白，都壓暗當背景） */
-.intro-candle {
-  opacity: 0;
-  transform: scaleY(0);
-  transform-box: fill-box;
-  transform-origin: center;
-  transition: opacity 160ms linear, transform 260ms var(--ease-spring);
-}
-.intro-candle-on {
-  opacity: 0.34;
-  transform: none;
-}
-.intro-candle line {
-  stroke: currentColor;
-  stroke-width: 2;
-}
-.intro-candle rect {
-  fill: currentColor;
-}
-.intro-candle-up {
-  color: var(--tnda-orange);
-}
-.intro-art .intro-head {
-  fill: var(--tnda-white);
-}
-.intro-art .intro-fill {
-  fill: var(--tnda-orange);
-  stroke: var(--tnda-orange);
-  stroke-width: 5;
-  stroke-linejoin: round;
-  opacity: 0;
-}
-.intro-art .intro-chamber {
-  stroke: var(--tnda-black);
-  stroke-width: 2.5;
-  opacity: 0;
-}
-/* 殼成形：填滿橘色、線變黑、長出隔間，走勢退到背景 */
-.intro-stage-shell .intro-shell,
-.intro-stage-out .intro-shell {
-  transform-box: fill-box;
-  /* 從殼口長大，才不會和走勢線脫開 */
-  transform-origin: 38% 100%;
-  animation: intro-shell 520ms var(--ease-spring) both;
-}
-.intro-stage-shell .intro-fill,
-.intro-stage-out .intro-fill {
-  opacity: 1;
-  transition: opacity 160ms linear;
-}
-.intro-stage-shell .intro-spiral,
-.intro-stage-out .intro-spiral {
-  stroke: var(--tnda-black);
-  transition: stroke 160ms linear;
-}
-.intro-stage-shell .intro-chamber,
-.intro-stage-out .intro-chamber {
-  opacity: 1;
-  transition: opacity 140ms linear;
-  transition-delay: calc(90ms + var(--i) * 22ms);
-}
-.intro-stage-shell .intro-chart,
-.intro-stage-out .intro-chart {
-  opacity: 0.22;
-  transition: opacity 320ms var(--ease-standard);
-}
-.intro-stage-shell .intro-head,
-.intro-stage-out .intro-head {
-  opacity: 0;
-}
-@keyframes intro-shell {
-  from {
-    transform: scale(0.86);
-  }
-  to {
-    transform: none;
-  }
-}
-.intro-words {
+.intro-status {
   position: absolute;
-  left: 16px;
-  right: 16px;
-  display: grid;
-  justify-items: center;
-  gap: 10px;
-  text-align: center;
-  font-family: var(--font-cjk);
+  left: max(24px, env(safe-area-inset-left));
+  top: calc(20px + env(safe-area-inset-top));
+  margin: 0;
+  padding: 2px 6px;
+  background-color: #120b13;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: clamp(13px, 1.15vw, 20px);
+  line-height: 1.6;
+  white-space: pre;
 }
-.intro-title {
-  display: block;
-  font-size: clamp(38px, min(13.5vw, 14vh), 88px);
-  font-weight: 900;
-  line-height: 1.1;
-  letter-spacing: 0.02em;
-  /* 全形驚嘆號右邊有空白：往右補一點才會看起來置中 */
-  padding-left: 0.3em;
-  white-space: nowrap;
+.intro-stage-hatch .intro-status {
+  color: #f3c300;
 }
-.intro-title span {
-  display: inline-block;
-  animation: pop-in 460ms var(--ease-spring) both;
-  animation-delay: calc(120ms + var(--i) * 70ms);
+.intro-stage-out .intro-status {
+  visibility: hidden;
 }
-.intro-title .intro-ke {
-  color: var(--tnda-orange);
-}
-.intro-sub {
-  font-size: clamp(15px, 2.4vh, 20px);
-  font-weight: 700;
-  animation: rise-in 420ms var(--ease-out) 560ms both;
-}
-/* 收場：橘色從殼的位置漫開，接到橘底的登入頁 */
-.intro-wipe {
-  position: absolute;
-  width: 100px;
-  height: 100px;
-  margin: -50px 0 0 -50px;
-  border-radius: 50%;
-  background: var(--tnda-orange);
-  transform: scale(0);
-}
-.intro-stage-out .intro-wipe {
-  transform: scale(var(--cover));
-  transition: transform 420ms cubic-bezier(0.6, 0, 0.8, 0.4);
+/* 直的畫面：標題在下面，狀態列放在「跳過」旁邊 */
+@media (orientation: portrait) {
+  .intro-status {
+    left: max(16px, env(safe-area-inset-left));
+    top: auto;
+    bottom: calc(27px + env(safe-area-inset-bottom));
+  }
 }
 .intro-skip {
   position: fixed;

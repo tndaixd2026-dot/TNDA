@@ -9,6 +9,7 @@ import { peerIdle, usePeer } from '../ui/peer/store.ts';
 import { Login } from './Login.tsx';
 import { Mentor } from './Mentor.tsx';
 import { Peer } from './Peer.tsx';
+import { Preview, usePreview } from './Preview.tsx';
 import { investIdle, Market } from './Student.tsx';
 
 // 登入後的憑證（不是密碼）
@@ -28,6 +29,8 @@ const askLogin = () => new URLSearchParams(location.search).has('login');
 export function Home() {
   const [token, setToken] = useState<string | null>(() => (askLogin() ? null : storageGet(TOKEN_KEY)));
   const [notice, setNotice] = useState<string | null>(null);
+  const preview = usePreview();
+  if (preview) return <Preview mode={preview} />;
   if (!token) {
     return (
       <Login

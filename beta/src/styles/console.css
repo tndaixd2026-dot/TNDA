@@ -23,7 +23,8 @@
 .screen-full {
   position: fixed;
   left: 50%;
-  bottom: 24px;
+  /* 在上面：下面那一條可能有專輯封面，不能擋到 */
+  top: 24px;
   z-index: 30;
   min-height: 56px;
   padding: 12px 28px;

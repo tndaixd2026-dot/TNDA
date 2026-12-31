@@ -1026,15 +1026,97 @@
 .mus-text {
   margin: 0 0 14px;
 }
-.mus-now {
+/* 封面、歌名、按鍵：封面整張放，不裁切、不疊東西（Spotify 的規範） */
+.mus-deck {
   display: grid;
-  gap: 2px;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  gap: 12px 18px;
+}
+.mus-cover {
+  grid-row: 1 / span 2;
+  display: block;
+  width: 176px;
+  height: 176px;
+  color: var(--ink-300);
+}
+.mus-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+  object-fit: contain;
+}
+.mus-cover svg {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 34%;
+  border-radius: 4px;
+  background: var(--ink-100);
+}
+.mus-cover:focus-visible {
+  outline: 3px solid var(--tnda-black);
+  outline-offset: 3px;
+}
+.mus-now {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
+.mus-state {
+  color: var(--ink-500);
+  font-size: 15px;
+  font-weight: 700;
+}
+.mus-state.on {
+  color: var(--orange-700);
+}
 .mus-title {
-  font-size: 1.25rem;
-  font-weight: 800;
+  font-size: 1.4rem;
+  font-weight: 900;
+  line-height: 1.3;
   overflow-wrap: anywhere;
+}
+.mus-title a {
+  color: inherit;
+  text-decoration: none;
+}
+.mus-title a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.mus-now .mus-sub {
+  font-size: 16px;
+}
+.mus-from {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--ink-500);
+  font-size: 15px;
+}
+.mus-mark {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: var(--tnda-black);
+}
+@media (max-width: 620px) {
+  .mus-deck {
+    grid-template-rows: auto auto;
+    align-items: center;
+  }
+  .mus-cover {
+    grid-row: 1;
+    width: 112px;
+    height: 112px;
+  }
+  .mus-deck .mus-bar {
+    grid-column: 1 / -1;
+  }
 }
 .mus-bar {
   display: flex;

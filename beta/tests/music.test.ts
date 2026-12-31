@@ -1,6 +1,6 @@
 // 背景音樂：後台指令（真正的 SQL）、流程在哪一段、播放的分頁什麼時候一定要停。Spotify 用假的播放器代替。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { musicMoment, quietAt, type MusicState, type MusicStatus } from '../shared/music.ts';
+import { isMusicTime, musicMoment, quietAt, type MusicState, type MusicStatus } from '../shared/music.ts';
 import type { PublicState } from '../shared/types.ts';
 import { LOST_MS, MusicPlayer } from '../src/ui/music-player.ts';
 import { SpotifyError, type SdkPlayer, type SdkState } from '../src/ui/spotify.ts';
@@ -118,6 +118,9 @@ describe('後台指令', () => {
     expect(musicMoment(at(end), thu)).toBe('closed');
     expect(musicMoment(at({ ...end, stage: { mode: 'awards' } }), thu)).toBe('awards');
     expect(musicMoment(at({ stage: { mode: 'summary' } }), wed - 60 * MIN)).toBe('summary');
+    expect(musicMoment(at({ ...end, stage: { mode: 'end' } }), thu)).toBe('end');
+    // 本來就會放音樂的只有開場前、中場、散場
+    expect(['before', 'opening', 'wed:open', 'wed:dark', 'break', 'break-over', 'thu:open', 'closed', 'awards', 'summary', 'end'].filter(isMusicTime)).toEqual(['before', 'break', 'end']);
   });
 });
 

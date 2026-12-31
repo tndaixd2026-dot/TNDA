@@ -7,6 +7,8 @@ export default defineConfig({
     environment: 'node',
     testTimeout: 30_000,
     hookTimeout: 60_000,
+    // 播放器、大螢幕約一到兩秒才跟上，預設的一秒不夠
+    expect: { poll: { timeout: 5000 } },
     fileParallelism: false,
   },
 });

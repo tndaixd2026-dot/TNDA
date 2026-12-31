@@ -7,6 +7,9 @@ import { Intro, shouldPlayIntro } from '../ui/Intro.tsx';
 import { PayoutTable } from '../ui/Payout.tsx';
 import { PeerIcon } from '../ui/peer/icons.tsx';
 import { Sparkle } from '../ui/y2k.tsx';
+import shot2d from '../assets/preview-2d.webp';
+import shot3d from '../assets/preview-3d.webp';
+import { HAS_PREVIEW } from './Preview.tsx';
 
 /** 網路上的測試版，業師的密碼在後台改過了，不能寫在這裡：按了只填名字，密碼自己打。本機和預覽版還是種子裡的那一組 */
 const MENTOR_ASKS = import.meta.env.MODE === 'production';
@@ -236,6 +239,30 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
               )}
             </button>
           </form>
+
+          {HAS_PREVIEW && (
+            <section class="login-view" aria-labelledby="login-view-title">
+              <h2 id="login-view-title">
+                現場模擬圖 <small>不用登入</small>
+              </h2>
+              <div class="login-view-grid">
+                <a href="#3d">
+                  <img src={shot3d} alt="" width={540} height={360} decoding="async" />
+                  <span>
+                    3D 現場
+                    <PeerIcon name="arrow" size={20} />
+                  </span>
+                </a>
+                <a href="#2d">
+                  <img src={shot2d} alt="" width={540} height={360} decoding="async" />
+                  <span>
+                    2D 道具圖
+                    <PeerIcon name="arrow" size={20} />
+                  </span>
+                </a>
+              </div>
+            </section>
+          )}
 
           <div class="login-foot">
             <details class="login-how">

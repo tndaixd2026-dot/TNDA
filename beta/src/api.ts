@@ -19,6 +19,7 @@ export class ApiError extends Error {
 
 /** 上傳圖片、匯入名單這類大請求可以等久一點；其他請求逾時就放棄，避免卡住後面的下單與查詢 */
 const SLOW_RPC = new Set([
+  'lab_preview_page',
   'lab_admin_group',
   'lab_admin_slides',
   'lab_admin_roster',
