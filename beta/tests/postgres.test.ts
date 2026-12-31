@@ -142,6 +142,20 @@ describe.skipIf(!ADMIN_URL)('真正的 Postgres', () => {
   });
 
   describe('同時操作', () => {
+    it('背景音樂：播放的電腦自己停下來，和別台剛按的播放同時送到：播放不會被蓋掉', async () => {
+      type M = { cmd: number; playing: boolean };
+      const music = (patch: Record<string, unknown>) => call<M>('lab_admin_music', { pw: PW, patch });
+      let last = await music({ device: 'tab-a' });
+      for (let i = 0; i < 100; i++) {
+        const seen = (await music({ play: 'before' })).cmd;
+        await Promise.all([music({ play: 'break' }), music({ pause: true, cmd: seen })]);
+        last = await music({});
+        // 先停再播，或先播、停的那個不算數：最後都是在播
+        expect([i, last.playing]).toEqual([i, true]);
+      }
+      expect(failures).toEqual([]);
+    });
+
     const judgeTokens = () => Promise.all([...'ABCDEFG'].map((x, i) => login(`業師${x}`, String(1001 + i))));
     const snapshot = async () => (await owner.query(`select * from lab.score where course = 'wed' order by grp, name_key`)).rows;
 

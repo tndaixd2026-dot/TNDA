@@ -9,6 +9,8 @@ import { scoreText, type AdminScoreCourse, type AdminScoring } from '../../share
 import { PhaseBadge, pad2, seriesColor } from '../ui/common.tsx';
 import { ArmButton, type ConfirmOptions } from '../ui/confirm.tsx';
 import { presentingNow, type PresentingNow } from '../ui/Presenting.tsx';
+import type { Music } from '../ui/use-music.ts';
+import { MusicCard } from './AdminMusic.tsx';
 import { PollNote, StartCard, allClean, anyPresented, forgetConfirm, goAdminTab, lostConfirm, rehearsalCount, useScoring, type Polled } from './AdminScores.tsx';
 
 export type Act = (fn: string, args: Record<string, unknown>, done?: string) => Promise<boolean>;
@@ -25,6 +27,7 @@ export interface AdminCtx {
   notify: Notify;
   /** 確認框開著（鍵盤翻頁先暫停） */
   confirmOpen: boolean;
+  music: Music;
 }
 
 const short = (g: string) => splitGroupLabel(g).short;
@@ -232,6 +235,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
         {st.mode === 'market' && courses.includes(A) && (pcA.phase === 'pending' || pcA.phase === 'open' || pcA.phase === 'dark') && (
           <Participation ctx={ctx} c={A} remind={(pcA.phase === 'open' && !next) || pcA.phase === 'dark'} />
         )}
+        <MusicCard ctx={ctx} />
         <Backup ctx={ctx} courses={courses} live={live} next={next} sw={sw} phase={phase} present={present} stage={stage} />
       </div>
       <Timeline ctx={ctx} courses={courses} nowKey={main?.key ?? null} live={live} sw={sw} present={present} />

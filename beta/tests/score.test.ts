@@ -66,7 +66,7 @@ describe('權限', () => {
     const sample: Record<string, unknown> = {
       course: 'wed', grp: W1, name: '甲', item: 'creative', entries: [], items: [], groups: [], slides: [], courses: {}, patch: {},
       action: 'close', stage: 'demo', step: 1, on_off: true, apply: true, scene: 'live', password: 'abcd', score: 100, reason: 'x', until: 1,
-      reset_password: true, slogan: 'x', cover: null, clear_cover: true, page: 'rehearsal', html: '<html>',
+      reset_password: true, slogan: 'x', cover: null, clear_cover: true, page: 'rehearsal', html: '<html>', who: 'x', status: {},
     };
     for (const { name, args } of rows) {
       for (const pw of ['x', '', null]) {

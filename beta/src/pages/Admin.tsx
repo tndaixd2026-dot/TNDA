@@ -14,6 +14,7 @@ import { JudgesCard, ScoresTab, useScoring } from './AdminScores.tsx';
 import { ADMIN_DENIED, ApiError, adminGet, adminSet, rpc, storageGet, storageSet, useLive, useNow } from '../api.ts';
 import { ConnectionDot, Logo, useToast } from '../ui/common.tsx';
 import { useConfirm } from '../ui/confirm.tsx';
+import { useMusic } from '../ui/use-music.ts';
 
 /** 後台帳號登入後拿到的憑證是 64 個十六進位字；不是的話就是備用密碼 */
 const isToken = (pw: string) => /^[0-9a-f]{64}$/.test(pw);
@@ -198,6 +199,8 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
     return () => window.removeEventListener('lab-admin-tab', onTab);
   }, []);
   // 示範版的沙盒不給用螢幕常亮，也不用提醒
+  // 背景音樂放在最外層：負責播放的電腦換分頁也不會斷
+  const music = useMusic({ pw, live, watch: tab === 'live', notify: toast.show });
   const canWake = import.meta.env.MODE !== 'demo';
   const wake = useWakeLock(canWake && tab === 'live');
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -271,6 +274,7 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
     ask: confirm.ask,
     notify: toast.show,
     confirmOpen: confirm.open,
+    music,
   };
 
   return (

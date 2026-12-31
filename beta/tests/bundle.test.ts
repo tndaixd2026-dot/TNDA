@@ -30,7 +30,8 @@ describe('電視用的 3D 場景', () => {
   const DATA = `const STUDENTS = [
   ['陳小明', 'vsai-1'], ['陳小', 'vsai-4', 'cross-5'],
 ];
-const JUDGES = ['王業師', '', ''];
+const VSAI_SEATS = 2, JUDGES = ['王業師', '張業師', '', ''];
+const GUEST = '李業師';                    // 不坐評審桌
 const SEATING = [
   [['', '陳小明', '陳小']],
 ];
@@ -45,12 +46,18 @@ if (window.TV) parent.postMessage({ type: 'tv-ready' }, '*');`,
 
   it('真名全部換成代號（座位表對得上）、不含簡報、一打開就是電視模式', () => {
     const html = bundleTv(TV)!;
-    for (const name of ['陳小', '王業師', '林助理', '黃助理', '各組簡報']) expect(html).not.toContain(name);
+    for (const name of ['陳小', '王業師', '張業師', '李業師', '林助理', '黃助理', '各組簡報']) expect(html).not.toContain(name);
     expect(html).toContain(`[['', '學生1', '學生2']]`);
-    expect(html).toContain(`['主持人', '工作人員4']`);
+    expect(html).toContain(`['主持人', '工作人員6']`);
     expect(html.indexOf('window.TV=true')).toBeLessThan(html.indexOf('data.js') === -1 ? Infinity : html.indexOf('const STUDENTS'));
+    expect(html).toContain(`const GUEST = '業師5';`);
     // 後台看的那一份不受影響
     expect(bundlePage(TV)).toContain('陳小明');
+    // 不坐評審桌的業師可以沒有，也可以有好幾位；讀不出來就不要上電視
+    const guest = (line: string) => bundleTv({ ...TV, 'data.js': DATA.replace(/const GUEST.*/, line) })!;
+    expect(guest('')).toContain('工作人員5');
+    expect(guest(`const GUEST = ['李業師', '周業師'];`)).not.toMatch(/李業師|周業師/);
+    expect(() => guest('const GUEST = `李業師`;')).toThrow('GUEST');
   });
 
   it('CDN 上的 three.js 一起包進去；抓不到就照原本的方式載入', async () => {

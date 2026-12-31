@@ -63,6 +63,14 @@ npm run build:demo                    # 預覽版：一個 index.html，不用�
 
 `src/assets/key-visual.svg` 是設計原檔轉的：文字（俐方體 11 號，SIL Open Font License 1.1）轉成外框，再用 svgo 縮小。換圖時也要先把文字轉外框，不然沒裝字型的電腦會跑掉。
 
+## 背景音樂
+
+後台「當天現場」可以放 Spotify 播放清單，給開場前和中場休息用。每一台開著後台的電腦都能按，聲音只從按過「用這台電腦播」的那一台出來，那個分頁要一直開著。
+
+- 第一次用要在 Spotify 開發者網站建立應用程式（Premium 帳號），Redirect URI 填後台自己的網址（卡片上有寫，換網址就要一起換），把 Client ID 貼到後台。用 PKCE 登入，**沒有 Client secret**；登入憑證只留在播放的那台電腦的瀏覽器裡
+- 按播放時會記下流程在哪一段（`shared/music.ts` 的 `musicMoment`）：第一組上台前 5 分鐘開場、開盤、中場倒數結束、頒獎、總結，只要走到下一段，播放的電腦就漸弱停下來，之後不會自己再響。連不上伺服器超過 30 秒也會停
+- 程式：`src/ui/spotify.ts` 登入和官方播放器、`src/ui/music-player.ts` 播放的電腦怎麼照指令做、`src/ui/use-music.ts` 後台共用、`src/pages/AdminMusic.tsx` 畫面。測試用假的播放器，**真的 Spotify 要用真帳號在現場那台電腦試過**
+
 ## 後台的 3D 預演
 
 頁面裡有學生姓名和各組簡報，**不能放進這個 repo**，所以存在資料庫的 `lab.site_page`，登入後台才看得到，用沙盒 iframe 打開。同一份檔案會另外包成電視版（`lab.site_page` 的 `tv`）：真名換成代號、不含各組簡報，中場休息時給 `./screen/?tv` 用，不用登入就拿得到。換新版有兩種做法，都會一起更新電視版：
