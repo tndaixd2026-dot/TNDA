@@ -28,7 +28,14 @@ export interface MusicStatus {
   state: 'connecting' | 'login' | 'account' | 'click' | 'ready' | 'playing' | 'paused' | 'error';
   title?: string;
   artist?: string;
+  album?: string;
+  /** 專輯封面的網址（Spotify 的圖） */
+  cover?: string;
+  /** 這首歌在 Spotify 的網址 */
+  link?: string;
   message?: string;
+  /** 播放器最近發生的事（查問題用） */
+  trace?: string;
 }
 
 /** 主持人比第一組早 5 分鐘開場（13:00 開場、13:05 第一組） */

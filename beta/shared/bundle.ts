@@ -77,6 +77,14 @@ export function bundleTv(files: PageFiles): string | null {
 }
 
 /**
+ * 登入頁「現場模擬圖」的版本：不用登入就能看 3D 和 2D 道具圖，移到（點到）頭上才出現名字。
+ * 各組簡報不放：那是同學的檔案，而且佔了整頁的三分之二，手機要載很久
+ */
+export function bundlePublic(files: PageFiles): string {
+  return bundlePage('decks.js' in files ? { ...files, 'decks.js': '' } : files);
+}
+
+/**
  * 頁面從 CDN 拿的程式（3D 用的 three.js）一起包進去：中場那一刻網路慢也開得起來。
  * 抓不到就算了，頁面會自己去 CDN 拿。
  */

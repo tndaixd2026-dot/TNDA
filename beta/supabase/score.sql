@@ -1070,6 +1070,14 @@ begin
 end
 $$;
 
+-- 登入頁的「現場模擬圖」（3D 和 2D 道具圖），不用登入。known 的意思同上
+create or replace function public.lab_preview_page(known double precision default null) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce((
+    select jsonb_build_object('updatedAt', lab.ms(sp.updated_at), 'html', case when known is distinct from lab.ms(sp.updated_at)::double precision then sp.html end)
+    from lab.site_page sp where sp.id = 'public'), jsonb_build_object('updatedAt', null, 'html', null))
+$$;
+
 -- 後台開關：中場時電視要不要播 3D
 create or replace function public.lab_admin_tv(pw text, on_off boolean) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
@@ -1163,8 +1171,13 @@ declare
   v_status jsonb;
 begin
   if not lab.check_admin(pw) then return lab.admin_denied(); end if;
-  v_status := jsonb_strip_nulls(jsonb_build_object('state', left(status ->> 'state', 20), 'title', left(status ->> 'title', 200),
-                                                   'artist', left(status ->> 'artist', 200), 'message', left(status ->> 'message', 200)));
+  -- 封面和連結會放到公開的大螢幕上：只收 Spotify 自己的網址
+  v_status := jsonb_strip_nulls(jsonb_build_object(
+    'state', left(status ->> 'state', 20), 'title', left(status ->> 'title', 200), 'artist', left(status ->> 'artist', 200),
+    'album', left(status ->> 'album', 200),
+    'cover', case when status ->> 'cover' ~ '^https://([a-z0-9-]+\.)*(scdn\.co|spotifycdn\.com)/[A-Za-z0-9/_-]{1,200}$' then status ->> 'cover' end,
+    'link', case when status ->> 'link' ~ '^https://open\.spotify\.com/track/[A-Za-z0-9]{22}$' then status ->> 'link' end,
+    'message', left(status ->> 'message', 200), 'trace', left(status ->> 'trace', 600)));
   -- 沒有變就 3 秒才寫一次。超過 30 秒才又出現：這中間按的播放不算數，不然會隔很久突然響
   update lab.music m set seen_at = now(), status = v_status,
          playing = m.playing and coalesce(m.seen_at > now() - interval '30 seconds', false)
@@ -1172,6 +1185,17 @@ begin
      and (m.status is distinct from v_status or m.seen_at is null or m.seen_at < now() - interval '3 seconds');
   return lab.music_json();
 end
+$$;
+
+-- 現在播的歌（公開，LED 牆和電視用）：真的在放的時候才有，播放的電腦 10 秒沒消息就當作沒有
+create or replace function public.lab_now_playing() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('song', (
+    select jsonb_strip_nulls(jsonb_build_object('title', m.status ->> 'title', 'artist', m.status ->> 'artist', 'album', m.status ->> 'album',
+                                                'cover', m.status ->> 'cover', 'link', m.status ->> 'link'))
+    from lab.music m
+    where m.id = 1 and m.playing and m.status ->> 'state' = 'playing' and m.status ->> 'title' is not null
+      and m.seen_at > now() - interval '10 seconds'))
 $$;
 
 -- ---------- 助教後台：互評 ----------
@@ -1400,8 +1424,8 @@ begin
     'lab_peer(text)', 'lab_peer_draft(text, text, jsonb, numeric)', 'lab_peer_submit(text, text, jsonb)',
     'lab_admin_scoring(text)', 'lab_admin_judge_save(text, text, jsonb, text, boolean)',
     'lab_admin_angel_confirm(text, text, text)', 'lab_admin_angel_cancel(text, text)', 'lab_admin_scores_start(text)',
-    'lab_admin_event(text, jsonb)', 'lab_tv_page(double precision)', 'lab_admin_tv(text, boolean)',
-    'lab_admin_music(text, jsonb)', 'lab_admin_music_report(text, text, jsonb)', 'lab_admin_peer(text)', 'lab_admin_peer_raw(text, text)',
+    'lab_admin_event(text, jsonb)', 'lab_tv_page(double precision)', 'lab_preview_page(double precision)', 'lab_admin_tv(text, boolean)',
+    'lab_admin_music(text, jsonb)', 'lab_admin_music_report(text, text, jsonb)', 'lab_now_playing()', 'lab_admin_peer(text)', 'lab_admin_peer_raw(text, text)',
     'lab_admin_peer_extend(text, text, text, bigint)', 'lab_admin_peer_adjust(text, text, text, numeric, text)',
     'lab_admin_materials(text)', 'lab_admin_material_save(text, text, text, jsonb)',
     'lab_admin_grades_save(text, text, jsonb, boolean)', 'lab_admin_export(text)'

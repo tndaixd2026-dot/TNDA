@@ -1,7 +1,7 @@
 // 助教後台 ⑥ 3D 預演：1/14 現場的 3D 模擬。頁面本身存在資料庫（有學生姓名，不能放進公開的 repo），登入後台才拿得到。
 // 用沙盒 iframe 打開：它碰不到這個網站的登入資料。
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { bundlePage, bundleTv, getCdn, withCdn, type PageFiles } from '../../shared/bundle.ts';
+import { bundlePage, bundlePublic, bundleTv, getCdn, withCdn, type PageFiles } from '../../shared/bundle.ts';
 import { taipeiDateTime } from '../../shared/score.ts';
 import { rpc } from '../api.ts';
 import { Card } from '../ui/common.tsx';
@@ -61,8 +61,9 @@ export function RehearsalTab({ ctx }: { ctx: AdminCtx }) {
       const r = await rpc<{ updatedAt: number }>('lab_admin_page_save', { pw, page: 'rehearsal', html: next });
       cached = { updatedAt: r.updatedAt, html: next };
       setPage(cached);
+      await rpc('lab_admin_page_save', { pw, page: 'public', html: bundlePublic(files) });
       if (tv !== null) await rpc('lab_admin_page_save', { pw, page: 'tv', html: tv });
-      ctx.notify(tv !== null ? '換成新版了，電視的中場畫面也一起更新' : '換成新版了。這一版沒有電視模式，電視的中場畫面沒有變');
+      ctx.notify(tv !== null ? '換成新版了，登入頁的模擬圖和電視的中場畫面也一起更新' : '換成新版了，登入頁的模擬圖也一起更新。這一版沒有電視模式，電視的中場畫面沒有變');
     } catch (err) {
       ctx.notify((err as Error).message, 'error');
     } finally {

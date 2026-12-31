@@ -17,12 +17,15 @@ interface Tokens {
   expires: number;
 }
 
-export type SpotifyProblem = 'login' | 'premium' | 'denied' | 'browser' | 'device' | 'busy' | 'network';
+export type SpotifyProblem = 'login' | 'premium' | 'denied' | 'browser' | 'device' | 'list' | 'busy' | 'network';
 export class SpotifyError extends Error {
   problem: SpotifyProblem;
-  constructor(problem: SpotifyProblem, message: string) {
+  /** Spotify 原本說什麼（只給查問題用） */
+  detail: string;
+  constructor(problem: SpotifyProblem, message: string, detail = '') {
     super(message);
     this.problem = problem;
+    this.detail = detail;
   }
 }
 
@@ -130,7 +133,7 @@ export function accessToken(clientId: string, force = false): Promise<string> {
   return refreshing;
 }
 
-export async function spotifyApi(clientId: string, method: string, path: string, body?: unknown): Promise<void> {
+export async function spotifyApi(clientId: string, method: string, path: string, body?: unknown): Promise<unknown> {
   for (let attempt = 0; ; attempt++) {
     const token = await accessToken(clientId, attempt > 0);
     let res: Response;
@@ -144,18 +147,23 @@ export async function spotifyApi(clientId: string, method: string, path: string,
     } catch {
       throw new SpotifyError('network', '連不到 Spotify，請檢查網路');
     }
-    if (res.ok) return;
+    if (res.ok) return method === 'GET' ? res.json().catch(() => null) : null;
     if (res.status === 401 && attempt === 0) continue;
-    const reason = await res
+    const said = await res
       .json()
-      .then((j: { error?: { reason?: string } }) => j.error?.reason)
+      .then((j: { error?: { reason?: string; message?: string } }) => j.error)
       .catch(() => undefined);
-    if (res.status === 401) throw new SpotifyError('login', '請重新連接 Spotify');
-    if (res.status === 403 && reason === 'PREMIUM_REQUIRED') throw new SpotifyError('premium', '這個 Spotify 帳號不是 Premium，不能播放');
-    if (res.status === 403) throw new SpotifyError('denied', 'Spotify 不讓這個帳號播放，請確認建立應用程式的是同一個帳號');
-    if (res.status === 404) throw new SpotifyError('device', 'Spotify 找不到播放清單或這台電腦，請再按一次播放');
-    if (res.status === 429) throw new SpotifyError('busy', 'Spotify 說按太快了，等一下再按');
-    throw new SpotifyError('network', `Spotify 暫時不能用（${res.status}）`);
+    const detail = `${res.status} ${said?.reason ?? ''} ${said?.message ?? ''}`.trim();
+    const fail = (problem: SpotifyProblem, message: string) => new SpotifyError(problem, message, detail);
+    if (res.status === 401) throw fail('login', '請重新連接 Spotify');
+    if (res.status === 403 && said?.reason === 'PREMIUM_REQUIRED') throw fail('premium', '這個 Spotify 帳號不是 Premium，不能播放');
+    // 「現在不能做這個動作」（例如已經在播了）：不是帳號的問題
+    if (res.status === 403 && /restriction|command failed/i.test(said?.message ?? '')) throw fail('busy', 'Spotify 現在不能播，請再按一次播放');
+    if (res.status === 403) throw fail('denied', 'Spotify 不讓這個帳號播放，請確認建立應用程式的是同一個帳號');
+    if (res.status === 404 && said?.message && !/device/i.test(`${said.message} ${said.reason ?? ''}`)) throw fail('list', 'Spotify 找不到這張播放清單，請確認它是公開的');
+    if (res.status === 404) throw fail('device', 'Spotify 找不到這台電腦，請重新整理這個頁面，再按播放');
+    if (res.status === 429) throw fail('busy', 'Spotify 說按太快了，等一下再按');
+    throw fail('network', `Spotify 暫時不能用（${res.status}）`);
   }
 }
 
@@ -170,7 +178,16 @@ function timeout(ms: number): AbortSignal {
 export interface SdkState {
   paused: boolean;
   context?: { uri: string | null };
-  track_window?: { current_track?: { name: string; artists: { name: string }[] } | null };
+  track_window?: { current_track?: SdkTrack | null };
+}
+export interface SdkTrack {
+  id?: string | null;
+  uri?: string;
+  name: string;
+  artists: { name: string }[];
+  album?: { name: string; images?: { url: string; width?: number | null; height?: number | null }[] };
+  /** 這首在這個國家不能播，換成的另一個版本：原本的那首 */
+  linked_from?: { id?: string | null } | null;
 }
 export interface SdkPlayer {
   connect(): Promise<boolean>;

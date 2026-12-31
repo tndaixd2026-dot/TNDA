@@ -41,6 +41,29 @@ describe('後台指令', () => {
     expect(await music({ device: 'tab-b' })).toMatchObject({ device: 'tab-b', playing: false, status: null, cmd: 3 });
   });
 
+  it('歌名、歌手、專輯和封面：封面只收 Spotify 的網址；大螢幕只在真的播放時拿得到', async () => {
+    const now = async () => (await call<{ song: Record<string, string> | null }>('lab_now_playing')).song;
+    const song = { title: '歌', artist: '歌手', album: '專輯', cover: 'https://i.scdn.co/image/ab67616d0000b273', link: `https://open.spotify.com/track/${LIST}` };
+    await music({ device: 'tab-a' });
+    await music({ play: 'before' });
+    expect(await now()).toBeNull();
+    expect((await report('tab-a', { state: 'playing', ...song, trace: 'x'.repeat(900) })).status).toEqual({ state: 'playing', ...song, trace: 'x'.repeat(600) });
+    expect(await now()).toEqual(song);
+    // 暫停、播放的電腦不見了、已經按了暫停：都不顯示
+    await report('tab-a', { state: 'paused', ...song });
+    expect(await now()).toBeNull();
+    await report('tab-a', { state: 'playing', ...song });
+    await db.pg.exec(`update lab.music set seen_at = now() - interval '11 seconds' where id = 1`);
+    expect(await now()).toBeNull();
+    await report('tab-a', { state: 'playing', ...song });
+    expect(await now()).toEqual(song);
+    await music({ pause: true });
+    expect(await now()).toBeNull();
+    for (const cover of ['http://i.scdn.co/image/a', 'https://example.com/a', 'https://i.scdn.co.example.com/a', 'https://i.scdn.co/a?x=1', 'javascript:alert(1)'])
+      expect((await report('tab-a', { state: 'playing', title: '歌', cover, link: cover })).status).toEqual({ state: 'playing', title: '歌' });
+    expect((await report('tab-a', { state: 'playing', cover: 'https://image-cdn-ak.spotifycdn.com/image/ab67' })).status?.cover).toBeTruthy();
+  });
+
   it('自己停下來的分頁不會蓋掉後來按的播放', async () => {
     await music({ device: 'tab-a' });
     await music({ play: 'before' });
@@ -99,6 +122,19 @@ describe('後台指令', () => {
 });
 
 /** 假的 Spotify：照官方播放器的事件和回傳 */
+const TRACK = (n: number) => ({
+  id: `id${n}`,
+  name: `歌${n}`,
+  artists: [{ name: '甲' }, { name: '乙' }],
+  album: {
+    name: '專輯',
+    images: [
+      { url: 'https://i.scdn.co/image/small', width: 64, height: 64 },
+      { url: 'https://i.scdn.co/image/large', width: 640, height: 640 },
+    ],
+  },
+});
+const SONG1 = { title: '歌1', artist: '甲、乙', album: '專輯', cover: 'https://i.scdn.co/image/large', link: 'https://open.spotify.com/track/id1' };
 /** false＝連得上，但一直等不到 ready */
 let connectOk = true;
 class FakeSdk implements SdkPlayer {
@@ -111,6 +147,13 @@ class FakeSdk implements SdkPlayer {
   stuck = false;
   /** 指令都不回來 */
   hang = false;
+  /** 暫停、播放說好了以後，過多久才真的變（真的 Spotify 會慢一點） */
+  lag = 0;
+  /** 接著播沒有反應 */
+  deaf = false;
+  /** 暫停後就問不到狀態 */
+  amnesia = false;
+  born = Date.now();
   private on = new Map<string, (x: never) => void>();
   addListener(e: string, cb: (x: never) => void) {
     this.on.set(e, cb);
@@ -119,7 +162,11 @@ class FakeSdk implements SdkPlayer {
     this.on.get(e)?.(x as never);
   }
   state(): SdkState | null {
-    return this.uri === null ? null : { paused: !this.playing, context: { uri: this.uri }, track_window: { current_track: { name: `歌${this.track}`, artists: [{ name: '甲' }, { name: '乙' }] } } };
+    return this.uri === null ? null : { paused: !this.playing, context: { uri: this.uri }, track_window: { current_track: TRACK(this.track) } };
+  }
+  later(playing: boolean) {
+    if (this.lag > 0) setTimeout(() => !this.gone && this.set(playing), this.lag);
+    else this.set(playing);
   }
   set(playing: boolean) {
     this.playing = playing;
@@ -134,10 +181,10 @@ class FakeSdk implements SdkPlayer {
     this.playing = false;
   }
   async pause() {
-    if (!this.stuck) this.set(false);
+    if (!this.stuck) this.later(false);
   }
   async resume() {
-    this.set(true);
+    if (!this.deaf && this.uri) this.later(true);
   }
   async nextTrack() {
     if (this.hang) return new Promise<void>(() => undefined);
@@ -152,7 +199,7 @@ class FakeSdk implements SdkPlayer {
     this.volume = v;
   }
   async getCurrentState() {
-    return this.state();
+    return this.amnesia && !this.playing ? null : this.state();
   }
 }
 
@@ -166,6 +213,8 @@ describe('負責播放的分頁', () => {
   let api: string[];
   let taken: number;
   let sdkError: SpotifyError | null;
+  /** 每個新的播放器連上之後，過多久 Spotify 的伺服器才認得 */
+  let register: number;
   let p: MusicPlayer;
   let timer: ReturnType<typeof setInterval>;
   const sdk = () => sdks[sdks.length - 1];
@@ -206,6 +255,7 @@ describe('負責播放的分頁', () => {
         api.push(`${method} ${path.split('?')[0]}`);
         if (!path.startsWith('/me/player/play')) return;
         if (apiError) throw apiError;
+        if (Date.now() - sdk().born < register) throw new SpotifyError('device', '找不到', '404 Device not found');
         sdk().uri = (body as { context_uri: string }).context_uri;
         sdk().track = 1;
         sdk().set(true);
@@ -221,6 +271,7 @@ describe('負責播放的分頁', () => {
     m = { clientId: CLIENT, playlist: LIST, playing: false, moment: null, cmd: 5, volume: 60, next: 3, prev: 1, device: 'me', online: true, status: null };
     [moment, online, connected, sdks, apiError, api, taken] = ['break', true, true, [], null, [], 0];
     sdkError = null;
+    register = 0;
     connectOk = true;
     open();
     await go(1500);
@@ -239,7 +290,7 @@ describe('負責播放的分頁', () => {
     expect(loud()).toBe(true);
     expect(sdk().volume).toBe(0.6);
     expect(sdk().uri).toBe(`spotify:playlist:${LIST}`);
-    expect(p.status).toEqual({ state: 'playing', title: '歌1', artist: '甲、乙' });
+    expect(p.status).toEqual({ state: 'playing', ...SONG1 });
     patch({ skip: 1 });
     patch({ skip: 1 });
     patch({ volume: 20 });
@@ -420,7 +471,7 @@ describe('負責播放的分頁', () => {
     sdk().emit('not_ready');
     await go(20_000);
     expect(m.playing).toBe(false);
-    expect(p.status.state).toBe('ready');
+    expect(loud()).toBe(false);
     apiError = null;
     patch({ play: 'break' });
     await go(1500);
@@ -515,17 +566,17 @@ describe('負責播放的分頁', () => {
     expect(loud()).toBe(true);
   });
 
-  it('換了一張放不出來的清單：試三次就說明原因，不會一直試，之後也不會自己響', async () => {
+  it('換了一張放不出來的清單：說明原因，不會一直試，之後也不會自己響', async () => {
     patch({ play: 'break' });
     await go(1500);
     patch({ pause: true });
     m = { ...m, playlist: 'Z'.repeat(22) };
     await go(4000);
-    apiError = new SpotifyError('device', '找不到');
+    apiError = new SpotifyError('list', '找不到');
     api = [];
     patch({ play: 'break' });
     await go(10_000);
-    expect(api.filter((x) => x === 'PUT /me/player/play')).toHaveLength(3);
+    expect(api.filter((x) => x === 'PUT /me/player/play')).toHaveLength(1);
     expect(m.playing).toBe(false);
     expect(p.status).toEqual({ state: 'error', message: '找不到' });
     apiError = null;
@@ -536,16 +587,98 @@ describe('負責播放的分頁', () => {
     expect([loud(), p.status.state]).toEqual([true, 'playing']);
   });
 
-  it('Spotify 那邊忘了這台電腦：換一個新的播放器，再按一次就會播', async () => {
+  it('Spotify 那邊忘了這台電腦：換一個新的播放器，一直找不到就請人重新整理；之後再按一次就會播', async () => {
     apiError = new SpotifyError('device', '找不到');
     patch({ play: 'break' });
-    await go(10_000);
+    await go(30_000);
     expect(sdks.length).toBe(2);
     expect(m.playing).toBe(false);
+    expect(p.status).toEqual({ state: 'error', message: 'Spotify 找不到這台電腦，請重新整理這個頁面，再按播放' });
     apiError = null;
+    await go(60_000);
+    expect(loud()).toBe(false);
     patch({ play: 'break' });
     await go(1500);
     expect(loud()).toBe(true);
+  });
+
+  // 12/31 用真的帳號試出來的：按暫停之後就不能再播放
+  it('暫停要過一下才真的停：不會當成沒反應而斷開，再按播放就接著播', async () => {
+    register = 6000;
+    await go(6000);
+    patch({ play: 'break' });
+    await go(1000);
+    expect(loud()).toBe(true);
+    sdk().lag = 700;
+    for (let i = 0; i < 4; i++) {
+      patch({ pause: true });
+      await go(5000);
+      expect([loud(), p.status.state]).toEqual([false, 'paused']);
+      patch({ play: 'break' });
+      await go(3000);
+      expect([loud(), p.status.state]).toEqual([true, 'playing']);
+    }
+    expect(sdks.length).toBe(1);
+    expect(api.filter((x) => x === 'PUT /me/player/play')).toHaveLength(1);
+  });
+
+  it('剛連上時 Spotify 還找不到這台電腦：等它登記好就播，不會一直換新的播放器', async () => {
+    p.stop();
+    sdks = [];
+    register = 7000;
+    open();
+    await go(1500);
+    patch({ play: 'break' });
+    await go(2500);
+    expect(p.status).toEqual({ state: 'connecting', message: '正在把聲音接到這台電腦' });
+    expect(m.playing).toBe(true);
+    await go(6000);
+    expect([loud(), m.playing, sdks.length]).toEqual([true, true, 1]);
+    expect(m.status?.trace).toContain('404 Device not found');
+  });
+
+  it('等 Spotify 找到這台電腦時按了暫停或流程換段：不會慢一步響起來', async () => {
+    p.stop();
+    register = 7000;
+    open();
+    await go(1500);
+    patch({ play: 'break' });
+    await go(3000);
+    patch({ pause: true });
+    await go(20_000);
+    expect([loud(), m.playing]).toEqual([false, false]);
+    p.stop();
+    open();
+    await go(1500);
+    patch({ play: 'break' });
+    await go(3000);
+    moment = 'thu:open';
+    await go(20_000);
+    expect([loud(), m.playing]).toEqual([false, false]);
+  });
+
+  it('暫停後問不到狀態：照樣接著播', async () => {
+    patch({ play: 'break' });
+    await go(1000);
+    sdk().amnesia = true;
+    patch({ pause: true });
+    await go(4000);
+    patch({ play: 'break' });
+    await go(2000);
+    expect([loud(), sdks.length]).toEqual([true, 1]);
+    expect(api.filter((x) => x === 'PUT /me/player/play')).toHaveLength(1);
+  });
+
+  it('接著播沒有反應：改成重新開始放', async () => {
+    patch({ play: 'break' });
+    await go(1000);
+    patch({ pause: true });
+    await go(4000);
+    sdk().deaf = true;
+    patch({ play: 'break' });
+    await go(6000);
+    expect([loud(), sdks.length]).toEqual([true, 1]);
+    expect(api.filter((x) => x === 'PUT /me/player/play')).toHaveLength(2);
   });
 
   it('要重新登入時：歌停了也還是寫著要重新登入', async () => {

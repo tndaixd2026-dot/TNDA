@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bundlePage, bundleTv, withCdn } from '../shared/bundle.ts';
+import { bundlePage, bundlePublic, bundleTv, withCdn } from '../shared/bundle.ts';
 import { call, db, PW, useInvestServer, type Err } from './kit.ts';
 
 const FILES = {
@@ -60,6 +60,14 @@ if (window.TV) parent.postMessage({ type: 'tv-ready' }, '*');`,
     expect(() => guest('const GUEST = `李業師`;')).toThrow('GUEST');
   });
 
+  it('登入頁的那一份：有名字、沒有簡報，不是電視模式', () => {
+    const html = bundlePublic(TV);
+    expect(html).toContain('陳小明');
+    expect(html).not.toContain('各組簡報');
+    expect(html).not.toContain('window.TV=true');
+    expect(bundlePublic(FILES)).toBe(bundlePage(FILES));
+  });
+
   it('CDN 上的 three.js 一起包進去；抓不到就照原本的方式載入', async () => {
     const url = 'https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js';
     const files = { ...TV, 'index.html': TV['index.html'].replace("load('decks.js')", `load('${url}')`) };
@@ -99,6 +107,18 @@ describe('後台的 3D 預演頁', () => {
     expect((await db.pg.query('select 1 from lab.site_page')).rows).toHaveLength(1);
     await save(null);
     expect((await load()).html).toBeNull();
+  });
+
+  it('登入頁的模擬圖不用登入就拿得到，而且只拿得到那一份', async () => {
+    const preview = (known?: number | null) => call<Page>('lab_preview_page', known === undefined ? {} : { known });
+    await save('<html>後台，有簡報</html>');
+    expect(await preview()).toEqual({ updatedAt: null, html: null });
+    const a = await save('<html>模擬圖</html>', 'public');
+    expect(await preview()).toEqual({ updatedAt: a.updatedAt, html: '<html>模擬圖</html>' });
+    expect(await preview(a.updatedAt)).toEqual({ updatedAt: a.updatedAt, html: null });
+    await save(null, 'public');
+    expect(await preview()).toEqual({ updatedAt: null, html: null });
+    await save(null);
   });
 
   it('電視版不用登入就拿得到；後台可以關掉；公開狀態會說有沒有新版', async () => {
