@@ -916,6 +916,10 @@ describe('頒獎與業師總結（大螢幕舞台）', () => {
     expect(recap.find((c) => c.course === 'wed')?.invested).toBe(200 * W);
     expect((await stageAct('next', undefined)).stage.step).toBe(2);
     expect((await stageAct('next', undefined)).stage.step).toBe(2); // 已是最後一頁
+    // 散場：只有一個畫面，沒有上一頁、下一頁
+    expect((await stageAct('end')).stage).toMatchObject({ mode: 'end', step: 0, scene: null });
+    expect((await state()).stage).toEqual({ mode: 'end', step: 0, total: 1, scene: null });
+    expect((await stageAct('next')).error).toBe('bad_stage');
     expect((await stageAct('market')).stage.mode).toBe('market');
     expect((await call<Err>('lab_admin_stage', { pw: 'x', action: 'awards' })).error).toBe('unauthorized');
   });
@@ -923,8 +927,8 @@ describe('頒獎與業師總結（大螢幕舞台）', () => {
   it('取消封盤、重置會收回揭曉；各組封面與 slogan；總結投影片可編輯', async () => {
     await phase('wed', 'open');
     await phase('wed', 'close');
-    await stageAct('awards');
-    await stageAct('goto', 999);
+    // 沒頒獎就直接散場：結果一樣會公開
+    await stageAct('end');
     expect((await state()).courses.wed.revealed).toBe(true);
     await stageAct('market');
     await phase('wed', 'reopen');

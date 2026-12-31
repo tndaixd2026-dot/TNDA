@@ -100,7 +100,7 @@ alter table lab.account drop constraint if exists account_role_check;
 alter table lab.account add constraint account_role_check check (role in ('student', 'mentor', 'teacher', 'staff', 'guest', 'admin'));
 -- 後台裡的整頁內容（現在只有「3D 預演」）：裡面有學生姓名和各組簡報，不能放進公開的 Git，所以存在這裡，只有後台密碼看得到
 create table if not exists lab.site_page (
-  id text primary key check (id in ('rehearsal', 'tv')),
+  id text primary key check (id in ('rehearsal', 'tv', 'public')),
   html text not null,
   updated_at timestamptz not null default now()
 );
@@ -190,8 +190,9 @@ alter table lab.history enable row level security;
 alter table lab.account enable row level security;
 alter table lab.session enable row level security;
 -- tv＝中場休息投到電視的 3D 場景：真名已經換成代號，大螢幕不用登入就拿得到（見 lab_tv_page）
+-- public＝登入頁的「現場模擬圖」：不用登入就能看，移到頭上才出現名字，沒有各組簡報（見 lab_preview_page）
 alter table lab.site_page drop constraint if exists site_page_id_check;
-alter table lab.site_page add constraint site_page_id_check check (id in ('rehearsal', 'tv'));
+alter table lab.site_page add constraint site_page_id_check check (id in ('rehearsal', 'tv', 'public'));
 alter table lab.site_page enable row level security;
 alter table lab.group_info enable row level security;
 alter table lab.slide enable row level security;
@@ -959,6 +960,8 @@ begin
     i := least(greatest(cfg.stage_step, 0), n - 1);
     select * into sl from lab.slide order by pos, id offset i limit 1;
     return jsonb_build_object('mode', 'summary', 'step', i, 'total', n, 'scene', lab.slide_scene(sl));
+  elsif cfg.stage_mode = 'end' then
+    return jsonb_build_object('mode', 'end', 'step', 0, 'total', 1, 'scene', null);
   end if;
   return jsonb_build_object('mode', 'market', 'step', 0, 'total', 0, 'scene', null);
 end
@@ -974,14 +977,14 @@ language sql stable set search_path = '' as $$
                     from lab.slide sl))
 $$;
 
--- 頒獎走到某場的「第 1 名」那一步，該場結果就公開（大螢幕、學生手機同步）；業師總結時全部公開
+-- 頒獎走到某場的「第 1 名」那一步，該場結果就公開（大螢幕、學生手機同步）；業師總結、散場時全部公開
 create or replace function lab.apply_reveal() returns void
 language plpgsql volatile set search_path = '' as $$
 declare
   cfg lab.config;
 begin
   select * into cfg from lab.config c where c.id = 1;
-  if cfg.stage_mode = 'summary' then
+  if cfg.stage_mode in ('summary', 'end') then
     update lab.course set revealed = true where phase = 'closed' and results is not null and not revealed;
     update lab.course set angel_revealed = true
      where phase = 'closed' and results is not null and not angel_revealed and jsonb_array_length(angel) > 0;
@@ -1836,13 +1839,13 @@ begin
   -- 先鎖場次再鎖設定，和下單的順序相同（反過來會互相卡死）
   perform 1 from lab.course co order by co.course for update;
   select * into cfg from lab.config c where c.id = 1 for update;
-  if v_action in ('market', 'awards', 'summary') then
+  if v_action in ('market', 'awards', 'summary', 'end') then
     if v_action = 'summary' and not exists (select 1 from lab.slide) then
       return lab.err('no_slides', '還沒有任何總結投影片');
     end if;
     update lab.config set stage_mode = v_action, stage_step = 0 where id = 1;
   elsif v_action in ('next', 'prev', 'goto') then
-    if cfg.stage_mode = 'market' then return lab.err('bad_stage', '請先開始頒獎或總結'); end if;
+    if cfg.stage_mode not in ('awards', 'summary') then return lab.err('bad_stage', '請先開始頒獎或總結'); end if;
     if cfg.stage_mode = 'awards' then n := jsonb_array_length(lab.award_steps());
     else select count(*) into n from lab.slide; end if;
     update lab.config
@@ -1954,7 +1957,7 @@ declare
   v_at timestamptz := clock_timestamp();
 begin
   if not lab.check_admin(pw) then return lab.admin_denied(); end if;
-  if page is null or page not in ('rehearsal', 'tv') then return lab.err('bad_page', '沒有這一頁'); end if;
+  if page is null or page not in ('rehearsal', 'tv', 'public') then return lab.err('bad_page', '沒有這一頁'); end if;
   if v_html is null then
     delete from lab.site_page sp where sp.id = page;
     perform lab.bump();

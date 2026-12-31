@@ -1,7 +1,7 @@
 // 負責播放的那個分頁：每秒回報一次、照後台的指令播放。
 // 最重要的規則：流程走到下一段就停。連不上伺服器太久、有人從 Spotify app 按播放，也一樣停下來。
 import type { MusicState, MusicStatus } from '../../shared/music.ts';
-import { SpotifyError, type SdkOptions, type SdkPlayer, type SdkState } from './spotify.ts';
+import { SpotifyError, type SdkOptions, type SdkPlayer, type SdkState, type SdkTrack } from './spotify.ts';
 
 export interface PlayerDeps {
   /** 這個分頁的代號 */
@@ -16,7 +16,7 @@ export interface PlayerDeps {
   poke: () => void;
   createSdk: (o: SdkOptions) => Promise<SdkPlayer>;
   token: () => Promise<string>;
-  api: (method: string, path: string, body?: unknown) => Promise<void>;
+  api: (method: string, path: string, body?: unknown) => Promise<unknown>;
   /** 換成別台電腦播了 */
   onTaken: (m: MusicState) => void;
 }
@@ -33,6 +33,10 @@ const GAP_MS = 10_000;
 /** 播放器多久沒有連好就重來 */
 const CONNECT_MS = 30_000;
 const RETRY_MS = 10_000;
+/** Spotify 說找不到這台電腦：剛連上時要過幾秒才登記好，最多等這麼久才換一個新的播放器 */
+const FIND_MS = 9000;
+/** 叫它接著放或開始放之後，多久要聽到聲音 */
+const HEAR_MS = 3000;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const within = <T>(p: Promise<T>, ms: number): Promise<T | undefined> => Promise.race([p.catch(() => undefined), sleep(ms).then(() => undefined)]);
@@ -69,6 +73,10 @@ export class MusicPlayer {
   private blocked = false;
   /** 上次按播放為什麼沒成功：重新連線後還要看得到 */
   private sticky = false;
+  /** 正在把聲音接起來（可能要等 Spotify 認得這台電腦） */
+  private starting = 0;
+  /** 最近發生的事：真的出問題時，從後台的狀態就看得到原因。沒有帳號和憑證 */
+  private trace: string[] = [];
 
   constructor(deps: PlayerDeps) {
     this.d = deps;
@@ -133,7 +141,7 @@ export class MusicPlayer {
     try {
       // 用送出的時間算：睡著前送出、醒來才收到的回覆是舊的
       const sent = Date.now();
-      const m = await this.d.report(this.status).catch(() => null);
+      const m = await this.d.report(this.trace.length > 0 ? { ...this.status, trace: this.trace.join('｜') } : this.status).catch(() => null);
       if (this.stopped || !m) return;
       const gap = Date.now() - this.lastReport;
       this.lastReport = sent;
@@ -211,8 +219,16 @@ export class MusicPlayer {
     }
     if (m.volume !== this.volume && this.want !== null) await this.setVolume(m.volume);
     // 沒有播成，或有人從 Spotify app 按了暫停：後台也改成暫停
-    if (!this.audible && Date.now() - this.changedAt > START_MS) await this.giveUp();
-    else this.reconnect();
+    if (!this.audible && !this.starting && Date.now() - this.changedAt > START_MS) {
+      this.note('沒有聲音，取消');
+      await this.giveUp();
+    }
+    else if (!this.starting) this.reconnect();
+  }
+
+  private note(text: string) {
+    const now = new Date();
+    this.trace = [...this.trace, `${now.toTimeString().slice(3, 8)} ${text}`].slice(-14);
   }
 
   private async skip(n: number) {
@@ -228,44 +244,98 @@ export class MusicPlayer {
     const run = ++this.playRun;
     const began = Date.now();
     /** 等的時候有人按了暫停、流程換段、又按了一次播放，或電腦睡著剛醒來 */
-    const old = () => this.stopped || run !== this.playRun || this.want !== moment || !this.sdk || !this.deviceId || Date.now() - began > LOST_MS;
+    const gone = () => this.stopped || run !== this.playRun || this.want !== moment || Date.now() - began > LOST_MS;
     this.want = moment;
     this.changedAt = Date.now();
     const uri = listUri(m);
     this.target = uri;
     this.sticky = false;
+    this.starting = run;
     try {
       await this.silencing;
-      if (old()) return;
-      await this.setVolume(m.volume);
-      if (old()) return;
-      const cur = await within(this.sdk!.getCurrentState(), 2000);
-      if (old()) return;
-      if (cur && this.loaded === uri && cur.context?.uri === uri) {
-        if (cur.paused) await brief(this.sdk!.resume());
-      } else {
-        for (let attempt = 0; ; attempt++) {
-          try {
-            await this.d.api('PUT', `/me/player/play?device_id=${this.deviceId}`, { context_uri: uri });
-            break;
-          } catch (err) {
-            if (old()) return;
-            // 剛連上時 Spotify 有時候還找不到這台電腦
-            if (!(err instanceof SpotifyError) || err.problem !== 'device' || attempt === 2) throw err;
-            await sleep(1000);
-            if (old()) return;
-          }
-        }
-        this.loaded = uri;
-        // 播完從頭再放，不要接到 Spotify 推薦的歌
-        if (!old()) void this.d.api('PUT', `/me/player/repeat?state=context&device_id=${this.deviceId}`).catch(() => undefined);
-      }
-      this.changedAt = Date.now();
+      if (gone()) return;
+      if (await this.resume(m, uri, gone)) return this.note('接著播');
+      if (gone()) return;
+      await this.launch(m, uri, gone);
     } catch (err) {
       if (this.stopped || run !== this.playRun) return;
+      this.note(`播不出來 ${err instanceof SpotifyError ? err.detail || err.problem : String(err)}`);
       this.fail(err);
       if (this.want !== null) await this.giveUp();
+    } finally {
+      if (this.starting === run) this.starting = 0;
+      if (run === this.playRun) this.changedAt = Date.now();
     }
+  }
+
+  /** 同一張清單暫停過：在這台直接接著放，不用經過 Spotify 的伺服器。回傳 false＝接不起來，要重新開始放 */
+  private async resume(m: MusicState, uri: string, gone: () => boolean): Promise<boolean> {
+    const sdk = this.sdk;
+    if (!sdk || !this.deviceId || this.loaded !== uri) return false;
+    const cur = await within(sdk.getCurrentState(), 2000);
+    if (gone() || this.sdk !== sdk) return false;
+    // 有人從 Spotify app 換成別的清單了
+    if (cur?.context?.uri && cur.context.uri !== uri) return false;
+    await this.setVolume(m.volume);
+    if (gone() || this.sdk !== sdk) return false;
+    if (!cur || cur.paused) await brief(sdk.resume());
+    const ok = await this.heard(sdk, gone);
+    if (!ok) this.note(cur ? '接著播沒有聲音' : '接著播：沒有歌');
+    return ok;
+  }
+
+  /** 叫 Spotify 在這台從頭放這張清單 */
+  private async launch(m: MusicState, uri: string, gone: () => boolean) {
+    for (let fresh = false; ; fresh = true) {
+      const until = Date.now() + FIND_MS;
+      for (let wait = 500; !gone(); wait = Math.min(2000, wait * 2)) {
+        const { sdk, deviceId } = this;
+        if (!sdk || !deviceId) break;
+        await this.setVolume(m.volume);
+        if (gone()) return;
+        try {
+          await this.d.api('PUT', `/me/player/play?device_id=${deviceId}`, { context_uri: uri });
+          this.loaded = uri;
+          if (gone()) return;
+          this.note('開始播');
+          // 播完從頭再放，不要接到 Spotify 推薦的歌
+          void this.d.api('PUT', `/me/player/repeat?state=context&device_id=${deviceId}`).catch(() => undefined);
+          if (!(await this.heard(sdk, gone)) && !gone() && this.sdk === sdk) {
+            this.note('叫了還沒出聲，再推一下');
+            await brief(sdk.resume());
+          }
+          return;
+        } catch (err) {
+          if (gone()) return;
+          if (!(err instanceof SpotifyError) || err.problem !== 'device') throw err;
+          this.note(err.detail || '找不到這台');
+          if (Date.now() + wait > until) break;
+          // 先跟 Spotify 說要用這台，再等它登記好。不要急著換新的播放器：新的一樣要重新登記，會一直找不到
+          if (!this.audible) this.status = { state: 'connecting', message: '正在把聲音接到這台電腦' };
+          await this.d.api('PUT', '/me/player', { device_ids: [deviceId], play: false }).catch(() => undefined);
+          await sleep(wait);
+        }
+      }
+      if (gone()) return;
+      if (fresh) throw new SpotifyError('device', 'Spotify 找不到這台電腦，請重新整理這個頁面，再按播放');
+      this.note('換一個新的播放器');
+      await this.start();
+      this.target = uri;
+      for (const by = Date.now() + 8000; !this.deviceId && Date.now() < by && !gone(); ) await sleep(200);
+    }
+  }
+
+  /** 等到真的出聲。有時候事件比較慢，直接問播放器 */
+  private async heard(sdk: SdkPlayer, gone: () => boolean): Promise<boolean> {
+    for (const by = Date.now() + HEAR_MS; Date.now() < by && !gone() && this.sdk === sdk; await sleep(150)) {
+      if (this.audible) return true;
+      const s = await within(sdk.getCurrentState(), 500);
+      if (s && !s.paused && this.sdk === sdk) {
+        this.seen(s);
+        return true;
+      }
+    }
+    return this.audible;
   }
 
   private async setVolume(v: number) {
@@ -306,15 +376,44 @@ export class MusicPlayer {
     }
     this.volume = -1;
     await within(sdk.setVolume(0), 500);
-    await within(sdk.pause(), 2000);
-    const s = await within(sdk.getCurrentState(), 2000);
+    // 真的 Spotify 說好了之後，過一下才會變成暫停的樣子：等它，不要馬上當作沒反應就斷開（重新連線後會找不到這台）
+    let quiet = false;
+    for (let i = 0; i < 2 && !quiet && this.sdk === sdk; i++) {
+      await within(sdk.pause(), 1500);
+      quiet = await this.hushed(sdk);
+    }
     if (this.sdk !== sdk) return;
-    if (this.audible && (s === undefined || (s && !s.paused))) {
+    if (!quiet) {
+      this.note('暫停沒反應，斷開');
       this.drop();
       this.retryAt = 0;
       this.status = { state: 'connecting' };
     } else if (this.status.state === 'playing') this.status = { ...this.status, state: 'paused' };
     this.audible = false;
+  }
+
+  /** 等到播放器真的停了 */
+  private async hushed(sdk: SdkPlayer): Promise<boolean> {
+    for (const by = Date.now() + 1500; ; await sleep(150)) {
+      if (!this.audible) return true;
+      const s = await within(sdk.getCurrentState(), 500);
+      if (s === null || s?.paused) return true;
+      if (Date.now() >= by || this.sdk !== sdk) return false;
+    }
+  }
+
+  /** 播放器現在的樣子：有沒有聲音、哪一首 */
+  private seen(s: SdkState | null) {
+    const was = this.audible;
+    this.audible = s !== null && !s.paused;
+    if (was !== this.audible) this.changedAt = Date.now();
+    if (this.audible) this.blocked = false;
+    // 要人處理的問題（重新登入、換帳號）還在：不要被歌名蓋掉，不然看起來正常卻怎麼按都不會播
+    if (this.retryAt === Infinity && this.audible && this.deviceId) this.retryAt = 0;
+    if (this.blocked || this.retryAt === Infinity || (this.sticky && !this.audible)) return;
+    const t = s?.track_window?.current_track;
+    if (t) this.status = { state: this.audible ? 'playing' : 'paused', ...songOf(t) };
+    else if (was) this.status = { state: 'ready' };
   }
 
   private listen(sdk: SdkPlayer) {
@@ -324,6 +423,7 @@ export class MusicPlayer {
       });
     on<{ device_id: string }>('ready', (e) => {
       this.deviceId = e.device_id;
+      this.note('連上');
       // 斷線一下又連上，歌還在放
       if (this.audible) return;
       this.loaded = null;
@@ -334,22 +434,13 @@ export class MusicPlayer {
     on('not_ready', () => {
       // 可能還在放已經下載的那一段：有沒有聲音由 player_state_changed 決定
       this.deviceId = null;
+      this.note('斷線');
       this.retryAt = Date.now() + RETRY_MS;
       if (!this.audible && !this.sticky) this.status = { state: 'connecting' };
     });
-    on<SdkState | null>('player_state_changed', (s) => {
-      const was = this.audible;
-      this.audible = s !== null && !s.paused;
-      if (was !== this.audible) this.changedAt = Date.now();
-      if (this.audible) this.blocked = false;
-      // 要人處理的問題（重新登入、換帳號）還在：不要被歌名蓋掉，不然看起來正常卻怎麼按都不會播
-      if (this.retryAt === Infinity && this.audible && this.deviceId) this.retryAt = 0;
-      if (this.blocked || this.retryAt === Infinity || (this.sticky && !this.audible)) return;
-      const t = s?.track_window?.current_track;
-      if (t) this.status = { state: this.audible ? 'playing' : 'paused', title: t.name, artist: t.artists.map((a) => a.name).join('、') };
-      else if (was) this.status = { state: 'ready' };
-    });
+    on<SdkState | null>('player_state_changed', (s) => this.seen(s));
     on('autoplay_failed', () => {
+      this.note('瀏覽器擋住聲音');
       if (this.retryAt !== Infinity) {
         this.blocked = true;
         this.status = { state: 'click' };
@@ -359,7 +450,8 @@ export class MusicPlayer {
     on('initialization_error', () => this.fail(new SpotifyError('browser', '這個瀏覽器不能播 Spotify，請改用電腦上的 Chrome 或 Edge')));
     on('authentication_error', () => this.fail(new SpotifyError('login', '請重新連接 Spotify')));
     on('account_error', () => this.fail(new SpotifyError('premium', '這個 Spotify 帳號不是 Premium，不能播放')));
-    on('playback_error', () => {
+    on<{ message?: string }>('playback_error', (e) => {
+      this.note(`播放錯誤 ${e?.message ?? ''}`);
       if (this.status.state !== 'playing' && this.retryAt !== Infinity) this.status = { state: 'error', message: '這首歌播不出來，再按一次播放或跳下一首' };
     });
   }
@@ -370,17 +462,25 @@ export class MusicPlayer {
     const message = err instanceof SpotifyError ? err.message : 'Spotify 出了問題，等一下會再試';
     // 還在放的時候網路斷一下：畫面照樣顯示現在這首
     if (!this.audible || problem !== 'network') this.status = { state: problem === 'login' ? 'login' : problem === 'premium' || problem === 'denied' ? 'account' : 'error', message };
-    if (problem === 'device') {
-      // 這台在 Spotify 那邊不見了，自己不會知道：換一個新的播放器，說明留著給人看
-      this.sticky = true;
-      this.drop();
-      this.retryAt = 0;
-      return;
-    }
-    this.sticky = false;
+    // 說明留著給人看，播放器留著：下次按的時候 Spotify 可能就認得這台了
+    this.sticky = problem === 'device' || problem === 'list' || problem === 'busy';
+    if (this.sticky) return;
     // 登入、帳號、瀏覽器的問題要人處理；其他的會自己再試
     this.retryAt = problem === 'login' || problem === 'premium' || problem === 'denied' || problem === 'browser' ? Infinity : Date.now() + RETRY_MS;
   }
+}
+
+/** 目前這首歌：歌名、歌手、專輯和封面（挑夠大又不會太大的那張） */
+function songOf(t: SdkTrack): Pick<MusicStatus, 'title' | 'artist' | 'album' | 'cover' | 'link'> {
+  const covers = [...(t.album?.images ?? [])].sort((a, b) => (b.width ?? 0) - (a.width ?? 0));
+  const id = t.linked_from?.id ?? t.id;
+  return {
+    title: t.name,
+    artist: t.artists.map((a) => a.name).join('、'),
+    ...(t.album?.name ? { album: t.album.name } : {}),
+    ...(covers[0] ? { cover: covers[0].url } : {}),
+    ...(id ? { link: `https://open.spotify.com/track/${id}` } : {}),
+  };
 }
 
 const listUri = (m: MusicState) => `spotify:playlist:${m.playlist}`;

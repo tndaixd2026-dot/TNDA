@@ -73,7 +73,7 @@ npm run build:demo                    # 預覽版：一個 index.html，不用�
 
 ## 後台的 3D 預演
 
-頁面裡有學生姓名和各組簡報，**不能放進這個 repo**，所以存在資料庫的 `lab.site_page`，登入後台才看得到，用沙盒 iframe 打開。同一份檔案會另外包成電視版（`lab.site_page` 的 `tv`）：真名換成代號、不含各組簡報，中場休息時給 `./screen/?tv` 用，不用登入就拿得到。換新版有兩種做法，都會一起更新電視版：
+頁面裡有學生姓名和各組簡報，**不能放進這個 repo**，所以存在資料庫的 `lab.site_page`，登入後台才看得到，用沙盒 iframe 打開。同一份檔案會另外包成電視版（`lab.site_page` 的 `tv`）：真名換成代號、不含各組簡報，中場休息時給 `./screen/?tv` 用，不用登入就拿得到。登入頁的「現場模擬圖」是第三份（`public`）：不用登入，移到頭上才出現名字，不含各組簡報。換新版有兩種做法，三份會一起更新：
 
 - 後台「3D 預演」按「換新版」，把資料夾裡的 `index.html` 和所有 `.js` 一起選起來
 - `BASE=https://….supabase.co API_KEY=<publishable key> ADMIN_PW=<後台密碼> node scripts/upload-page.mjs <資料夾>`
