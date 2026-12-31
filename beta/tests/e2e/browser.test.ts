@@ -2,6 +2,7 @@
 // `npm run test:e2e` 會先建置本機版），再用 Chromium 打開學生、業師、大螢幕、助教後台，
 // 驗證畫面與同步（大螢幕每 1 秒、手機每 2 秒查詢一次）。資料是 supabase/test-seed.sql 的假名單。
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -708,4 +709,166 @@ describe('瀏覽器實測：後台帳號', () => {
     await page.locator('.app-head', { hasText: '王小明' }).waitFor();
     await page.context().close();
   });
+});
+
+describe('背景音樂（假的 Spotify）', () => {
+  const CLIENT = '0123456789abcdef0123456789abcdef';
+  const LIST = 'A1b2C3d4E5f6G7h8I9j0Kl';
+  /** 假的官方播放器：分頁裡的 __spotify 看得到現在有沒有在出聲 */
+  const SDK_JS = `
+    const sp = (window.__spotify = { playing: false, volume: 0, track: 1, connected: false, token: null });
+    window.Spotify = { Player: class {
+      constructor(o) { this.o = o; this.on = {}; sp.me = this; }
+      addListener(e, cb) { this.on[e] = cb; }
+      emit(e, x) { this.on[e] && this.on[e](x); }
+      state() { return { paused: !sp.playing, context: { uri: sp.uri || null }, track_window: { current_track: { name: '第 ' + sp.track + ' 首歌', artists: [{ name: '測試樂團' }] } } }; }
+      set(p) { sp.playing = p; this.emit('player_state_changed', this.state()); }
+      async connect() { this.o.getOAuthToken((t) => { sp.token = t; sp.connected = true; setTimeout(() => this.emit('ready', { device_id: 'dev1' }), 50); }); return true; }
+      disconnect() { sp.connected = false; sp.playing = false; }
+      async pause() { this.set(false); }
+      async resume() { this.set(true); }
+      async nextTrack() { sp.track++; this.set(true); }
+      async previousTrack() { sp.track--; this.set(true); }
+      async setVolume(v) { sp.volume = v; }
+      async getCurrentState() { return sp.uri ? this.state() : null; }
+      async activateElement() {}
+    } };
+    window.onSpotifyWebPlaybackSDKReady();`;
+
+  async function fakeSpotify(page: Page) {
+    const seen = { logins: 0, refreshes: 0, delay: 0 };
+    let challenge = '';
+    await page.route('https://accounts.spotify.com/authorize?**', async (r) => {
+      const q = new URL(r.request().url()).searchParams;
+      expect([q.get('client_id'), q.get('redirect_uri'), q.get('code_challenge_method')]).toEqual([CLIENT, `${base}/admin/`, 'S256']);
+      challenge = q.get('code_challenge')!;
+      seen.logins++;
+      await r.fulfill({ status: 302, headers: { location: `${q.get('redirect_uri')}?code=c0de&state=${q.get('state')}` } });
+    });
+    await page.route('https://accounts.spotify.com/api/token', async (r) => {
+      const b = new URLSearchParams(r.request().postData() ?? '');
+      const cors = { 'access-control-allow-origin': '*' };
+      await new Promise((done) => setTimeout(done, seen.delay));
+      if (b.get('grant_type') === 'authorization_code') {
+        const ok = b.get('code') === 'c0de' && createHash('sha256').update(b.get('code_verifier')!).digest('base64url') === challenge;
+        await r.fulfill({ status: ok ? 200 : 400, headers: cors, json: ok ? { access_token: 'at-1', refresh_token: 'rt-1', expires_in: 3600 } : { error: 'invalid_grant' } });
+      } else {
+        seen.refreshes++;
+        await r.fulfill({ status: 200, headers: cors, json: { access_token: 'at-2', refresh_token: 'rt-2', expires_in: 3600 } });
+      }
+    });
+    await page.route('https://sdk.scdn.co/spotify-player.js', (r) => r.fulfill({ contentType: 'text/javascript', body: SDK_JS }));
+    await page.route('https://api.spotify.com/v1/**', async (r) => {
+      const req = r.request();
+      const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': '*', 'access-control-allow-headers': 'authorization, content-type' };
+      if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+      if (!/^Bearer at-/.test(req.headers().authorization ?? '')) return r.fulfill({ status: 401, headers: cors });
+      if (req.url().includes('/me/player/play')) {
+        expect(req.url()).toContain('device_id=dev1');
+        const uri = (req.postDataJSON() as { context_uri: string }).context_uri;
+        await page.evaluate((u) => {
+          const sp = (window as unknown as { __spotify: { uri: string; me: { set: (p: boolean) => void } } }).__spotify;
+          sp.uri = u;
+          sp.me.set(true);
+        }, uri);
+      }
+      return r.fulfill({ status: 204, headers: cors });
+    });
+    return seen;
+  }
+  const sp = (page: Page) => page.evaluate(() => {
+    const { playing, volume, track, uri, connected } = (window as unknown as { __spotify: { playing: boolean; volume: number; track: number; uri?: string; connected: boolean } }).__spotify;
+    return { loud: playing && volume > 0, volume, track, uri, connected };
+  });
+
+  it('設定、登入 Spotify、從另一台控制；開盤和頒獎就停，重新整理也不會自己播', async () => {
+    await scene('break');
+    const pc = await openLaptop();
+    const seen = await fakeSpotify(pc);
+    await loginAdmin(pc);
+    const card = pc.locator('.mus');
+    await card.getByLabel('Client ID', { exact: true }).fill('亂填');
+    await card.getByLabel('播放清單連結').fill(`https://open.spotify.com/playlist/${LIST}?si=x`);
+    await card.getByRole('button', { name: '儲存' }).click();
+    await pc.getByText('Client ID 是 32 個英文和數字').waitFor();
+    await card.getByLabel('Client ID', { exact: true }).fill(CLIENT);
+    await card.getByRole('button', { name: '儲存' }).click();
+    await card.getByText('先選一台電腦來播').waitFor();
+    await card.getByRole('button', { name: '用這台電腦播' }).click();
+    await card.getByText('準備好了').waitFor();
+    expect(pc.url()).toBe(`${base}/admin/`);
+    expect((await sp(pc)).loud).toBe(false);
+
+    // 另一台（手機）按播放，聲音從電腦出來；電腦切到別的分頁也不會斷
+    const phone = await openPhone();
+    await loginAdmin(phone);
+    const remote = phone.locator('.mus');
+    await remote.getByText('聲音從另一台電腦出來').waitFor();
+    await pc.getByRole('button', { name: /結算輸出/ }).click();
+    await remote.getByRole('button', { name: '播放', exact: true }).click();
+    await expect.poll(() => sp(pc)).toMatchObject({ loud: true, volume: 0.6, uri: `spotify:playlist:${LIST}` });
+    await remote.getByText('第 1 首歌').waitFor();
+    await remote.getByRole('button', { name: '下一首' }).click();
+    await remote.getByText('第 2 首歌').waitFor();
+    await remote.getByRole('button', { name: '上一首' }).click();
+    await remote.getByText('第 1 首歌').waitFor();
+    await remote.getByLabel('音量').fill('25');
+    await expect.poll(async () => (await sp(pc)).volume).toBe(0.25);
+    await remote.getByRole('button', { name: '暫停' }).click();
+    await expect.poll(async () => (await sp(pc)).loud, { timeout: 5000 }).toBe(false);
+    await remote.getByRole('button', { name: '播放', exact: true }).click();
+    await expect.poll(async () => (await sp(pc)).loud).toBe(true);
+
+    // 開盤（從第三個地方按）：電腦自己停，手機上也變回「播放」
+    await admin('lab_admin_phase', { course: 'thu', action: 'open' });
+    await expect.poll(async () => (await sp(pc)).loud, { timeout: 5000 }).toBe(false);
+    await remote.getByRole('button', { name: '播放', exact: true }).click();
+    // 報告中要放：先問
+    await phone.getByRole('dialog').or(phone.getByRole('alertdialog')).getByText('現在是報告中，要放音樂嗎').waitFor();
+    await phone.getByRole('button', { name: '放音樂' }).click();
+    await expect.poll(async () => (await sp(pc)).loud).toBe(true);
+    await admin('lab_admin_stage', { action: 'awards' });
+    await expect.poll(async () => (await sp(pc)).loud, { timeout: 5000 }).toBe(false);
+
+    // 重新整理：不用再登入 Spotify，也不會自己播
+    await scene('break');
+    await pc.getByRole('button', { name: /當天現場/ }).click();
+    await card.getByText('中場結束時自己停').waitFor();
+    await card.getByRole('button', { name: '播放', exact: true }).click();
+    await expect.poll(async () => (await sp(pc)).loud).toBe(true);
+    await pc.reload();
+    await card.getByText('準備好了').or(card.getByText('再按一次播放')).waitFor();
+    await pc.waitForTimeout(2500);
+    expect((await sp(pc)).loud).toBe(false);
+    await card.getByRole('button', { name: '播放', exact: true }).click();
+    await expect.poll(async () => (await sp(pc)).loud).toBe(true);
+    expect(seen.logins).toBe(1);
+
+    // Spotify 的登入失效：重新連接（換憑證慢一點）之後，同一台可以繼續播
+    await pc.evaluate(() => (window as unknown as { __spotify: { me: { emit: (e: string) => void } } }).__spotify.me.emit('authentication_error'));
+    seen.delay = 1500;
+    await card.getByRole('button', { name: '重新連接 Spotify' }).click();
+    await card.getByText('準備好了').or(card.getByText('再按一次播放')).waitFor();
+    expect(seen.logins).toBe(2);
+    await card.getByRole('button', { name: '播放', exact: true }).click();
+    await expect.poll(async () => (await sp(pc)).loud).toBe(true);
+
+    // 簡報筆：碰過音量之後，頒獎時按 → 還是下一步
+    await admin('lab_admin_stage', { action: 'awards' });
+    await expect.poll(async () => (await sp(pc)).loud, { timeout: 5000 }).toBe(false);
+    await card.getByLabel('音量').click();
+    const step = pc.locator('.now-kicker');
+    const before = await step.textContent();
+    await pc.keyboard.press('ArrowRight');
+    await expect.poll(() => step.textContent()).not.toBe(before);
+    await scene('break');
+
+    // 登出後台：馬上停；Spotify 的憑證沒有送到我們的伺服器
+    await pc.getByRole('button', { name: '登出', exact: true }).click();
+    await expect.poll(() => sp(pc)).toMatchObject({ loud: false, connected: false });
+    const row = JSON.stringify(await rpcJson('lab_admin_music', { patch: null }));
+    expect(row).not.toMatch(/at-\d|rt-\d|c0de/);
+    await pc.context().close();
+    await phone.context().close();
+  }, 90_000);
 });

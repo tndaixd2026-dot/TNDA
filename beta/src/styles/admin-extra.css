@@ -998,3 +998,132 @@
   margin: -14px 0;
   padding: 14px 0;
 }
+
+/* 當天現場：背景音樂 */
+.mus {
+  border: var(--border-thin) solid var(--tnda-black);
+  padding: 14px 16px 0;
+  display: grid;
+  gap: 12px;
+  font-family: var(--font-cjk);
+}
+.mus-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.mus-head .live-h {
+  margin: 0;
+}
+.mus-note,
+.mus-sub,
+.mus-foot {
+  color: var(--ink-500);
+  font-size: 15px;
+}
+.mus-text {
+  margin: 0 0 14px;
+}
+.mus-now {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.mus-title {
+  font-size: 1.25rem;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.mus-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.btn.mus-btn {
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: var(--font-cjk);
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+.btn.mus-play {
+  min-width: 116px;
+  background: var(--tnda-black);
+  border-color: var(--tnda-black);
+  color: var(--tnda-white);
+}
+.mus-vol {
+  flex: 1 1 220px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding-left: 8px;
+  font-weight: 700;
+}
+.mus-vol input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  accent-color: var(--tnda-black);
+}
+.mus-vol output {
+  min-width: 2.2em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.mus-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.mus-setup {
+  margin: 0 -16px;
+  border: 0;
+  border-top: 1px solid var(--ink-200);
+}
+.mus-steps {
+  margin: 0 0 14px;
+  padding-left: 1.4em;
+  display: grid;
+  gap: 6px;
+}
+.mus-steps a {
+  color: var(--orange-700);
+  font-weight: 700;
+}
+.mus-steps code {
+  background: var(--ink-100);
+  padding: 2px 6px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.mus-form {
+  display: grid;
+  gap: 6px;
+}
+.mus-form .field-label {
+  font-size: 14px;
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+.mus-form .text-input {
+  font-size: 16px;
+}
+.mus-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}

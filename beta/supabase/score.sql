@@ -1081,6 +1081,99 @@ begin
 end
 $$;
 
+-- ---------- 背景音樂（Spotify） ----------
+
+-- 只記要不要播、由哪個分頁播。Spotify 的登入資料留在播音樂的那台電腦，不會存進來；播放清單在後台設定，不寫在公開的程式裡。
+-- client_id 是 Spotify 應用程式的公開識別碼，不是密鑰
+create table if not exists lab.music (
+  id int primary key default 1 check (id = 1),
+  client_id text,
+  playlist text,
+  playing boolean not null default false,
+  -- 按播放時流程在哪一段（shared/music.ts）：流程走到下一段，播放的電腦就會停下來
+  moment text,
+  cmd bigint not null default 0,
+  volume int not null default 60 check (volume between 0 and 100),
+  next_n bigint not null default 0,
+  prev_n bigint not null default 0,
+  device text,
+  seen_at timestamptz,
+  status jsonb
+);
+alter table lab.music enable row level security;
+insert into lab.music (id) values (1) on conflict (id) do nothing;
+
+create or replace function lab.music_json() returns jsonb
+language sql stable set search_path = '' as $$
+  -- 播放的分頁 30 秒沒消息就不算在播：它連不上伺服器 30 秒也會自己停
+  select jsonb_build_object('clientId', m.client_id, 'playlist', m.playlist,
+                            'playing', m.playing and coalesce(m.seen_at > now() - interval '30 seconds', false), 'moment', m.moment, 'cmd', m.cmd,
+                            'volume', m.volume, 'next', m.next_n, 'prev', m.prev_n, 'device', m.device,
+                            'online', coalesce(m.device is not null and m.seen_at > now() - interval '10 seconds', false),
+                            'status', m.status)
+  from lab.music m where m.id = 1
+$$;
+
+-- 看狀態、設定、控制。patch：clientId、playlist、volume、play（流程在哪一段）、pause、skip（1 或 -1）、device（由哪個分頁播；空字串＝沒有）、cmd（指令還是這一個才做）
+create or replace function public.lab_admin_music(pw text, patch jsonb default null) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  p jsonb := coalesce(patch, '{}'::jsonb);
+  v_client text := lower(btrim(p ->> 'clientId'));
+  v_list text := btrim(p ->> 'playlist');
+  v_volume numeric;
+begin
+  if not lab.check_admin(pw) then return lab.admin_denied(); end if;
+  if jsonb_typeof(p) <> 'object' then return lab.err('bad_patch', '內容格式錯誤'); end if;
+  if p = '{}'::jsonb then return lab.music_json(); end if;
+  if v_client <> '' and v_client !~ '^[0-9a-f]{32}$' then
+    return lab.err('bad_client', 'Client ID 是 32 個英文和數字，請從 Spotify 開發者網站整串複製');
+  end if;
+  if v_list <> '' then
+    -- 分享連結、spotify:playlist:… 或只有 id 都可以
+    v_list := coalesce(substring(v_list from 'playlist[/:]([A-Za-z0-9]{22})'), substring(v_list from '^([A-Za-z0-9]{22})$'));
+    if v_list is null then return lab.err('bad_playlist', '這不是 Spotify 播放清單的連結'); end if;
+  end if;
+  if p ? 'volume' then
+    if jsonb_typeof(p -> 'volume') <> 'number' then return lab.err('bad_volume', '音量是 0 到 100'); end if;
+    v_volume := least(100, greatest(0, round((p ->> 'volume')::numeric)));
+  end if;
+  update lab.music m
+     set client_id = case when p ? 'clientId' then nullif(v_client, '') else m.client_id end,
+         playlist = case when p ? 'playlist' then nullif(v_list, '') else m.playlist end,
+         volume = coalesce(v_volume::int, m.volume),
+         playing = case when p ? 'device' or p ? 'pause' then false when p ->> 'play' is not null then true else m.playing end,
+         moment = case when p ->> 'play' is not null then left(p ->> 'play', 40) else m.moment end,
+         cmd = m.cmd + case when p ? 'device' or p ? 'pause' or p ->> 'play' is not null then 1 else 0 end,
+         next_n = m.next_n + case when p ->> 'skip' = '1' then 1 else 0 end,
+         prev_n = m.prev_n + case when p ->> 'skip' = '-1' then 1 else 0 end,
+         device = case when p ? 'device' then nullif(left(p ->> 'device', 40), '') else m.device end,
+         seen_at = case when p ? 'device' then now() else m.seen_at end,
+         status = case when p ? 'device' then null else m.status end
+   -- 播放的電腦自己停下來時會附上它看到的 cmd：這中間有人又按了播放或換了電腦，就不算數
+   where m.id = 1 and (not (p ? 'cmd') or m.cmd::text = p ->> 'cmd');
+  return lab.music_json();
+end
+$$;
+
+-- 負責播放的分頁每秒回報一次，順便拿到最新的指令。已經換成別台時不會蓋掉它的狀態
+create or replace function public.lab_admin_music_report(pw text, who text, status jsonb) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_status jsonb;
+begin
+  if not lab.check_admin(pw) then return lab.admin_denied(); end if;
+  v_status := jsonb_strip_nulls(jsonb_build_object('state', left(status ->> 'state', 20), 'title', left(status ->> 'title', 200),
+                                                   'artist', left(status ->> 'artist', 200), 'message', left(status ->> 'message', 200)));
+  -- 沒有變就 3 秒才寫一次。超過 30 秒才又出現：這中間按的播放不算數，不然會隔很久突然響
+  update lab.music m set seen_at = now(), status = v_status,
+         playing = m.playing and coalesce(m.seen_at > now() - interval '30 seconds', false)
+   where m.id = 1 and m.device = who
+     and (m.status is distinct from v_status or m.seen_at is null or m.seen_at < now() - interval '3 seconds');
+  return lab.music_json();
+end
+$$;
+
 -- ---------- 助教後台：互評 ----------
 
 create or replace function lab.admin_peer() returns jsonb
@@ -1307,7 +1400,8 @@ begin
     'lab_peer(text)', 'lab_peer_draft(text, text, jsonb, numeric)', 'lab_peer_submit(text, text, jsonb)',
     'lab_admin_scoring(text)', 'lab_admin_judge_save(text, text, jsonb, text, boolean)',
     'lab_admin_angel_confirm(text, text, text)', 'lab_admin_angel_cancel(text, text)', 'lab_admin_scores_start(text)',
-    'lab_admin_event(text, jsonb)', 'lab_tv_page(double precision)', 'lab_admin_tv(text, boolean)', 'lab_admin_peer(text)', 'lab_admin_peer_raw(text, text)',
+    'lab_admin_event(text, jsonb)', 'lab_tv_page(double precision)', 'lab_admin_tv(text, boolean)',
+    'lab_admin_music(text, jsonb)', 'lab_admin_music_report(text, text, jsonb)', 'lab_admin_peer(text)', 'lab_admin_peer_raw(text, text)',
     'lab_admin_peer_extend(text, text, text, bigint)', 'lab_admin_peer_adjust(text, text, text, numeric, text)',
     'lab_admin_materials(text)', 'lab_admin_material_save(text, text, text, jsonb)',
     'lab_admin_grades_save(text, text, jsonb, boolean)', 'lab_admin_export(text)'

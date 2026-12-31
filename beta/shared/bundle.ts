@@ -39,7 +39,8 @@ export function bundlePage(files: PageFiles): string {
 /** data.js 裡的真名：學生、業師、工作人員。格式變了讀不出來就丟錯，免得名字跟著上電視 */
 function realNames(data: string): Map<string, string> {
   const block = (name: string) => {
-    const m = new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`).exec(data);
+    // 「const A = 4, JUDGES = […];」這種接在別的後面的也算。一定要找到「];」才停：名單裡一列一列的「],」不是結尾
+    const m = new RegExp(`(?:const|,)\\s+${name}\\s*=\\s*\\[([\\s\\S]*?)\\];`).exec(data);
     if (!m) throw new Error(`data.js 裡找不到 ${name}，電視版沒有更新`);
     return m[1];
   };
@@ -50,6 +51,12 @@ function realNames(data: string): Map<string, string> {
   add('學生', [...block('STUDENTS').matchAll(/\[\s*'([^']*)'/g)].map((m) => m[1]));
   if (out.size === 0) throw new Error('data.js 裡讀不到學生名單，電視版沒有更新');
   add('業師', [...block('JUDGES').matchAll(/'([^']*)'/g)].map((m) => m[1]));
+  // 會到場但不坐評審桌的業師：一個名字或一串都可以，沒有這一行也可以
+  if (/\bGUEST\s*=/.test(data)) {
+    const m = /\bGUEST\s*=\s*(?:'([^']*)'|\[([^\]]*)\])\s*[;,]/.exec(data);
+    if (!m) throw new Error('data.js 裡讀不出 GUEST，電視版沒有更新');
+    add('業師', m[1] !== undefined ? [m[1]] : [...m[2].matchAll(/'([^']*)'/g)].map((x) => x[1]));
+  }
   add('工作人員', [...block('STAFF').matchAll(/\[\s*'[^']*'\s*,\s*'([^']*)'/g)].map((m) => m[1]));
   return out;
 }

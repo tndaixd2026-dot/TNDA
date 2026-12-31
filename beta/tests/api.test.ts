@@ -947,10 +947,10 @@ describe('頒獎與業師總結（大螢幕舞台）', () => {
       pw: PW,
       slides: [
         { id: before[2].id, kind: 'text', title: '謝謝大家', subtitle: '', body: '' },
-        { kind: 'text', title: '蔡宏賢老師', subtitle: '超維度', body: '第一點\n第二點', image: img },
+        { kind: 'text', title: '王小明老師', subtitle: '測試公司', body: '第一點\n第二點', image: img },
       ],
     });
-    expect(saved.slides.map((x) => x.title)).toEqual(['謝謝大家', '蔡宏賢老師']);
+    expect(saved.slides.map((x) => x.title)).toEqual(['謝謝大家', '王小明老師']);
     expect(saved.slides[0].id).toBe(before[2].id);
     expect(saved.slides[1].imageVer).toBe(1);
     expect((await call<{ image: string }>('lab_slide_image', { id: saved.slides[1].id })).image).toBe(img);
