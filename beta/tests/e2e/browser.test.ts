@@ -10,6 +10,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { AdminPlacement } from '../../shared/placement.ts';
+import { PLAN_STUB } from '../plan-stub.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 // 中文管理員密碼（從管理員頁的輸入框打進去）
@@ -554,6 +556,132 @@ describe('瀏覽器實測：學生互評', () => {
     expect(raw).not.toMatch(/"(from|author|by|rater)"/);
     await laptop.context().close();
     await phone.context().close();
+  });
+});
+
+describe('瀏覽器實測：道具擺位', () => {
+  const plan = (page: Page) => page.frameLocator('.plc-frame');
+  /** 同一組的另一個人 */
+  async function mateOf(name: string, course: string): Promise<string> {
+    const { roster } = (await rpcJson('lab_admin_overview', {})) as { roster: { name: string; course: string; group: string }[] };
+    const group = roster.find((r) => r.name === name && r.course === course)!.group;
+    return roster.find((r) => r.course === course && r.group === group && r.name !== name)!.name;
+  }
+  async function openPlace(page: Page, name: string, course: string) {
+    await login(page, name, '0101');
+    await appTab(page, '道具').click();
+    const pick = page.locator('.peer-course', { hasText: course });
+    if (await page.locator('.peer-courses').or(page.locator('.peer-what')).first().waitFor().then(() => pick.count())) await pick.click();
+  }
+
+  it('一個人填好；組員打開會看到是誰填的，問要不要改；同時改的時候選要留哪一份', async () => {
+    await scene('peer');
+    await admin('lab_admin_page_save', { page: 'public', html: PLAN_STUB });
+    const mate = await mateOf('王小明', 'thu');
+    const a = await openPhone();
+    await openPlace(a, '王小明', '跨域');
+    await a.getByRole('heading', { name: '還沒有人填' }).waitFor();
+    await a.getByRole('button', { name: '開始填' }).click();
+    // 在圖上挑擺法、移動，下面跟著變
+    await plan(a).getByRole('button', { name: '擺法2' }).click();
+    await plan(a).getByRole('button', { name: '往後移' }).click();
+    await a.locator('.plc-foot').getByText('擺法：燈板側').waitFor();
+    await a.getByRole('button', { name: '下一步' }).click();
+    await a.getByText('離 LED 2.6 公尺').waitFor();
+    await a.getByLabel('自己帶的道具').fill('摺疊桌 1 張');
+    await a.getByRole('button', { name: '儲存' }).click();
+    await a.getByRole('heading', { name: '你已經填好了' }).waitFor();
+
+    const b = await openPhone();
+    await openPlace(b, mate, '跨域');
+    await b.getByRole('heading', { name: '王小明已經填好了' }).waitFor();
+    await b.getByText('需要再修改嗎').waitFor();
+    await b.getByText('摺疊桌 1 張').waitFor();
+    await b.getByRole('button', { name: '不用，這樣就好' }).click();
+    await b.getByText('好，就用這一份').waitFor();
+    // 改到一半，王小明又存了一次
+    await b.getByRole('button', { name: '修改', exact: true }).click();
+    await plan(b).getByText('2-00001').waitFor();
+    await plan(b).getByRole('button', { name: '擺法3' }).click();
+    await a.getByRole('button', { name: '修改', exact: true }).click();
+    await plan(a).getByText('2-00001').waitFor();
+    await a.getByRole('button', { name: '下一步' }).click();
+    await a.getByLabel('自己帶的道具').fill('摺疊桌 2 張');
+    await a.getByRole('button', { name: '儲存' }).click();
+    await a.getByRole('heading', { name: '你已經填好了' }).waitFor();
+    await b.getByText('王小明剛剛存了一份').waitFor();
+    await b.getByRole('button', { name: '下一步' }).click();
+    await b.getByRole('button', { name: '儲存' }).click();
+    await b.getByRole('heading', { name: '王小明在你填的時候先存了一份' }).waitFor();
+    await b.getByText('摺疊桌 2 張').waitFor();
+    await b.getByRole('button', { name: '換成我的' }).click();
+    await b.getByRole('heading', { name: '你已經填好了' }).waitFor();
+    // 王小明那邊跟著變成組員填的，再問一次
+    await a.getByRole('heading', { name: `${mate}已經填好了` }).waitFor();
+    await a.getByText('需要再修改嗎').waitFor();
+    await a.context().close();
+    await b.context().close();
+  });
+
+  it('填到一半離開，內容還在；圖打不開可以用文字寫', async () => {
+    await scene('peer');
+    await admin('lab_admin_page_save', { page: 'public', html: PLAN_STUB });
+    const page = await openPhone();
+    await openPlace(page, '王小明', '跨域');
+    await page.getByRole('button', { name: '開始填' }).click();
+    await plan(page).getByRole('button', { name: '擺法3' }).click();
+    await page.getByRole('button', { name: '下一步' }).click();
+    await page.getByLabel('補充').fill('需要插座');
+    await page.reload();
+    await page.locator('.peer-course', { hasText: '跨域' }).click();
+    await page.getByRole('button', { name: '接著填' }).click();
+    await plan(page).getByText('cross-1 3').waitFor();
+    await page.getByRole('button', { name: '下一步' }).click();
+    await expect(page.getByLabel('補充').inputValue()).resolves.toBe('需要插座');
+    await page.getByRole('button', { name: '回上一頁' }).click();
+    await page.context().close();
+
+    // 圖還沒放上來
+    await admin('lab_admin_page_save', { page: 'public', html: null });
+    const other = await openLaptop();
+    await openPlace(other, '王小明', '跨域');
+    await other.getByRole('button', { name: '開始填' }).click();
+    await other.getByText('擺位圖打不開').waitFor();
+    await other.getByRole('button', { name: '儲存' }).click();
+    await other.getByText('還沒寫').waitFor();
+    await other.getByLabel('放在哪裡').fill('電視放台前正中間');
+    await other.getByRole('button', { name: '儲存' }).click();
+    await other.getByRole('heading', { name: '你已經填好了' }).waitFor();
+    await other.getByText('電視放台前正中間').waitFor();
+    await other.context().close();
+  });
+
+  it('助教看得到各組填了什麼，在 3D 圖上看；停止收件以後學生不能改', async () => {
+    await scene('peer');
+    await admin('lab_admin_page_save', { page: 'rehearsal', html: PLAN_STUB });
+    const laptop = await openLaptop();
+    await loginAdmin(laptop);
+    await laptop.getByRole('button', { name: /道具擺位/ }).click();
+    const data = (await rpcJson('lab_admin_placement', {})) as AdminPlacement;
+    const first = data.groups.find((g) => g.saved)!;
+    const row = laptop.locator('.apl-group', { hasText: first.group.split('：')[1] });
+    await row.first().getByText(first.saved!.by).waitFor();
+    const phone = await openPhone();
+    await openPlace(phone, '王小明', 'VSAI');
+    await phone.getByRole('button', { name: '我要修改' }).waitFor();
+    await laptop.getByRole('button', { name: '停止收件' }).click();
+    await laptop.getByText('已經停止收件').first().waitFor();
+    await phone.getByText('已經截止').waitFor();
+    await expect(phone.getByRole('button', { name: '我要修改' }).count()).resolves.toBe(0);
+    await laptop.getByRole('button', { name: '重新開放' }).click();
+    await phone.getByRole('button', { name: '我要修改' }).waitFor();
+    // 圖上直接打開那一組，帶著各組填好的代碼
+    await row.first().getByRole('button', { name: '在圖上看' }).click();
+    await laptop.frameLocator('.rh-frame').getByText(`#set-${first.stage}`).waitFor();
+    await expect(laptop.frameLocator('.rh-frame').locator('#app').innerText()).resolves.toContain(`"${first.stage}":"${first.saved!.code}"`);
+    await admin('lab_admin_page_save', { page: 'rehearsal', html: null });
+    await phone.context().close();
+    await laptop.context().close();
   });
 });
 

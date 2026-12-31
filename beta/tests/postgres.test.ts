@@ -4,6 +4,7 @@
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openPg } from '../server/pg.ts';
+import type { PlacementConflict, PlacementState } from '../shared/placement.ts';
 import type { AdminScoring, JudgeSaved, JudgeState, PeerState } from '../shared/score.ts';
 import type { AdminOverview, MeState, PublicState } from '../shared/types.ts';
 import type { Err } from './kit.ts';
@@ -322,6 +323,24 @@ describe.skipIf(!ADMIN_URL)('真正的 Postgres', () => {
       expect(failures).toEqual([]);
     }, 30_000);
 
+    it('同一組的兩個人同時存道具擺位：只有一個人存得進去，另一個人拿到對方的內容', async () => {
+      await scene('peer');
+      const { roster } = await call<AdminOverview>('lab_admin_overview', { pw: PW });
+      const grp = roster.find((r) => r.name === '王小明' && r.course === 'thu')!.group;
+      const names = roster.filter((r) => r.course === 'thu' && r.group === grp).map((r) => r.name);
+      const tokens = await Promise.all(names.map((n) => login(n, '0101')));
+      const saved = async () => (await call<PlacementState>('lab_placement', { token: tokens[0] })).courses.find((c) => c.course === 'thu')!.saved;
+      for (let round = 0; round < 30; round++) {
+        const base = (await saved())?.at ?? 0;
+        const r = await Promise.all(tokens.map((token, i) => call<Partial<PlacementConflict> & Err>('lab_placement_save', { token, course: 'thu', form: { code: String(1 + (i % 3)), lines: [], place: '', own: names[i], note: '' }, base })));
+        expect(r.every((x) => !x.error)).toBe(true);
+        const winner = r.flatMap((x, i) => (x.conflict ? [] : [names[i]]));
+        expect(winner).toHaveLength(1);
+        expect(await saved()).toMatchObject({ by: winner[0], own: winner[0] });
+      }
+      expect(failures).toEqual([]);
+    });
+
     it('業師、學生正在存的時候改組名、改姓名：不會鎖死，分數、投資、互評都還在', async () => {
       await scene('live');
       const tokens = await judgeTokens();
@@ -410,6 +429,8 @@ describe.skipIf(!ADMIN_URL)('真正的 Postgres', () => {
           () => ['lab_admin_roster', { pw: PW, entries: ov.roster.map((r) => (r.course === c && r.group === groups[c][0] ? { ...r, group: '臨時改的組名' } : r)), apply: true }],
           () => ['lab_admin_roster', { pw: PW, entries: ov.roster.map((r) => (r.name === '王小明' ? { ...r, name: '王小明→王大明' } : r)), apply: true }],
           () => ['lab_admin_scores_start', { pw: PW }],
+          () => ['lab_admin_placement', { pw: PW }],
+          () => ['lab_admin_placement_open', { pw: PW, on_off: rnd(3) > 0 }],
           () => ['lab_admin_export', { pw: PW }],
           () => ['lab_admin_test_scene', { pw: PW, scene: pick(['live', 'dark', 'award', 'peer']) }],
           () => ['lab_admin_peer_extend', { pw: PW, course: 'wed', name: '王小明', until: Date.now() + 1e6 }],
@@ -426,6 +447,8 @@ describe.skipIf(!ADMIN_URL)('真正的 Postgres', () => {
           ['lab_peer_draft', { token, course: c, form: blank }],
           ['lab_peer_draft', { token, course: c, form: blank, base: Date.now() - rnd(3000) }],
           ['lab_peer', { token }],
+          ['lab_placement', { token }],
+          ['lab_placement_save', { token, course: c, form: { code: '1', lines: ['擺法：中間'], place: '', own: 'x', note: '' }, base: pick([0, 9e15]) }],
         ]); })),
         ...Array.from({ length: 6 }, () => loop(20, () => pick<[string, Record<string, unknown>]>([['lab_state', {}], ['lab_history', {}], ['lab_login', { name: pick(['來賓1', '來賓2', '臨時業師']), password: pick(['7777', 'abcd']) }]]))),
       ]);

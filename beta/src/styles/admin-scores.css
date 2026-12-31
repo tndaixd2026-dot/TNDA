@@ -4,11 +4,13 @@
 
 /* 頁首撐滿，內容置中（和其他分頁相同的做法）。頁首本身的樣式在 admin-extra.css */
 .admin.admin-tab-scores,
-.admin.admin-tab-peers {
+.admin.admin-tab-peers,
+.admin.admin-tab-placement {
   max-width: none;
 }
 .admin-tab-scores > :not(.admin-header):not(.offline-banner):not(.modal-backdrop):not(.toast),
-.admin-tab-peers > :not(.admin-header):not(.offline-banner):not(.modal-backdrop):not(.toast) {
+.admin-tab-peers > :not(.admin-header):not(.offline-banner):not(.modal-backdrop):not(.toast),
+.admin-tab-placement > :not(.admin-header):not(.offline-banner):not(.modal-backdrop):not(.toast) {
   max-width: 1320px;
   margin-left: auto;
   margin-right: auto;
@@ -1392,7 +1394,7 @@
   }
 }
 
-/* ---------- ⑥ 3D 預演 ---------- */
+/* ---------- ⑦ 3D 預演 ---------- */
 .admin.admin-tab-rehearsal {
   max-width: none;
 }

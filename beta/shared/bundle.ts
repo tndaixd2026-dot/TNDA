@@ -36,6 +36,14 @@ export function bundlePage(files: PageFiles): string {
   return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (h) => h + boot) : boot + html;
 }
 
+/** 在頁面自己的程式之前先放幾個全域變數，例如 { EMBED: true } → window.EMBED=true */
+export function withGlobals(html: string, globals: Record<string, unknown>): string {
+  const flag = `<script>${Object.entries(globals)
+    .map(([k, v]) => `window.${k}=${safeJson(v)}`)
+    .join(';')}</script>`;
+  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (h) => h + flag) : flag + html;
+}
+
 /** data.js 裡的真名：學生、業師、工作人員。格式變了讀不出來就丟錯，免得名字跟著上電視 */
 function realNames(data: string): Map<string, string> {
   const block = (name: string) => {
@@ -71,9 +79,7 @@ export function bundleTv(files: PageFiles): string | null {
   const names = [...realNames(files['data.js'] ?? '')].sort((a, b) => b[0].length - a[0].length);
   const clean: PageFiles = {};
   for (const [file, code] of Object.entries(files)) clean[file] = file === 'decks.js' ? '' : names.reduce((s, [name, alias]) => s.split(name).join(alias), code);
-  const html = bundlePage(clean);
-  const flag = '<script>window.TV=true</script>';
-  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (h) => h + flag) : flag + html;
+  return withGlobals(bundlePage(clean), { TV: true });
 }
 
 /**

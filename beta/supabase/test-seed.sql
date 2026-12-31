@@ -186,6 +186,29 @@ begin
 end
 $$;
 
+-- 假的道具擺位
+create or replace function lab.test_placement() returns void
+language plpgsql volatile set search_path = '' as $$
+begin
+  delete from lab.placement p where true;
+  delete from lab.placement_log l where true;
+  -- 填好的四組。王小明的週三那組已經有組員填了，週四那組還沒有人填，兩種樣子都能試
+  insert into lab.placement (course, grp, code, lines, own, note, by_key, by_name, updated_at)
+  select x.course, r.grp, x.code, x.lines, x.own, x.note, r.name_key, r.name, now() - make_interval(mins => x.ago)
+  from (values
+    ('wed', '黃雅婷', '1', '["擺法：台前中間", "自備道具：離 LED 2.4 公尺，正中間，朝觀眾"]'::jsonb, '摺疊桌 1 張、手機架 2 支', '演示時需要一個插座', 95),
+    ('wed', '張大同', '2', '["擺法：中間並排", "電視 1：離 LED 2.0 公尺，往燈板側 0.9 公尺，朝觀眾", "電視 2：離 LED 2.0 公尺，往講台側 0.9 公尺，朝觀眾", "鏡頭 1：架在電視 1 上面，跟著電視走", "鏡頭 2：架在電視 2 上面，跟著電視走"]'::jsonb, '', '', 70),
+    ('wed', '吳建宏', '3', '["擺法：講台側", "電視：離 LED 1.9 公尺，往講台側 2.1 公尺，朝觀眾偏燈板側 75 度", "鏡頭：架在電視上面，跟著電視走"]'::jsonb, '地墊 1 張', '', 50),
+    ('thu', '張大同', '2', '["擺法：燈板側斜拍", "鏡頭：離 LED 1.4 公尺，往燈板側 2.2 公尺，朝觀眾偏講台側 45 度"]'::jsonb, '紙箱 3 個', '紙箱會先堆在後面', 30)
+  ) as x(course, name, code, lines, own, note, ago)
+  join lab.roster r on r.course = x.course and r.name = x.name;
+  insert into lab.placement_log (at, course, grp, by_key, by_name, form)
+  select p.updated_at, p.course, p.grp, p.by_key, p.by_name,
+         jsonb_build_object('code', p.code, 'lines', p.lines, 'place', p.place, 'own', p.own, 'note', p.note)
+  from lab.placement p;
+end
+$$;
+
 -- 五種情境：peer 互評期間、live 提報現場、dark 暗盤倒數、break 中場休息、award 等著確認天使投資獎
 create or replace function lab.test_scene(scene text) returns void
 language plpgsql volatile set search_path = '' as $$
@@ -214,6 +237,7 @@ begin
          presented = '{}'::jsonb, angel = '[]'::jsonb, angel_revealed = false, angel_confirmed_at = null
    where true;
   perform lab.test_seed();
+  perform lab.test_placement();
   update lab.course set present_order = '["第4組：雨聲電台","第1組：會呼吸的牆","第5組：影子遊樂場","第2組：光的翻譯機","第3組：慢慢郵局"]'::jsonb where course = 'wed';
   update lab.course set present_order = '["第4組：時間販賣機","第7組：摺疊星球","第5組：海底電話亭","第2組：心跳遙控器","第1組：風的形狀","第3組：隱形樂團","第6組：城市回音"]'::jsonb where course = 'thu';
   update lab.config set active = 'wed', stage_mode = 'market', stage_step = 0 where id = 1;
@@ -295,7 +319,7 @@ begin
      set peer_open_at = date_trunc('day', now() at time zone 'Asia/Taipei') at time zone 'Asia/Taipei' - interval '2 days',
          peer_close_at = date_trunc('day', now() at time zone 'Asia/Taipei') at time zone 'Asia/Taipei' + interval '6 days',
          -- 互評期間還在彩排；其他情境都是活動當天，正式評分已經開始
-         break_at = null, end_at = null, official_at = case when scene <> 'peer' then wed_start - interval '10 minutes' end, test_mode = true
+         break_at = null, end_at = null, placement_open = true, official_at = case when scene <> 'peer' then wed_start - interval '10 minutes' end, test_mode = true
    where id = 1;
   perform lab.bump();
 end

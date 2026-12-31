@@ -1,0 +1,488 @@
+// 道具擺位：一組一份，同組的人都能填、都能改。
+// 有人填過時先給看是誰、什麼時候、填了什麼，再問要不要修改；真的要改才打開擺位圖。
+import type { ComponentChildren } from 'preact';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { PLACEMENT_MAX, placeLines, placementForm, samePlacement, type PlacementCourse, type PlacementForm, type PlacementSaved } from '../../shared/placement.ts';
+import { splitGroupLabel } from '../../shared/roster.ts';
+import { taipeiDateTime } from '../../shared/score.ts';
+import { courseLabel, type CourseId } from '../../shared/types.ts';
+import { ApiError } from '../api.ts';
+import { PlacePlan } from '../ui/PlacePlan.tsx';
+import { PeerIcon, type PeerIconName } from '../ui/peer/icons.tsx';
+import { baseOf, readDraft, writeDraft, type PlacementApi } from '../ui/use-placement.ts';
+
+export function Placement({ me, place, course, onCourse, onEdit, say }: { me: string; place: PlacementApi; course: CourseId | null; onCourse: (c: CourseId) => void; onEdit: () => void; /** 剛存好、剛決定用誰的 */ say: string | null }) {
+  const { data } = place;
+  const cur = data?.courses.find((c) => c.course === course) ?? data?.courses[0];
+  if (!data || !cur) {
+    return (
+      <main class="peer">
+        <Head />
+        <div class="peer-body">
+          {data ? (
+            <Notice icon="people" title="名單上沒有你的組">
+              <p>請找助教確認</p>
+            </Notice>
+          ) : place.failed ? (
+            <Notice icon="offline" title="連不上，正在再試一次">
+              <button type="button" class="btn btn-lg btn-outline" onClick={() => void place.refresh()}>
+                現在再試
+              </button>
+            </Notice>
+          ) : (
+            <p class="loading" role="status">
+              載入中…
+            </p>
+          )}
+        </div>
+      </main>
+    );
+  }
+  const { short, nick } = splitGroupLabel(cur.group);
+  return (
+    <main class="peer">
+      <Head>
+        {data.courses.length > 1 && (
+          <div class="peer-courses" role="group" aria-label="選擇課程">
+            {data.courses.map((c) => (
+              <button key={c.course} type="button" class={`peer-course${c.course === cur.course ? ' on' : ''}`} aria-pressed={c.course === cur.course} onClick={() => onCourse(c.course)}>
+                <strong>{courseLabel(c.course)}</strong>
+                <span class="peer-course-state">
+                  {c.saved && <PeerIcon name="check" size={16} width={3.5} />}
+                  {c.saved ? `${c.saved.mine ? '你' : c.saved.by}填好了` : '還沒有人填'}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        <p class="peer-what">
+          {courseLabel(cur.course)}
+          {short} {nick}
+        </p>
+        <p class="peer-when">你們上台時，電視、鏡頭和自己帶的道具要放在哪裡</p>
+      </Head>
+      <div class="peer-body">
+        <Body key={cur.course} me={me} cur={cur} open={data.open} onEdit={onEdit} say={say} />
+      </div>
+    </main>
+  );
+}
+
+function Head({ children }: { children?: ComponentChildren }) {
+  return (
+    <div class="peer-head">
+      <div class="peer-head-in">
+        <h1>道具擺位</h1>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Notice({ icon, title, children }: { icon: PeerIconName; title: string; children?: ComponentChildren }) {
+  return (
+    <section class="peer-notice">
+      <span class="peer-notice-icon">
+        <PeerIcon name={icon} size={36} width={icon === 'check' ? 3 : 2} />
+      </span>
+      <h2>{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Body({ me, cur, open, onEdit, say }: { me: string; cur: PlacementCourse; open: boolean; onEdit: () => void; say: string | null }) {
+  const { saved } = cur;
+  // 按過「不用，這樣就好」的那一份；之後有人又改了就再問一次
+  const [kept, setKept] = useState(0);
+  const draft = open ? readDraft(me, cur) : null;
+
+  if (!saved) {
+    if (!open) {
+      return (
+        <Notice icon="clock" title="已經截止，你們這組還沒填">
+          <p>請直接找助教</p>
+        </Notice>
+      );
+    }
+    return (
+      <section class="peer-before">
+        <h2>還沒有人填</h2>
+        <ul class="peer-who">
+          <li>
+            <PeerIcon name="people" />
+            <span>
+              <strong>一組填一份</strong>，先和組員討論好，派一個人填就可以
+            </span>
+          </li>
+          <li>
+            <PeerIcon name="pencil" />
+            <span>填好以後，同組的每個人都看得到，也都可以改</span>
+          </li>
+        </ul>
+        <button type="button" class="btn btn-solid btn-lg btn-block peer-go" onClick={onEdit}>
+          {draft ? '接著填' : '開始填'}
+          <PeerIcon name="arrow" size={20} />
+        </button>
+        {draft && <p class="plc-small">你上次填到一半的內容還在，還沒有儲存</p>}
+      </section>
+    );
+  }
+
+  const who = saved.mine ? '你' : saved.by;
+  const calm = saved.mine || kept === saved.at;
+  return (
+    <>
+      <section class="peer-notice peer-done">
+        <span class="peer-notice-icon">
+          <PeerIcon name="check" size={36} width={3} />
+        </span>
+        <h2>{who}已經填好了</h2>
+        <p>{taipeiDateTime(saved.at)} 儲存</p>
+        <p class="app-sr" role="status">
+          {say}
+        </p>
+        {!open ? (
+          <p>已經截止，要改請找助教</p>
+        ) : draft ? (
+          <>
+            <p class="plc-ask">你上次改到一半，還沒有儲存</p>
+            <div class="plc-choices">
+              <button type="button" class="btn btn-solid btn-lg" onClick={onEdit}>
+                接著改
+              </button>
+            </div>
+          </>
+        ) : calm ? (
+          <div class="plc-choices">
+            {!saved.mine && <p>好，就用這一份</p>}
+            <button type="button" class="btn btn-lg btn-outline" onClick={onEdit}>
+              <PeerIcon name="pencil" size={20} />
+              修改
+            </button>
+          </div>
+        ) : (
+          <>
+            <p class="plc-ask">需要再修改嗎？</p>
+            <div class="plc-choices">
+              <button type="button" class="btn btn-solid btn-lg" onClick={() => setKept(saved.at)}>
+                不用，這樣就好
+              </button>
+              <button type="button" class="btn btn-lg btn-outline" onClick={onEdit}>
+                <PeerIcon name="pencil" size={20} />
+                我要修改
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+      <h2 class="peer-sub">{saved.mine ? '你填的內容' : `${saved.by}填的內容`}</h2>
+      <PlacementAnswers form={saved} />
+    </>
+  );
+}
+
+/** 填好的內容（唯讀） */
+export function PlacementAnswers({ form }: { form: PlacementForm }) {
+  return (
+    <dl class="plc-ans">
+      <div>
+        <dt>放在哪裡</dt>
+        <dd>
+          <PlaceList form={form} />
+        </dd>
+      </div>
+      <div>
+        <dt>自己帶的道具</dt>
+        <dd class="peer-ans-text">{form.own || '沒有'}</dd>
+      </div>
+      {form.note && (
+        <div>
+          <dt>補充</dt>
+          <dd class="peer-ans-text">{form.note}</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
+/** 一樣道具一行：「電視：離 LED 2.5 公尺…」的冒號前面是道具名稱 */
+export function PlaceList({ form }: { form: PlacementForm }) {
+  return (
+    <ul class="plc-lines">
+      {placeLines(form).map((line) => {
+        const m = form.code !== null ? /^([^：]{1,12})：(.+)$/.exec(line) : null;
+        return (
+          <li key={line}>
+            {m ? (
+              <>
+                <strong>{m[1]}</strong>
+                <span>{m[2]}</span>
+              </>
+            ) : (
+              <span>{line}</span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+// ---------- 填寫 ----------
+
+type Step = 'plan' | 'text' | 'clash';
+
+/** 填寫中：整個畫面都給它，不顯示分頁列。① 在圖上擺 ② 自己帶的道具、補充，儲存 */
+export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: PlacementCourse; place: PlacementApi; /** say：關掉以後要說的話 */ onDone: (say: string | null) => void }) {
+  // 打開時看到的那一份。之後組員存了新的，儲存時資料庫會擋下來，讓人選要留哪一份
+  const [opened] = useState(cur);
+  const [base, setBase] = useState(() => baseOf(cur));
+  const [form, setForm] = useState<PlacementForm>(() => readDraft(me, cur) ?? placementForm(cur.saved));
+  // 圖打不開，或看不出是第幾組：改用文字寫
+  const [noPlan, setNoPlan] = useState(cur.stage === null);
+  const [step, setStep] = useState<Step>(cur.stage === null ? 'text' : 'plan');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
+  // 圖打開時會先回報一次現在的擺位，那不算改過
+  const fresh = useRef(true);
+  const title = useRef<HTMLHeadingElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  const latest = useRef(form);
+
+  const { short, nick } = splitGroupLabel(cur.group);
+  const writing = form.code === null;
+
+  useLayoutEffect(() => {
+    page.current?.scrollTo(0, 0);
+    title.current?.focus({ preventScroll: true });
+  }, [step]);
+
+  function change(part: Partial<PlacementForm>, keep = true) {
+    const next = { ...latest.current, ...part };
+    latest.current = next;
+    setForm(next);
+    setError(null);
+    setMissing(false);
+    if (keep) writeDraft(me, opened, base, samePlacement(next, placementForm(opened.saved)) ? null : next);
+  }
+
+  async function save(on: number) {
+    if (busy) return;
+    if (writing && !form.place.trim()) {
+      setMissing(true);
+      setStep('text');
+      requestAnimationFrame(() => document.getElementById('plc-place')?.focus());
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      if ((await place.save(cur.course, form, on)) === 'conflict') setStep('clash');
+      else {
+        writeDraft(me, opened, base, null);
+        onDone('存好了，同組的人都看得到');
+        return;
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : '連不上，還沒有存到，請再試一次');
+    }
+    setBusy(false);
+  }
+
+  const theirs = cur.saved;
+  // 填的時候組員存了新的一份
+  const newer = step !== 'clash' && theirs && theirs.at > base && !theirs.mine ? theirs : null;
+  const steps = noPlan ? null : step === 'plan' ? '1／2' : '2／2';
+
+  return (
+    <main class="plc peer">
+      <header class="plc-head">
+        <button type="button" class="plc-close" onClick={() => onDone(null)} disabled={busy}>
+          <PeerIcon name="arrow" size={20} />
+          回上一頁
+        </button>
+        <p>
+          <strong>
+            {short} {nick}
+          </strong>
+        </p>
+      </header>
+      {newer && (
+        <p class="plc-news" role="status">
+          {newer.by}剛剛存了一份，你儲存的時候會再問要留哪一份
+        </p>
+      )}
+      {!noPlan && (
+        <div class={`plc-step${step === 'plan' ? '' : ' off'}`}>
+          <h1 ref={step === 'plan' ? title : undefined} tabIndex={-1}>
+            {steps && <span>{steps}</span>}
+            道具放在哪裡
+          </h1>
+          <PlacePlan
+            stage={cur.stage!}
+            code={form.code ?? ''}
+            title={`${short} ${nick}的道具擺位圖`}
+            onChange={(c) => {
+              const first = fresh.current;
+              fresh.current = false;
+              change({ code: c.code, lines: c.lines, place: '' }, !first);
+            }}
+            onFail={() => {
+              setNoPlan(true);
+              setStep('text');
+            }}
+          />
+          <footer class="plc-foot">
+            <p>{form.lines[0] ?? ''}</p>
+            <button type="button" class="btn btn-solid btn-lg" disabled={writing} onClick={() => setStep('text')}>
+              下一步
+              <PeerIcon name="arrow" size={20} />
+            </button>
+          </footer>
+        </div>
+      )}
+      {step === 'text' && (
+        <form
+          class="plc-step"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save(base);
+          }}
+        >
+          <div class="plc-page" ref={page}>
+            <h1 ref={title} tabIndex={-1}>
+              {steps && <span>{steps}</span>}
+              {steps ? '確認，補上自己帶的道具' : '道具放在哪裡'}
+            </h1>
+            {writing ? (
+              <Field id="plc-place" label="放在哪裡" hint="例如：電視在 LED 牆左前方、離牆 2 公尺，鏡頭架在電視上面" value={form.place} missing={missing} rows={4} onInput={(place) => change({ place })} />
+            ) : (
+              <section class="plc-check">
+                <h2>放在哪裡</h2>
+                <PlaceList form={form} />
+                {noPlan ? (
+                  <button type="button" class="btn btn-outline" onClick={() => change({ code: null, lines: [], place: placeLines(form).join('\n').slice(0, PLACEMENT_MAX) })}>
+                    改用文字寫
+                  </button>
+                ) : (
+                  <button type="button" class="btn btn-outline" onClick={() => setStep('plan')}>
+                    回圖上改
+                  </button>
+                )}
+              </section>
+            )}
+            {noPlan && cur.stage !== null && (
+              <p class="plc-small">
+                擺位圖打不開，{writing ? '用文字寫也可以' : '位置先保留原本的'}
+              </p>
+            )}
+            <Field id="plc-own" label="自己帶的道具" hint="你們自己準備、要放到台上的東西，寫名稱和數量。沒有就留空" value={form.own} rows={3} onInput={(own) => change({ own })} />
+            <Field id="plc-note" label="補充" hint="要請助教注意的事，例如需要插座、不能碰到水。沒有就留空" value={form.note} rows={2} onInput={(note) => change({ note })} />
+          </div>
+          <footer class="plc-foot">
+            <p role={error ? 'alert' : undefined} class={error ? 'plc-error' : undefined}>
+              {error ?? '儲存後同組的人都看得到，也都可以改'}
+            </p>
+            <button type="submit" class="btn btn-solid btn-lg" disabled={busy}>
+              {busy ? '儲存中…' : '儲存'}
+            </button>
+          </footer>
+        </form>
+      )}
+      {step === 'clash' && theirs && (
+        <div class="plc-step">
+          <div class="plc-page wide" ref={page}>
+            <h1 ref={title} tabIndex={-1}>
+              {theirs.mine ? '你在另一台裝置先存了一份' : `${theirs.by}在你填的時候先存了一份`}
+            </h1>
+            <p>你的還沒有存進去，選一份留下來</p>
+            <div class="plc-two">
+              <Version title={theirs.mine ? '已經存好的' : `${theirs.by}的`} at={theirs} form={theirs}>
+                <button
+                  type="button"
+                  class="btn btn-lg btn-outline"
+                  disabled={busy}
+                  onClick={() => {
+                    writeDraft(me, opened, base, null);
+                    onDone(theirs.mine ? '留下已經存好的那一份' : `留下${theirs.by}的那一份`);
+                  }}
+                >
+                  {theirs.mine ? '留下這一份' : `用${theirs.by}的`}
+                </button>
+              </Version>
+              <Version title="你現在填的" form={form}>
+                <button
+                  type="button"
+                  class="btn btn-lg btn-solid"
+                  disabled={busy}
+                  onClick={() => {
+                    setBase(theirs.at);
+                    void save(theirs.at);
+                  }}
+                >
+                  {busy ? '儲存中…' : '換成我的'}
+                </button>
+              </Version>
+            </div>
+            {error && (
+              <p class="plc-error" role="alert">
+                {error}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
+
+function Version({ title, at, form, children }: { title: string; at?: PlacementSaved; form: PlacementForm; children: ComponentChildren }) {
+  return (
+    <section class="plc-version">
+      <h2>{title}</h2>
+      {at && <p class="plc-small">{taipeiDateTime(at.at)} 儲存</p>}
+      <PlacementAnswers form={form} />
+      {children}
+    </section>
+  );
+}
+
+function Field({ id, label, hint, value, rows, missing, onInput }: { id: string; label: string; hint: string; value: string; rows: number; missing?: boolean; onInput: (text: string) => void }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  // 跟著內容長高，手機上不用在小框框裡捲
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + 4}px`;
+  }, [value]);
+  const left = PLACEMENT_MAX - value.length;
+  return (
+    <div class={`peer-q${missing ? ' peer-q-missing' : ''}`}>
+      <label class="peer-q-label" for={id}>
+        {label}
+        {missing && <span class="peer-q-tag">還沒寫</span>}
+      </label>
+      <p class="peer-q-note" id={`${id}-h`}>
+        {hint}
+      </p>
+      <textarea ref={ref} id={id} class="peer-text plc-text" rows={rows} maxLength={PLACEMENT_MAX} value={value} aria-describedby={`${id}-h ${id}-l`} aria-invalid={missing ? true : undefined} onInput={(e) => onInput((e.target as HTMLTextAreaElement).value)} />
+      <p class={`peer-left${left <= 0 ? ' peer-left-full' : ''}`} id={`${id}-l`}>
+        {left <= 0 ? `最多 ${PLACEMENT_MAX} 字，已經滿了` : left <= 50 ? `還可以寫 ${left} 字` : ''}
+      </p>
+    </div>
+  );
+}
+
+/** 「儲存好了」只唸一次，換頁就清掉 */
+export function useSay(): [string | null, (s: string | null) => void] {
+  const [say, setSay] = useState<string | null>(null);
+  useEffect(() => {
+    if (!say) return;
+    const t = setTimeout(() => setSay(null), 6000);
+    return () => clearTimeout(t);
+  }, [say]);
+  return [say, setSay];
+}

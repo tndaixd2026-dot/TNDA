@@ -114,8 +114,8 @@ describe('後台的 3D 預演頁', () => {
     await save('<html>後台，有簡報</html>');
     expect(await preview()).toEqual({ updatedAt: null, html: null });
     const a = await save('<html>模擬圖</html>', 'public');
-    expect(await preview()).toEqual({ updatedAt: a.updatedAt, html: '<html>模擬圖</html>' });
-    expect(await preview(a.updatedAt)).toEqual({ updatedAt: a.updatedAt, html: null });
+    expect(await preview()).toEqual({ updatedAt: a.updatedAt, html: '<html>模擬圖</html>', picks: {} });
+    expect(await preview(a.updatedAt)).toEqual({ updatedAt: a.updatedAt, html: null, picks: {} });
     await save(null, 'public');
     expect(await preview()).toEqual({ updatedAt: null, html: null });
     await save(null);
@@ -133,8 +133,8 @@ describe('後台的 3D 預演頁', () => {
 
     const a = await save('<html>電視</html>', 'tv');
     expect((await state()).event.tvPage).toBe(a.updatedAt);
-    expect(await tv()).toEqual({ updatedAt: a.updatedAt, html: '<html>電視</html>' });
-    expect(await tv(a.updatedAt)).toEqual({ updatedAt: a.updatedAt, html: null });
+    expect(await tv()).toEqual({ updatedAt: a.updatedAt, html: '<html>電視</html>', picks: {} });
+    expect(await tv(a.updatedAt)).toEqual({ updatedAt: a.updatedAt, html: null, picks: {} });
 
     expect((await call<Err>('lab_admin_tv', { pw: 'x', on_off: false })).error).toBe('unauthorized');
     await call('lab_admin_tv', { pw: PW, on_off: false });

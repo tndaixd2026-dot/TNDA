@@ -289,6 +289,10 @@ export interface EventInfo {
   orders: Record<CourseId, string[]>;
   peerOpenAt: number;
   peerCloseAt: number;
+  /** 道具擺位還在收 */
+  placementOpen: boolean;
+  /** 最後一次有人存道具擺位的時間；還沒有人存是 0 */
+  placementAt: number;
   /** 中場休息時電視要不要播 3D 場景（後台開關） */
   tvScene: boolean;
   /** 電視用的 3D 場景的更新時間；關掉或還沒放上去是 null */

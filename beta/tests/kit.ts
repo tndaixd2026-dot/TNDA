@@ -52,7 +52,7 @@ export function useInvestServer() {
 export async function reset(opts: { darkMs?: number; roster?: RosterEntry[] } = {}) {
   await db.pg.exec(`
     truncate lab.alloc, lab.lot, lab.presence, lab.history, lab.roster, lab.session, lab.admin_guard,
-      lab.judge, lab.score, lab.score_log, lab.peer_form, lab.peer_item, lab.peer_adjust, lab.material, lab.extra_grade restart identity;
+      lab.judge, lab.score, lab.score_log, lab.peer_form, lab.peer_item, lab.peer_adjust, lab.material, lab.extra_grade, lab.placement, lab.placement_log restart identity;
     delete from lab.account a;
     truncate lab.group_info;
     truncate lab.slide restart identity;
@@ -62,7 +62,7 @@ export async function reset(opts: { darkMs?: number; roster?: RosterEntry[] } = 
       closed_at = null, dark_history_id = null, closed_from = null, dark_left_ms = null, results = null, revealed = false,
       presenting = null, presenting_at = null, presented = '{}'::jsonb, angel = '[]'::jsonb, angel_revealed = false, angel_confirmed_at = null, present_order = '[]'::jsonb;
     -- 活動當天才跑測試也一樣：第一組上台固定在 10 天後（未開盤時先上來填互評不算到場）
-    update lab.event set wed_start = now() + interval '10 days', thu_start = now() + interval '10 days 2 hours', official_at = null, test_mode = false;
+    update lab.event set wed_start = now() + interval '10 days', thu_start = now() + interval '10 days 2 hours', official_at = null, test_mode = false, placement_open = true;
     update lab.config set active = 'wed', stage_mode = 'market', stage_step = 0, version = version + 1;
   `);
   await db.pg.query('update lab.config set dark_ms = $1 where id = 1', [opts.darkMs ?? 60_000]);

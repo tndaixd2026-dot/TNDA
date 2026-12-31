@@ -1,13 +1,9 @@
 // 現場模擬圖：登入頁點進來看 1/14 現場的 3D 和 2D 道具圖，不用登入（網址 #3d、#2d，可以直接傳給別人）。
 // 頁面存在資料庫（有學生和業師的名字，不能放進公開的 repo），打開時才讀，用沙盒 iframe 放。名字移到或點到頭上才出現。
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { rpc } from '../api.ts';
 import { PeerIcon } from '../ui/peer/icons.tsx';
+import { useSitePage } from '../ui/site-page.ts';
 
-interface PageData {
-  updatedAt: number | null;
-  html: string | null;
-}
 export type PreviewMode = '3d' | '2d';
 
 /** 預覽版的資料庫在瀏覽器裡，沒有這一頁 */
@@ -29,14 +25,9 @@ export function usePreview(): PreviewMode | null {
   return mode;
 }
 
-/** 看過一次就留著，3D 和 2D 是同一份 */
-let cached: PageData | null = null;
-
 export function Preview({ mode }: { mode: PreviewMode }) {
-  const [page, setPage] = useState<PageData | null>(cached);
-  const [error, setError] = useState<string | null>(null);
-  const [round, setRound] = useState(0);
-  const [url, setUrl] = useState<string | null>(null);
+  // 各組填好的擺位一起帶進去：3D 和 2D 都照他們填的擺
+  const { url, error, empty, retry } = useSitePage(true, (picks) => ({ PICKED: picks }));
   const title = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -47,30 +38,6 @@ export function Preview({ mode }: { mode: PreviewMode }) {
       document.title = before;
     };
   }, []);
-
-  useEffect(() => {
-    let stopped = false;
-    setError(null);
-    rpc<PageData>('lab_preview_page', { known: cached?.updatedAt ?? null }).then(
-      (r) => {
-        if (stopped) return;
-        if (r.updatedAt === null || r.html !== null) cached = r;
-        setPage(cached);
-      },
-      (err: unknown) => !stopped && !cached?.html && setError((err as Error).message),
-    );
-    return () => {
-      stopped = true;
-    };
-  }, [round]);
-
-  const html = page?.html ?? null;
-  useEffect(() => {
-    if (html === null) return setUrl(null);
-    const next = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
-    setUrl(next);
-    return () => URL.revokeObjectURL(next);
-  }, [html]);
 
   return (
     <main class="pv">
@@ -93,9 +60,9 @@ export function Preview({ mode }: { mode: PreviewMode }) {
         <iframe key={mode} class="pv-frame" src={mode === '2d' ? `${url}#props` : url} title={mode === '2d' ? '1/14 現場的 2D 道具圖' : '1/14 現場的 3D 模擬'} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" allow="fullscreen" />
       ) : (
         <div class="pv-note" role={error ? 'alert' : 'status'}>
-          <p>{error ?? (page ? '模擬圖還沒放上來' : '載入中…')}</p>
+          <p>{error ?? (empty ? '模擬圖還沒放上來' : '載入中…')}</p>
           {error && (
-            <button type="button" onClick={() => setRound(round + 1)}>
+            <button type="button" onClick={retry}>
               再試一次
             </button>
           )}

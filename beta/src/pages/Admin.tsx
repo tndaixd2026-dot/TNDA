@@ -1,4 +1,4 @@
-// 助教後台：事前準備 → 當天現場 → 業師評分 → 學生互評 → 結算輸出，最後是 3D 預演。
+// 助教後台：事前準備 → 當天現場 → 業師評分 → 學生互評 → 結算輸出，最後是各組道具擺位和 3D 預演。
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AdminMaterials } from '../../shared/score.ts';
 import { COURSE_IDS, type AdminOverview } from '../../shared/types.ts';
@@ -8,6 +8,7 @@ import { LiveTab, useWakeLock, type AdminCtx } from './AdminLive.tsx';
 import { Checklist, OfficialCard, OrderCard, ResetCard, RosterCard } from './AdminPrep.tsx';
 import { EventCard, ExportCard, MaterialsCard, TestBar } from './AdminExtra.tsx';
 import { PeersTab } from './AdminPeers.tsx';
+import { PlacementTab } from './AdminPlacement.tsx';
 import { RehearsalTab } from './AdminRehearsal.tsx';
 import { ResultsTab } from './AdminResults.tsx';
 import { JudgesCard, ScoresTab, useScoring } from './AdminScores.tsx';
@@ -139,14 +140,15 @@ function AdminLogin({ notice, focus, onOk }: { notice: string | null; focus: boo
   );
 }
 
-type Tab = 'prep' | 'live' | 'scores' | 'peers' | 'results' | 'rehearsal';
+type Tab = 'prep' | 'live' | 'scores' | 'peers' | 'results' | 'placement' | 'rehearsal';
 const TABS: { id: Tab; num: string; label: string }[] = [
   { id: 'prep', num: '①', label: '事前準備' },
   { id: 'live', num: '②', label: '當天現場' },
   { id: 'scores', num: '③', label: '業師評分' },
   { id: 'peers', num: '④', label: '學生互評' },
   { id: 'results', num: '⑤', label: '結算輸出' },
-  { id: 'rehearsal', num: '⑥', label: '3D 預演' },
+  { id: 'placement', num: '⑥', label: '道具擺位' },
+  { id: 'rehearsal', num: '⑦', label: '3D 預演' },
 ];
 const TAB_KEY = 'lab.admin.tab';
 
@@ -327,6 +329,7 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
         )}
         {tab === 'scores' && <ScoresTab ctx={ctx} />}
         {tab === 'peers' && <PeersTab ctx={ctx} />}
+        {tab === 'placement' && <PlacementTab ctx={ctx} />}
         {tab === 'rehearsal' && <RehearsalTab ctx={ctx} />}
         {tab === 'results' && (
           <>
