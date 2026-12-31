@@ -12,6 +12,7 @@ import '../styles/peer.css';
 import '../styles/mentor.css';
 import '../styles/admin-scores.css';
 import '../styles/admin-extra.css';
+import '../styles/console.css';
 import './demo.css';
 import { storageGet } from '../api.ts';
 import { useToast } from '../ui/common.tsx';
@@ -20,7 +21,7 @@ import { boot, capability, restartDownloads, type Progress, type SyncStatus } fr
 import { SCENE_NAME } from './constants.ts';
 
 const PAGES: Page[] = ['home', 'admin', 'screen'];
-const TITLES: Record<Page, string> = { home: '這個殼以！', admin: '助教後台｜這個殼以！', screen: '大螢幕｜這個殼以！' };
+const TITLES: Record<Page, string> = { home: '這個殼以！', admin: '助教後台｜這個殼以！', screen: '場控台｜這個殼以！' };
 const mb = (n: number) => (n / 1_000_000).toFixed(1);
 /** 下載這麼久沒有進度，就讓人可以自己按「再試一次」 */
 const STUCK_MS = 6000;

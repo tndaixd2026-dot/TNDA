@@ -121,6 +121,13 @@
   font-size: 16px;
   font-weight: 700;
 }
+.login-error a {
+  display: block;
+  padding: 8px 0 2px;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
 .login-go {
   display: flex;
   align-items: center;
@@ -213,12 +220,12 @@
   font-weight: 700;
 }
 
-/* 投資怎麼玩、助教入口 */
+/* 投資怎麼玩 */
 .login-foot {
   border-top: 3px solid var(--tnda-black);
+  border-bottom: 3px solid var(--tnda-black);
 }
-.login-how summary,
-.login-admin {
+.login-how summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -238,12 +245,7 @@
 .login-how[open] summary .peer-icon {
   transform: rotate(180deg);
 }
-.login-admin {
-  border-top: 2px solid var(--tnda-black);
-  border-bottom: 3px solid var(--tnda-black);
-}
-.login-how summary:hover,
-.login-admin:hover {
+.login-how summary:hover {
   text-decoration: underline;
   text-underline-offset: 4px;
 }

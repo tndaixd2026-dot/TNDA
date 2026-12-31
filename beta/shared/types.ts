@@ -213,9 +213,9 @@ export type Stage =
   | { mode: 'awards'; step: number; total: number; scene: AwardScene }
   | { mode: 'summary'; step: number; total: number; scene: SlideScene };
 
-/** teacher：學校老師、教授；staff：現場助理；guest：來賓（用投資名人的暱稱）。這三種只能投資 */
-export type Role = 'student' | 'mentor' | 'teacher' | 'staff' | 'guest';
-export const ROLE_LABEL: Record<Role, string> = { student: '學生', mentor: '業師', teacher: '老師', staff: '助理', guest: '來賓' };
+/** teacher：學校老師、教授；staff：現場助理；guest：來賓（用投資名人的暱稱）。這三種只能投資。admin：登入後進助教後台，不能投資和評分 */
+export type Role = 'student' | 'mentor' | 'teacher' | 'staff' | 'guest' | 'admin';
+export const ROLE_LABEL: Record<Role, string> = { student: '學生', mentor: '業師', teacher: '老師', staff: '助理', guest: '來賓', admin: '後台' };
 
 export interface MyCourse {
   course: CourseId;

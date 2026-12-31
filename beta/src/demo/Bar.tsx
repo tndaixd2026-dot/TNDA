@@ -175,8 +175,8 @@ export function Bar({
     },
     {
       id: 'screen',
-      label: '大螢幕',
-      note: '投影用，手機請橫拿',
+      label: '場控台',
+      note: 'LED 牆和電視要放什麼',
       run: () => {
         setOpen(false);
         go('screen');

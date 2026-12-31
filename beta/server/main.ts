@@ -20,6 +20,9 @@ if (!adminPassword) {
   console.warn('⚠️ 未設定 ADMIN_PASSWORD，開發模式使用預設密碼「admin」');
 }
 
+// 後台帳號（在登入頁登入就進後台）：ADMIN_NAME 和 ADMIN_PIN 都有設才建立
+const adminAccount: [string, string] | undefined = env.ADMIN_NAME && env.ADMIN_PIN ? [env.ADMIN_NAME, env.ADMIN_PIN] : undefined;
+
 const port = Number(env.PORT ?? 8787);
 const host = env.HOST ?? '0.0.0.0';
 const dataDir = resolve(env.DATA_DIR ?? join(root, 'data'));
@@ -44,6 +47,7 @@ if (env.DATABASE_URL) {
   db = await openPg({
     url: env.DATABASE_URL,
     adminPassword,
+    adminAccount,
     darkMs,
     scene,
     poolSize: env.PG_POOL ? Number(env.PG_POOL) : undefined,
@@ -51,7 +55,7 @@ if (env.DATABASE_URL) {
   });
   place = `Postgres ${new URL(env.DATABASE_URL).host}`;
 } else {
-  db = await openDb({ dataDir: join(dataDir, 'pgdata'), adminPassword, darkMs, scene });
+  db = await openDb({ dataDir: join(dataDir, 'pgdata'), adminPassword, adminAccount, darkMs, scene });
 }
 const server = createApp(db, { staticDir: resolve(env.STATIC_DIR ?? join(root, 'dist')) });
 
@@ -63,7 +67,7 @@ server.listen(port, host, () => {
       if (ni.family === 'IPv4' && !ni.internal) urls.push(`http://${ni.address}:${port}`);
     }
   }
-  for (const u of urls) console.log(`  學生端 ${u}/    大螢幕 ${u}/screen/    管理員 ${u}/admin/`);
+  for (const u of urls) console.log(`  學生端 ${u}/    場控台 ${u}/screen/    管理員 ${u}/admin/`);
 });
 
 let stopping = false;

@@ -82,7 +82,7 @@ create index if not exists history_course_id on lab.history (course, id);
 create table if not exists lab.account (
   name_key text primary key,
   name text not null,
-  role text not null default 'student' check (role in ('student', 'mentor', 'teacher', 'staff', 'guest')),
+  role text not null default 'student' check (role in ('student', 'mentor', 'teacher', 'staff', 'guest', 'admin')),
   salt text,
   pw_hash text,
   -- 連續輸錯的次數：每 5 次鎖一次，越錯越久（見 lab_login）
@@ -92,11 +92,12 @@ create table if not exists lab.account (
 -- 最後一次登入成功（後台的「登入過」；重設密碼就歸零）
 alter table lab.account add column if not exists login_at timestamptz;
 -- 名牌背面印的密碼（隨機 4 碼數字）：後台要能查、能印，所以業師、老師、助理、來賓存一份原文。
--- 學生的密碼是生日，只存雜湊，這裡永遠是空的
+-- 學生的密碼是生日、後台帳號的密碼能進後台：只存雜湊，這裡永遠是空的
 alter table lab.account add column if not exists pin text;
--- 舊資料庫只有三種身分
+-- admin＝助教後台的帳號：在同一個登入頁登入，進後台；不能投資、評分，也不印名牌。只能用 lab.set_admin_account 建立（見下面）。
+-- 舊資料庫的身分比較少
 alter table lab.account drop constraint if exists account_role_check;
-alter table lab.account add constraint account_role_check check (role in ('student', 'mentor', 'teacher', 'staff', 'guest'));
+alter table lab.account add constraint account_role_check check (role in ('student', 'mentor', 'teacher', 'staff', 'guest', 'admin'));
 -- 後台裡的整頁內容（現在只有「3D 預演」）：裡面有學生姓名和各組簡報，不能放進公開的 Git，所以存在這裡，只有後台密碼看得到
 create table if not exists lab.site_page (
   id text primary key check (id in ('rehearsal', 'tv')),
@@ -328,6 +329,9 @@ language sql stable set search_path = '' as $$
   select exists (select 1 from lab.admin_guard ag where ag.ip = lab.client_ip() and ag.locked_until > now())
 $$;
 
+-- pw 可以是備用密碼，也可以是後台帳號登入後拿到的憑證（lab_login，64 個十六進位字）。
+-- 憑證和 12 個字以上的備用密碼猜不到，所以不受「同一個 IP 錯太多次」的限制：現場大家共用一個 IP，別人亂猜時，助教不會被擋在外面。
+-- 比較短的備用密碼照鎖
 create or replace function lab.check_admin(pw text) returns boolean
 language plpgsql volatile set search_path = '' as $$
 declare
@@ -335,12 +339,14 @@ declare
   v_fails int;
   v_ok boolean;
 begin
-  select ag.fails into v_fails from lab.admin_guard ag where ag.ip = v_ip;
-  if lab.admin_locked() then return false; end if;
   select cfg.admin_hash is not null
          and cfg.admin_hash = encode(sha256(convert_to(lab.norm_name(pw), 'UTF8')), 'hex')
     into v_ok from lab.config cfg where cfg.id = 1;
   v_ok := coalesce(v_ok, false);
+  if pw ~ '^[0-9a-f]{64}$' then return v_ok or lab.role_of(lab.session_key(pw)) = 'admin'; end if;
+  if v_ok and length(lab.norm_name(pw)) >= 12 then return true; end if;
+  select ag.fails into v_fails from lab.admin_guard ag where ag.ip = v_ip;
+  if lab.admin_locked() then return false; end if;
   if v_ok then
     if v_fails is not null then delete from lab.admin_guard ag where ag.ip = v_ip; end if;
   else
@@ -368,6 +374,24 @@ language sql volatile set search_path = '' as $$
    where id = 1
 $$;
 
+-- 後台帳號：名字＋密碼在登入頁登入就進後台。只能從 SQL Editor／管理工具執行：後台裡不能新增、改成或刪除這種帳號。
+-- 名字已經是學生或其他身分的人就不建，免得把他的投資、評分變成後台帳號的
+create or replace function lab.set_admin_account(p_name text, pw text) returns void
+language plpgsql volatile set search_path = '' as $$
+declare
+  v_key text := lab.name_key(p_name);
+begin
+  if v_key = '' or length(coalesce(lab.norm_name(pw), '')) < 4 then raise exception '名字是空的，或密碼不到 4 個字'; end if;
+  if exists (select 1 from lab.roster r where r.name_key = v_key)
+     or exists (select 1 from lab.account a where a.name_key = v_key and a.role <> 'admin') then
+    raise exception '這個名字已經有其他身分的帳號';
+  end if;
+  insert into lab.account (name_key, name, role) values (v_key, lab.norm_name(p_name), 'admin')
+  on conflict (name_key) do update set name = excluded.name;
+  perform lab.set_password(v_key, pw);
+end
+$$;
+
 -- 帳號密碼：每個帳號自己的 salt；密碼前後空白、全形半形、英文大小寫不影響
 create or replace function lab.pw_hash(salt text, pw text) returns text
 language sql immutable set search_path = '' as $$
@@ -381,7 +405,7 @@ declare
 begin
   update lab.account
      set salt = v_salt, pw_hash = lab.pw_hash(v_salt, pw), fails = 0, locked_until = null, login_at = null,
-         pin = case when role <> 'student' then lab.norm_name(pw) end
+         pin = case when role not in ('student', 'admin') then lab.norm_name(pw) end
    where name_key = k;
   delete from lab.session s where s.name_key = k;
 end
@@ -389,7 +413,7 @@ $$;
 
 create or replace function lab.role_label(r text) returns text
 language sql immutable set search_path = '' as $$
-  select case r when 'student' then '學生' when 'mentor' then '業師' when 'teacher' then '老師' when 'staff' then '助理' else '來賓' end
+  select case r when 'student' then '學生' when 'mentor' then '業師' when 'teacher' then '老師' when 'staff' then '助理' when 'admin' then '後台' else '來賓' end
 $$;
 
 -- 名單上的學生都要有帳號（還沒設密碼的不能登入）
@@ -418,13 +442,14 @@ language sql immutable set search_path = '' as $$
   select encode(sha256(convert_to(p_token, 'UTF8')), 'hex')
 $$;
 
--- 憑證是誰的；登入 60 天後失效
+-- 憑證是誰的；登入 60 天後失效，後台帳號 12 小時（一個活動日）
 create or replace function lab.session_key(p_token text) returns text
 language plpgsql stable set search_path = '' as $$
 begin
   if length(coalesce(p_token, '')) not between 32 and 100 then return null; end if;
-  return (select s.name_key from lab.session s
-          where s.token_hash = lab.token_hash(p_token) and s.created_at > now() - interval '60 days');
+  return (select s.name_key from lab.session s left join lab.account a on a.name_key = s.name_key
+          where s.token_hash = lab.token_hash(p_token)
+            and s.created_at > now() - case when a.role = 'admin' then interval '12 hours' else interval '60 days' end);
 end
 $$;
 
@@ -1122,7 +1147,7 @@ language sql stable set search_path = '' as $$
     'accounts', (select coalesce(jsonb_agg(jsonb_build_object('name', a.name, 'role', a.role,
                    'hasPassword', a.pw_hash is not null, 'locked', a.locked_until is not null and a.locked_until > now(),
                    'pin', a.pin, 'fails', a.fails, 'loggedIn', a.login_at is not null)
-                   order by array_position(array['student', 'mentor', 'teacher', 'staff', 'guest'], a.role), a.name collate "C"), '[]'::jsonb)
+                   order by array_position(array['admin', 'student', 'mentor', 'teacher', 'staff', 'guest'], a.role), a.name collate "C"), '[]'::jsonb)
                  from lab.account a
                  where a.role <> 'student' or exists (select 1 from lab.roster r where r.name_key = a.name_key))
   )
@@ -1194,18 +1219,27 @@ begin
     return lab.err('no_password', '尚未設定密碼，請洽助教');
   end if;
   if acc.locked_until is not null and acc.locked_until > now() then
-    return lab.err('locked', format('錯太多次，%s 分鐘後再試，急的話請助教解鎖', ceil(extract(epoch from acc.locked_until - now()) / 60)));
+    -- 後台帳號：登入頁會多一個連結到備用密碼（Login.tsx）
+    return case when acc.role = 'admin'
+      then lab.err('admin_locked', format('錯太多次，%s 分鐘後再試，急的話用備用密碼', ceil(extract(epoch from acc.locked_until - now()) / 60)))
+      else lab.err('locked', format('錯太多次，%s 分鐘後再試，急的話請助教解鎖', ceil(extract(epoch from acc.locked_until - now()) / 60))) end;
   end if;
   if lab.pw_hash(acc.salt, coalesce(v_pw, '')) <> acc.pw_hash then
-    -- 密碼只有 4 碼：一直猜錯就越鎖越久（第 5 次 1 分鐘、第 10 次 5 分鐘、之後每 5 次 30 分鐘），登入成功才歸零
+    -- 密碼只有 4 碼：一直猜錯就越鎖越久（第 5 次 1 分鐘、第 10 次 5 分鐘、之後每 5 次 30 分鐘），登入成功才歸零。
+    -- 後台帳號嚴很多（第 3 次 5 分鐘、第 6 次 30 分鐘、之後每 3 次 12 小時）：一天最多猜 6 次左右。
+    -- 被別人亂猜到鎖住時，已經登入的不受影響，也還能用備用密碼進後台解鎖
     update lab.account a
        set fails = a.fails + 1,
-           locked_until = case when (a.fails + 1) % 5 = 0
-             then now() + case when a.fails + 1 >= 15 then interval '30 minutes' when a.fails + 1 >= 10 then interval '5 minutes' else interval '1 minute' end end
+           locked_until = now() + case
+             when a.role = 'admin' then
+               case when (a.fails + 1) % 3 = 0 then
+                 case when a.fails + 1 >= 9 then interval '12 hours' when a.fails + 1 >= 6 then interval '30 minutes' else interval '5 minutes' end end
+             when (a.fails + 1) % 5 = 0 then
+               case when a.fails + 1 >= 15 then interval '30 minutes' when a.fails + 1 >= 10 then interval '5 minutes' else interval '1 minute' end end
      where a.name_key = v_key;
     return lab.err('bad_password',
-      case when acc.role = 'student' then '密碼不對，請輸入生日四碼，例如 0403'
-           else '密碼不對，請輸入名牌背面的 4 碼數字' end);
+      case when acc.role = 'student' then '密碼不對，請輸入生日四碼，例如 0926'
+           else '密碼不對，請再輸入一次 4 碼數字' end);
   end if;
   update lab.account set fails = 0, locked_until = null, login_at = now() where name_key = v_key;
   delete from lab.session s where s.name_key = v_key and s.created_at <= now() - interval '60 days';
@@ -1259,6 +1293,7 @@ begin
     return lab.err('bad_course', '場次錯誤');
   end if;
   v_role := lab.role_of(v_key);
+  if v_role = 'admin' then return lab.err('forbidden', '後台帳號不能投資'); end if;
   if v_role = 'student' then
     if not exists (select 1 from lab.roster r where r.name_key = v_key) then
       return lab.err('not_in_roster', '查無此姓名');
@@ -1606,6 +1641,8 @@ begin
       continue;
     end if;
     v_seen := v_seen || jsonb_build_object(v_course || ':' || v_key, true);
+    -- 不然匯入後後台帳號會變成學生（見 ensure_student_accounts），助教就登不進後台
+    if lab.role_of(v_key) = 'admin' then v_errors := v_errors || format('第 %s 筆：「%s」是後台帳號的名字，不能放進學生名單', i, v_name); continue; end if;
     -- 只改大小寫、空白：本來就是同一個人
     if v_was is not null and v_was <> v_key then
       if not exists (select 1 from lab.roster r where r.name_key = v_was) then
@@ -1964,7 +2001,10 @@ begin
     v_role := coalesce(e ->> 'role', 'student');
     v_pw := nullif(lab.norm_name(e ->> 'password'), '');
     if v_name = '' or length(v_name) > 40 then v_errors := v_errors || format('第 %s 筆：姓名是空的或太長', i); continue; end if;
-    if v_role not in ('student', 'mentor', 'teacher', 'staff', 'guest') then v_errors := v_errors || format('第 %s 筆：身分錯誤', i); continue; end if;
+    -- 後台帳號只能解鎖，不能在這裡建立
+    if v_role not in ('student', 'mentor', 'teacher', 'staff', 'guest') and not (v_role = 'admin' and coalesce(e ->> 'unlock', '') = 'true') then
+      v_errors := v_errors || format('第 %s 筆：身分錯誤', i); continue;
+    end if;
     if v_key = any (v_seen) then v_errors := v_errors || format('第 %s 筆：「%s」重複了', i, v_name); continue; end if;
     v_seen := v_seen || v_key;
     if v_pw is not null and length(v_pw) > 40 then v_errors := v_errors || format('第 %s 筆：密碼太長', i); continue; end if;
@@ -1974,6 +2014,9 @@ begin
       if v_apply then update lab.account a set fails = 0, locked_until = null where a.name_key = v_key; end if;
       v_updated := v_updated + 1;
       continue;
+    end if;
+    if found and acc.role = 'admin' then
+      v_errors := v_errors || format('第 %s 筆：「%s」是後台帳號，不能在這裡改', i, v_name); continue;
     end if;
     if v_role = 'student' then
       if not exists (select 1 from lab.roster r where r.name_key = v_key) then
@@ -2041,6 +2084,7 @@ begin
   if not exists (select 1 from lab.account a where a.name_key = v_key and a.role <> 'student') then
     return lab.err('not_found', '找不到這個帳號，或是學生（學生跟著名單）');
   end if;
+  if lab.role_of(v_key) = 'admin' then return lab.err('is_admin', '後台帳號不能在這裡刪除'); end if;
   if exists (select 1 from lab.score sc where sc.name_key = v_key and num_nonnulls(sc.creative, sc.visual, sc.experience) > 0) then
     return lab.err('has_scores', '這位業師已經評過分，不能刪除；不採計請取消勾選參與評審');
   end if;

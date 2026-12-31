@@ -1,7 +1,7 @@
 // 登入：同一個網址，登入後依身分進到不同畫面（Home.tsx）。
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { LoginResult, PublicState } from '../../shared/types.ts';
-import { rpc } from '../api.ts';
+import { adminGet, adminSet, ApiError, rpc } from '../api.ts';
 import { Logo, pad2 } from '../ui/common.tsx';
 import { Intro, shouldPlayIntro } from '../ui/Intro.tsx';
 import { PayoutTable } from '../ui/Payout.tsx';
@@ -19,12 +19,29 @@ const TEST_ACCOUNTS: readonly { name: string; password: string; who: string }[] 
 ];
 
 const PASSWORD_HINTS = [
-  { who: '學生', hint: '生日四碼，例如 0403' },
+  { who: '學生', hint: '生日四碼，例如 0926' },
   { who: '業師、老師、助理', hint: '名牌背面的 4 碼' },
   { who: '來賓', hint: '用名牌上的名字和背面 4 碼' },
 ];
 
 const RULES = ['每場 100 萬，只能投別組', '沒有上限，可以 all in', '沒投完的錢，從自己組扣', '最後 5 分鐘暗盤，金額隱藏'];
+
+/** 後台帳號：憑證只留在這個分頁，然後到助教後台 */
+function enterAdmin(token: string) {
+  adminSet(token);
+  if (adminGet() !== token) {
+    rpc('lab_logout', { token }).catch(() => undefined);
+    throw new Error('這個瀏覽器不能記住登入，請換一個瀏覽器');
+  }
+  // 取代這一頁：不然登出後按「上一頁」，會回到還填著名字和密碼的登入頁
+  if (import.meta.env.MODE !== 'demo') return location.replace('./admin/');
+  // 示範版的沙盒不能換頁，用連結的方式才接得到（見 demo/shims.ts）
+  const link = document.createElement('a');
+  link.href = './admin/';
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
 
 /** 有滑鼠的裝置才自動把游標放進姓名；手機會跳出鍵盤擋住畫面 */
 function finePointer(): boolean {
@@ -60,6 +77,8 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
   /** 登入中的帳號：表單是 'form'，測試帳號是名字 */
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(notice);
+  /** 後台帳號被鎖住：給一個連結到備用密碼 */
+  const [backup, setBackup] = useState(false);
   const [testError, setTestError] = useState<string | null>(null);
   const [intro, setIntro] = useState(() => !notice && shouldPlayIntro());
   const pwRef = useRef<HTMLInputElement>(null);
@@ -83,11 +102,14 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
     setBusy(who);
     setError(null);
     setTestError(null);
+    setBackup(false);
     try {
       const res = await rpc<LoginResult>('lab_login', { name, password: pw });
-      onLogin(res.token);
+      if (res.me.role === 'admin') enterAdmin(res.token);
+      else onLogin(res.token);
     } catch (err) {
       fail((err as Error).message);
+      setBackup(err instanceof ApiError && err.code === 'admin_locked');
       setBusy(null);
     }
   }
@@ -180,6 +202,7 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
             {error && (
               <p class="login-error" role="alert" ref={errRef}>
                 {error}
+                {backup && <a href="./admin/#backup">用備用密碼進後台</a>}
               </p>
             )}
             <dl class="login-hints" id="login-hints">
@@ -218,10 +241,6 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
               </ol>
               <PayoutTable />
             </details>
-            <a class="login-admin" href="./admin/">
-              助教入口
-              <PeerIcon name="arrow" size={20} />
-            </a>
           </div>
         </div>
       </main>

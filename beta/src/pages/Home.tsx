@@ -1,5 +1,5 @@
 // 同一個網址的入口：登入 → 依身分分流。
-//   學生：投資＋互評　業師：評分＋投資　老師、助理、來賓：投資　助教：登入頁的「助教入口」→ admin/
+//   學生：投資＋互評　業師：評分＋投資　老師、助理、來賓：投資　後台帳號：admin/（Login.tsx）
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { COURSE_IDS, ROLE_LABEL, courseLabel, type MeState, type PublicState } from '../../shared/types.ts';
@@ -22,8 +22,11 @@ async function endSession(token: string) {
   await rpc('lab_logout', { token });
 }
 
+/** 從助教後台過來（?login）：就算這個瀏覽器有人登入著，也先給登入頁；原本的登入留著，重新打開還在 */
+const askLogin = () => new URLSearchParams(location.search).has('login');
+
 export function Home() {
-  const [token, setToken] = useState<string | null>(() => storageGet(TOKEN_KEY));
+  const [token, setToken] = useState<string | null>(() => (askLogin() ? null : storageGet(TOKEN_KEY)));
   const [notice, setNotice] = useState<string | null>(null);
   if (!token) {
     return (
@@ -32,6 +35,7 @@ export function Home() {
         onLogin={(t) => {
           storageSet(TOKEN_KEY, t);
           tabSet(null);
+          if (askLogin()) history.replaceState(null, '', location.pathname);
           setNotice(null);
           setToken(t);
         }}

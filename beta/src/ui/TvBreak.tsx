@@ -72,28 +72,38 @@ export function TvBreak({ html, info, connected, ready, onReady }: { html: strin
 
   // 每秒把倒數傳進場景，場內的 LED 牆才會跟著走
   const { line, leftMs, first } = info;
-  const second = leftMs === null ? null : Math.ceil(leftMs / 1000);
+  const second = wholeSecond(leftMs);
   useEffect(() => {
     frame.current?.contentWindow?.postMessage({ type: 'break', left: second === null ? null : second * 1000, line, first }, '*');
   }, [second, line, first, ready]);
 
   return (
-    <div class={`tvb${ready ? ' on' : ''}`} aria-hidden={ready ? undefined : true}>
+    <main class={`tvb${ready ? ' on' : ''}`} aria-hidden={ready ? undefined : true}>
       {url && <iframe ref={frame} class="tvb-scene" src={`${url}#tv`} title="現場的 3D 場景" sandbox="allow-scripts" tabIndex={-1} />}
-      <main class="tvb-bar">
-        <Logo tone="white" size={56} />
-        <div class="tvb-text">
-          <h1>中場休息</h1>
-          <p>{line}</p>
+      <BreakBar info={info} connected={connected} />
+    </main>
+  );
+}
+
+const wholeSecond = (leftMs: number | null) => (leftMs === null ? null : Math.ceil(leftMs / 1000));
+
+/** 中場休息的倒數：電視放在 3D 場景下面，LED 牆放在主視覺下面 */
+export function BreakBar({ info, connected }: { info: BreakInfo; connected: boolean }) {
+  const second = wholeSecond(info.leftMs);
+  return (
+    <div class="tvb-bar">
+      <Logo tone="white" size={56} />
+      <div class="tvb-text">
+        <h1>中場休息</h1>
+        {info.line && <p>{info.line}</p>}
+      </div>
+      {!connected && <span class="screen-offline">重新連線中…</span>}
+      {second !== null && (
+        <div class="tvb-left" role="timer" aria-live="off">
+          <span class="tvb-label">還有</span>
+          <span class="tvb-time">{longCountdown(second * 1000)}</span>
         </div>
-        {!connected && <span class="screen-offline">重新連線中…</span>}
-        {second !== null && (
-          <div class="tvb-left" role="timer" aria-live="off">
-            <span class="tvb-label">還有</span>
-            <span class="tvb-time">{longCountdown(second * 1000)}</span>
-          </div>
-        )}
-      </main>
+      )}
     </div>
   );
 }

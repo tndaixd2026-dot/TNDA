@@ -218,6 +218,24 @@
   font-weight: 900;
   line-height: 1.3;
 }
+.login-card-text {
+  margin: 0 0 16px;
+  font-size: 17px;
+}
+.login-card a.btn {
+  text-decoration: none;
+}
+.login-backup {
+  margin-top: 20px;
+  border-top: var(--border-thin) solid var(--ink-200);
+}
+.login-backup summary {
+  min-height: 44px;
+  padding: 12px 0;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
 .login-card .field-label {
   font-size: 15px;
   letter-spacing: 0.02em;

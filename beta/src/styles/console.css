@@ -1,0 +1,278 @@
+/* 場控台、LED 牆和電視的視窗 */
+
+/* ---------- 視窗：主視覺、黑畫面、全螢幕按鈕 ---------- */
+.kv,
+.screen-off {
+  position: fixed;
+  inset: 0;
+  background: var(--tnda-black);
+}
+.kv {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  /* 主視覺的底色：比例不是 2:1 的螢幕，上下留白也看不出邊界 */
+  background: #120b13;
+  color: var(--tnda-white);
+}
+.kv-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.screen-full {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 30;
+  min-height: 56px;
+  padding: 12px 28px;
+  transform: translateX(-50%);
+  border: var(--border-bold) solid var(--tnda-black);
+  background: var(--tnda-orange);
+  color: var(--tnda-black);
+  font-family: var(--font-cjk);
+  font-size: clamp(20px, 1.5vw, 44px);
+  font-weight: 700;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-base) var(--ease-standard);
+}
+.screen-full.on,
+.screen-full:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.screen-full:focus-visible {
+  outline: 4px solid var(--tnda-white);
+  outline-offset: 2px;
+}
+html.no-cursor,
+html.no-cursor * {
+  cursor: none;
+}
+
+/* ---------- 場控台 ---------- */
+.console {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+  font-family: var(--font-cjk);
+}
+.console-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 16px max(24px, var(--gutter-r)) 16px max(24px, var(--gutter-l));
+  border-bottom: var(--border-thin) solid var(--ink-700);
+}
+.console-head h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 900;
+}
+.console-phase {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 0 auto;
+  font-weight: 700;
+}
+.console .conn {
+  color: var(--ink-200);
+}
+.console-clock {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.console-main {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 24px;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px;
+}
+.console-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+  background: var(--ink-800);
+  border: var(--border-thin) solid var(--ink-700);
+}
+.console-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.console-title h2 {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 900;
+  line-height: 1.2;
+}
+.console-open {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink-300);
+}
+.console-open::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border: 2px solid currentcolor;
+  border-radius: 50%;
+}
+.console-open.on {
+  color: #5fd38d;
+}
+.console-open.on::before {
+  background: currentcolor;
+}
+.console-now {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0;
+  font-size: 18px;
+}
+.console-now span {
+  color: var(--ink-300);
+}
+.console-now strong {
+  font-size: 40px;
+  font-weight: 900;
+  line-height: 1.2;
+  color: var(--orange-400);
+}
+.console-pick {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.console-pick legend {
+  min-height: 1.5em;
+  margin-bottom: 8px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.console-pick label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  padding: 8px 12px;
+  border: var(--border-thin) solid var(--ink-500);
+  font-size: 18px;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+}
+.console-pick label:first-of-type {
+  grid-column: 1 / -1;
+}
+.console-pick label:hover {
+  border-color: var(--tnda-white);
+}
+.console-pick label.on {
+  border-color: var(--tnda-white);
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+}
+.console-pick label:focus-within {
+  outline: 3px solid var(--tnda-orange);
+  outline-offset: 2px;
+}
+.console-pick label:has(input:not(:focus-visible)) {
+  outline: 0;
+}
+.console-pick input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.console-go {
+  min-height: 60px;
+  padding: 12px 24px;
+  border: var(--border-thin) solid var(--tnda-orange);
+  background: var(--tnda-orange);
+  color: var(--tnda-black);
+  font-family: inherit;
+  font-size: 20px;
+  font-weight: 900;
+  cursor: pointer;
+}
+.console-go.quiet {
+  background: transparent;
+  color: var(--tnda-white);
+  border-color: var(--ink-500);
+}
+.console-go:hover {
+  border-color: var(--tnda-white);
+}
+.console-go:focus-visible,
+.console-foot a:focus-visible {
+  outline: 3px solid var(--tnda-white);
+  outline-offset: 2px;
+}
+.console-foot {
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 24px 24px;
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--ink-200);
+}
+.console-foot p {
+  margin: 0 0 4px;
+}
+.console-foot a {
+  display: inline-block;
+  padding: 4px 2px;
+  color: var(--tnda-white);
+  font-weight: 700;
+}
+@media (max-width: 820px) {
+  .console-main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 16px;
+  }
+  .console-card {
+    padding: 16px;
+  }
+  .console-phase {
+    order: 5;
+    width: 100%;
+    margin: 0;
+  }
+  .console-clock {
+    margin-left: auto;
+  }
+  .console-foot {
+    padding: 0 16px 24px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .screen-full {
+    transition: none;
+  }
+}

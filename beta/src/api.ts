@@ -36,6 +36,9 @@ const TIMEOUT_MS = 10_000;
 const POLL_TIMEOUT_MS = 5_000;
 const SLOW_TIMEOUT_MS = 60_000;
 
+/** 後台功能說「密碼不對」時的通知，detail 是送出去的那個憑證或密碼 */
+export const ADMIN_DENIED = 'lab-admin-denied';
+
 export async function rpc<T>(fn: string, args: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
   // 手機網路卡住時，瀏覽器可能一分鐘以上才放棄；自己設逾時，讓畫面顯示「連線失敗」並繼續下一次查詢
   const ctrl = typeof AbortController === 'undefined' ? null : new AbortController();
@@ -68,6 +71,8 @@ export async function rpc<T>(fn: string, args: Record<string, unknown> = {}, tim
     throw new ApiError(res.status, 'server', typeof data?.message === 'string' ? data.message : `伺服器錯誤（${res.status}）`);
   }
   if (data && typeof data === 'object' && typeof data.error === 'string' && typeof data.message === 'string') {
+    // 後台的憑證過期：不管是哪一張卡片送的，都由 Admin.tsx 統一回到登入
+    if (data.error === 'unauthorized' && typeof args.pw === 'string') window.dispatchEvent(new CustomEvent(ADMIN_DENIED, { detail: args.pw }));
     throw new ApiError(400, data.error, data.message);
   }
   return data as T;
@@ -277,5 +282,26 @@ export function storageSet(key: string, value: string | null) {
     else localStorage.setItem(key, value);
   } catch {
     // 私密瀏覽等情況無法存，忽略
+  }
+}
+
+/**
+ * 進後台用的憑證（後台帳號登入後拿到的），或備用密碼；兩種都當成 pw 傳給 lab_admin_*。
+ * 只存在這個分頁（sessionStorage）：關掉分頁就要重新登入，現場電腦不會一直開著後台
+ */
+const ADMIN_KEY = 'lab.admin';
+export function adminGet(): string | null {
+  try {
+    return sessionStorage.getItem(ADMIN_KEY);
+  } catch {
+    return null;
+  }
+}
+export function adminSet(value: string | null) {
+  try {
+    if (value === null) sessionStorage.removeItem(ADMIN_KEY);
+    else sessionStorage.setItem(ADMIN_KEY, value);
+  } catch {
+    // 私密瀏覽等情況無法存，忽略（重新整理後要再登入）
   }
 }

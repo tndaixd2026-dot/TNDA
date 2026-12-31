@@ -145,3 +145,11 @@ export async function lotsByName(course = 'wed'): Promise<Record<string, Lot[]>>
   for (const r of rows) (out[r.name] ??= []).push({ group: r.grp, amount: Number(r.amount), weight: Number(r.weight), delayMs: Number(r.delay_ms) });
   return out;
 }
+/** 所有要後台權限的函式（第一個參數是 pw） */
+export async function adminFunctions(): Promise<{ name: string; args: string[] }[]> {
+  const { rows } = await db.pg.query<{ name: string; args: string[] }>(
+    `select p.proname as name, p.proargnames as args from pg_proc p
+     where p.pronamespace = 'public'::regnamespace and p.proname like 'lab\\_%' and 'pw' = any (p.proargnames) order by 1`,
+  );
+  return rows;
+}

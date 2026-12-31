@@ -84,7 +84,7 @@ export function RehearsalTab({ ctx }: { ctx: AdminCtx }) {
       <section class="rh-tv" aria-labelledby="rh-tv-title">
         <div class="rh-tv-text">
           <h2 id="rh-tv-title">中場休息投到電視</h2>
-          <p>{tvScene && tvPage === null ? '還沒有放上電視用的場景，按下面的「換新版」選檔案' : '電視打開這個網址，平常和大螢幕一樣，中場休息時換成 3D 場景加倒數。電腦跑不動就關掉，會馬上回到原本的中場畫面'}</p>
+          <p>{tvScene && tvPage === null ? '還沒有放上電視用的場景，按下面的「換新版」選檔案' : '電視平常放投資即時，中場休息時換成 3D 場景加倒數。電腦跑不動就關掉，會馬上回到原本的中場畫面'}</p>
         </div>
         <label class="rh-switch">
           <input type="checkbox" role="switch" checked={tvScene} disabled={ctx.busy} onChange={() => void ctx.act('lab_admin_tv', { on_off: !tvScene }, tvScene ? '電視中場不播 3D 了' : '電視中場會播 3D')} />
