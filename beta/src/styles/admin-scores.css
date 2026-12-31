@@ -1400,9 +1400,49 @@
 .rh-frame {
   display: block;
   width: 100%;
-  height: max(520px, calc(100dvh - var(--admin-head) - 100px));
+  height: max(520px, calc(100dvh - var(--admin-head) - 190px));
   border: var(--border-bold) solid var(--tnda-black);
   background: var(--tnda-orange);
+}
+/* 中場休息投到電視：開關和網址 */
+.rh-tv {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  border: var(--border-thin) solid var(--tnda-black);
+  background: var(--tnda-white);
+}
+.rh-tv-text {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.rh-tv h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 900;
+  line-height: 1.4;
+}
+.rh-tv p {
+  margin: 2px 0 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.rh-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.rh-switch input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: #000;
 }
 .rh-bar,
 .rh-note {

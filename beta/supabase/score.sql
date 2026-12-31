@@ -25,6 +25,8 @@ create table if not exists lab.event (
   official_at timestamptz,
   test_mode boolean not null default false
 );
+-- 中場休息時，電視（大螢幕網址加 ?tv）要不要播 3D 場景；電腦跑不動時在後台關掉，就回到原本的中場畫面
+alter table lab.event add column if not exists tv_scene boolean not null default true;
 insert into lab.event (id, wed_start, thu_start, peer_open_at, peer_close_at)
 values (1, '2027-01-14 13:05+08', '2027-01-14 15:00+08', '2027-01-08 00:00+08', '2027-01-13 00:00+08')
 on conflict (id) do nothing;
@@ -373,6 +375,9 @@ begin
       'orders', jsonb_build_object('wed', to_jsonb(lab.present_order('wed')), 'thu', to_jsonb(lab.present_order('thu'))),
       'peerOpenAt', lab.ms(e.peer_open_at),
       'peerCloseAt', lab.ms(e.peer_close_at),
+      'tvScene', e.tv_scene,
+      -- 3D 場景的更新時間；關掉或還沒放上去是 null
+      'tvPage', case when e.tv_scene then (select lab.ms(sp.updated_at) from lab.site_page sp where sp.id = 'tv') end,
       'test', e.test_mode)
     from lab.event e where e.id = 1
   );
@@ -1049,6 +1054,32 @@ begin
 end
 $$;
 
+-- ---------- 中場休息的電視畫面 ----------
+
+-- 電視用的 3D 場景（真名已經換成代號）。known＝手上那一份的更新時間，沒有變就不重傳
+create or replace function public.lab_tv_page(known double precision default null) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  p lab.site_page;
+begin
+  if not coalesce((select e.tv_scene from lab.event e where e.id = 1), false) then return jsonb_build_object('updatedAt', null, 'html', null); end if;
+  select * into p from lab.site_page sp where sp.id = 'tv';
+  if not found then return jsonb_build_object('updatedAt', null, 'html', null); end if;
+  return jsonb_build_object('updatedAt', lab.ms(p.updated_at), 'html', case when known is distinct from lab.ms(p.updated_at)::double precision then p.html end);
+end
+$$;
+
+-- 後台開關：中場時電視要不要播 3D
+create or replace function public.lab_admin_tv(pw text, on_off boolean) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if not lab.check_admin(pw) then return lab.admin_denied(); end if;
+  update lab.event e set tv_scene = coalesce(on_off, true) where e.id = 1;
+  perform lab.bump();
+  return lab.admin_overview();
+end
+$$;
+
 -- ---------- 助教後台：互評 ----------
 
 create or replace function lab.admin_peer() returns jsonb
@@ -1275,7 +1306,7 @@ begin
     'lab_peer(text)', 'lab_peer_draft(text, text, jsonb, numeric)', 'lab_peer_submit(text, text, jsonb)',
     'lab_admin_scoring(text)', 'lab_admin_judge_save(text, text, jsonb, text, boolean)',
     'lab_admin_angel_confirm(text, text, text)', 'lab_admin_angel_cancel(text, text)', 'lab_admin_scores_start(text)',
-    'lab_admin_event(text, jsonb)', 'lab_admin_peer(text)', 'lab_admin_peer_raw(text, text)',
+    'lab_admin_event(text, jsonb)', 'lab_tv_page(double precision)', 'lab_admin_tv(text, boolean)', 'lab_admin_peer(text)', 'lab_admin_peer_raw(text, text)',
     'lab_admin_peer_extend(text, text, text, bigint)', 'lab_admin_peer_adjust(text, text, text, numeric, text)',
     'lab_admin_materials(text)', 'lab_admin_material_save(text, text, text, jsonb)',
     'lab_admin_grades_save(text, text, jsonb, boolean)', 'lab_admin_export(text)'

@@ -113,7 +113,7 @@ function audit() {
     // 2. 登入
     await page.waitForTimeout(700);
     await snap('login');
-    await page.getByLabel('你的姓名').fill(student.name);
+    await page.getByLabel('名牌上的名字').fill(student.name);
     await page.getByLabel('密碼').fill('1234');
     await page.getByRole('button', { name: '進入' }).click();
     await page.getByText('可用餘額').waitFor();
@@ -149,7 +149,7 @@ function audit() {
     const student = roster[n++ % roster.length];
     const slug = String(n).padStart(2, '0');
     await page.goto(base + '/?intro=0');
-    await page.getByLabel('你的姓名').fill(student.name);
+    await page.getByLabel('名牌上的名字').fill(student.name);
     await page.getByLabel('密碼').fill('1234');
     await page.getByRole('button', { name: '進入' }).click();
     await page.getByText('暗盤隱藏').first().waitFor();
@@ -171,7 +171,7 @@ function audit() {
     const student = roster[n++ % roster.length];
     const slug = String(n).padStart(2, '0');
     await page.goto(base + '/?intro=0');
-    await page.getByLabel('你的姓名').fill(student.name);
+    await page.getByLabel('名牌上的名字').fill(student.name);
     await page.getByLabel('密碼').fill('1234');
     await page.getByRole('button', { name: '進入' }).click();
     await page.getByText('你的報酬').waitFor();

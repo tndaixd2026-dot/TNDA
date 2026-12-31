@@ -3,7 +3,7 @@
 // 頁面裡有學生姓名，不要複製進這個公開的 repo；網站只有登入後台才看得到。也可以在後台「3D 預演」按「換新版」。
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { bundlePage } from '../shared/bundle.ts';
+import { bundlePage, bundleTv, getCdn, withCdn } from '../shared/bundle.ts';
 
 const dir = process.argv[2];
 const { BASE: base, API_KEY: KEY = '', ADMIN_PW } = process.env;
@@ -12,15 +12,21 @@ if (!dir || !base || !ADMIN_PW) {
   process.exit(2);
 }
 const files = Object.fromEntries(readdirSync(dir).filter((n) => /\.(js|html)$/.test(n)).map((n) => [n, readFileSync(join(dir, n), 'utf8')]));
-const html = bundlePage(files);
-const res = await fetch(`${base.replace(/\/$/, '')}/rest/v1/rpc/lab_admin_page_save`, {
-  method: 'POST',
-  headers: { 'content-type': 'application/json', ...(KEY ? { apikey: KEY, authorization: `Bearer ${KEY}` } : {}) },
-  body: JSON.stringify({ pw: ADMIN_PW, page: 'rehearsal', html }),
-});
-const out = await res.json();
-if (!res.ok || out.error) {
-  console.error('沒有存進去：', res.status, out.message ?? out);
-  process.exit(1);
+async function save(page, label, html) {
+  const res = await fetch(`${base.replace(/\/$/, '')}/rest/v1/rpc/lab_admin_page_save`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(KEY ? { apikey: KEY, authorization: `Bearer ${KEY}` } : {}) },
+    body: JSON.stringify({ pw: ADMIN_PW, page, html }),
+  });
+  const out = await res.json();
+  if (!res.ok || out.error) {
+    console.error(`${label}沒有存進去：`, res.status, out.message ?? out);
+    process.exit(1);
+  }
+  console.log(`${label}換好了：${(html.length / 1e6).toFixed(1)} MB，${new Date(out.updatedAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })}`);
 }
-console.log(`換好了：${Object.keys(files).length} 個檔案，${(html.length / 1e6).toFixed(1)} MB，${new Date(out.updatedAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })}`);
+const html = bundlePage(files);
+const tv = bundleTv(await withCdn(files, getCdn));
+await save('rehearsal', '後台的 3D 預演', html);
+if (tv === null) console.log('這一版沒有電視模式，電視的中場畫面沒有更新');
+else await save('tv', '電視的中場畫面', tv);

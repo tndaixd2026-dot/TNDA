@@ -99,7 +99,7 @@ alter table lab.account drop constraint if exists account_role_check;
 alter table lab.account add constraint account_role_check check (role in ('student', 'mentor', 'teacher', 'staff', 'guest'));
 -- 後台裡的整頁內容（現在只有「3D 預演」）：裡面有學生姓名和各組簡報，不能放進公開的 Git，所以存在這裡，只有後台密碼看得到
 create table if not exists lab.site_page (
-  id text primary key check (id in ('rehearsal')),
+  id text primary key check (id in ('rehearsal', 'tv')),
   html text not null,
   updated_at timestamptz not null default now()
 );
@@ -188,6 +188,9 @@ alter table lab.presence enable row level security;
 alter table lab.history enable row level security;
 alter table lab.account enable row level security;
 alter table lab.session enable row level security;
+-- tv＝中場休息投到電視的 3D 場景：真名已經換成代號，大螢幕不用登入就拿得到（見 lab_tv_page）
+alter table lab.site_page drop constraint if exists site_page_id_check;
+alter table lab.site_page add constraint site_page_id_check check (id in ('rehearsal', 'tv'));
 alter table lab.site_page enable row level security;
 alter table lab.group_info enable row level security;
 alter table lab.slide enable row level security;
@@ -1914,15 +1917,17 @@ declare
   v_at timestamptz := clock_timestamp();
 begin
   if not lab.check_admin(pw) then return lab.admin_denied(); end if;
-  if page is distinct from 'rehearsal' then return lab.err('bad_page', '沒有這一頁'); end if;
+  if page is null or page not in ('rehearsal', 'tv') then return lab.err('bad_page', '沒有這一頁'); end if;
   if v_html is null then
     delete from lab.site_page sp where sp.id = page;
+    perform lab.bump();
     return jsonb_build_object('updatedAt', null);
   end if;
   if length(v_html) > 8000000 then return lab.err('too_big', '檔案太大，最多 8 MB'); end if;
   if v_html !~* '<html' then return lab.err('bad_page', '這不是網頁檔'); end if;
   insert into lab.site_page (id, html, updated_at) values (page, v_html, v_at)
   on conflict (id) do update set html = excluded.html, updated_at = excluded.updated_at;
+  perform lab.bump();
   return jsonb_build_object('updatedAt', lab.ms(v_at));
 end
 $$;

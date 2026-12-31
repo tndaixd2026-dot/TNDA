@@ -876,3 +876,84 @@
     padding: 8px 10px;
   }
 }
+
+/* ---------- 中場休息投到電視：3D 場景加倒數（大螢幕網址加 ?tv） ---------- */
+.tvb {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: var(--tnda-orange);
+  color: var(--tnda-white);
+  /* 場景畫好之前藏在原本的中場畫面後面 */
+  opacity: 0;
+  z-index: -1;
+}
+.tvb.on {
+  opacity: 1;
+  z-index: auto;
+  transition: opacity 600ms var(--ease-standard);
+}
+.tvb-scene {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--tnda-orange);
+  pointer-events: none;
+}
+.tvb-bar {
+  display: flex;
+  align-items: center;
+  gap: 2.4em;
+  min-height: 8.5em;
+  padding: 1em 2.4em;
+  background: var(--tnda-black);
+  /* 電視離得遠，字跟著畫面寬度放大 */
+  font-size: clamp(14px, 1.15vw, 44px);
+}
+.tvb-text {
+  flex: 1;
+  min-width: 0;
+}
+.tvb-text h1 {
+  margin: 0;
+  font-size: 3.2em;
+  font-weight: 900;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.tvb-text p {
+  margin: 0.2em 0 0;
+  font-size: 2em;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.tvb-left {
+  display: flex;
+  align-items: baseline;
+  gap: 1.4em;
+  color: var(--tnda-orange);
+  white-space: nowrap;
+}
+.tvb-label {
+  font-size: 2em;
+  font-weight: 700;
+}
+.tvb-time {
+  font-family: var(--font-display);
+  font-size: 6.4em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.tvb-bar .logo,
+.tvb-bar > svg {
+  width: auto;
+  height: 2.2em;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tvb.on {
+    transition: none;
+  }
+}

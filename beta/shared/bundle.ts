@@ -35,3 +35,59 @@ export function bundlePage(files: PageFiles): string {
   // 換字串時用函式：內容裡的 $ 才不會被當成特殊符號
   return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (h) => h + boot) : boot + html;
 }
+
+/** data.js 裡的真名：學生、業師、工作人員。格式變了讀不出來就丟錯，免得名字跟著上電視 */
+function realNames(data: string): Map<string, string> {
+  const block = (name: string) => {
+    const m = new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`).exec(data);
+    if (!m) throw new Error(`data.js 裡找不到 ${name}，電視版沒有更新`);
+    return m[1];
+  };
+  const out = new Map<string, string>();
+  const add = (label: string, list: string[]) => {
+    for (const n of list) if (n && !out.has(n)) out.set(n, `${label}${out.size + 1}`);
+  };
+  add('學生', [...block('STUDENTS').matchAll(/\[\s*'([^']*)'/g)].map((m) => m[1]));
+  if (out.size === 0) throw new Error('data.js 裡讀不到學生名單，電視版沒有更新');
+  add('業師', [...block('JUDGES').matchAll(/'([^']*)'/g)].map((m) => m[1]));
+  add('工作人員', [...block('STAFF').matchAll(/\[\s*'[^']*'\s*,\s*'([^']*)'/g)].map((m) => m[1]));
+  return out;
+}
+
+/**
+ * 中場休息投到電視的版本：打開就是電視模式（頁面看 window.TV）、真名換成代號、不含各組簡報。
+ * 電視不用登入，所以這一份不能有任何人的名字。頁面還沒有電視模式就回傳 null。
+ */
+export function bundleTv(files: PageFiles): string | null {
+  if (!Object.values(files).some((code) => code.includes('tv-ready'))) return null;
+  // 名字長的先換，短的名字才不會換到長名字的一部分
+  const names = [...realNames(files['data.js'] ?? '')].sort((a, b) => b[0].length - a[0].length);
+  const clean: PageFiles = {};
+  for (const [file, code] of Object.entries(files)) clean[file] = file === 'decks.js' ? '' : names.reduce((s, [name, alias]) => s.split(name).join(alias), code);
+  const html = bundlePage(clean);
+  const flag = '<script>window.TV=true</script>';
+  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (h) => h + flag) : flag + html;
+}
+
+/**
+ * 頁面從 CDN 拿的程式（3D 用的 three.js）一起包進去：中場那一刻網路慢也開得起來。
+ * 抓不到就算了，頁面會自己去 CDN 拿。
+ */
+export async function withCdn(files: PageFiles, get: (url: string) => Promise<string>): Promise<PageFiles> {
+  const urls = new Set(Object.values(files).flatMap((code) => code.match(/https:\/\/cdn\.jsdelivr\.net\/[\w@./-]+\.js/g) ?? []));
+  const out = { ...files };
+  for (const url of urls) {
+    try {
+      out[url] = await get(url);
+    } catch {
+      // 照原本的方式載入
+    }
+  }
+  return out;
+}
+/** 抓一個 CDN 上的 js */
+export async function getCdn(url: string): Promise<string> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url} ${res.status}`);
+  return res.text();
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bundlePage } from '../shared/bundle.ts';
+import { bundlePage, bundleTv, withCdn } from '../shared/bundle.ts';
 import { call, db, PW, useInvestServer, type Err } from './kit.ts';
 
 const FILES = {
@@ -23,6 +23,48 @@ describe('把資料夾包成一個網頁', () => {
     expect(() => bundlePage({ 'index.html': FILES['index.html'] })).toThrow('少了 data.js、late.js');
     expect(() => bundlePage({ 'data.js': 'x' })).toThrow('找不到 index.html');
     expect(bundlePage({ '預演.html': '<html><head></head></html>' })).toBe('<html><head></head></html>');
+  });
+});
+
+describe('電視用的 3D 場景', () => {
+  const DATA = `const STUDENTS = [
+  ['陳小明', 'vsai-1'], ['陳小', 'vsai-4', 'cross-5'],
+];
+const JUDGES = ['王業師', '', ''];
+const SEATING = [
+  [['', '陳小明', '陳小']],
+];
+const STAFF = [['主持人', '林助理'], ['搬道具', '黃助理']];`;
+  const TV = {
+    'index.html': `<!DOCTYPE html><html><head><title>預演</title></head><body><script src="data.js"></script><script>load('decks.js')</script></body></html>`,
+    'data.js': DATA,
+    'decks.js': `const DECKS = '各組簡報';`,
+    'stage.js': `// 陳小明也不能留在註解裡
+if (window.TV) parent.postMessage({ type: 'tv-ready' }, '*');`,
+  };
+
+  it('真名全部換成代號（座位表對得上）、不含簡報、一打開就是電視模式', () => {
+    const html = bundleTv(TV)!;
+    for (const name of ['陳小', '王業師', '林助理', '黃助理', '各組簡報']) expect(html).not.toContain(name);
+    expect(html).toContain(`[['', '學生1', '學生2']]`);
+    expect(html).toContain(`['主持人', '工作人員4']`);
+    expect(html.indexOf('window.TV=true')).toBeLessThan(html.indexOf('data.js') === -1 ? Infinity : html.indexOf('const STUDENTS'));
+    // 後台看的那一份不受影響
+    expect(bundlePage(TV)).toContain('陳小明');
+  });
+
+  it('CDN 上的 three.js 一起包進去；抓不到就照原本的方式載入', async () => {
+    const url = 'https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js';
+    const files = { ...TV, 'index.html': TV['index.html'].replace("load('decks.js')", `load('${url}')`) };
+    const html = bundleTv(await withCdn(files, () => Promise.resolve('window.THREE = 1')))!;
+    expect(html).toContain(`"${url}":"window.THREE = 1"`);
+    expect(await withCdn(files, () => Promise.reject(new Error('斷線')))).toEqual(files);
+  });
+
+  it('頁面還沒有電視模式就不做；名單格式變了讀不出來就停下來，不會把名字放上去', () => {
+    expect(bundleTv(FILES)).toBeNull();
+    expect(() => bundleTv({ ...TV, 'data.js': DATA.replace('STUDENTS', 'PEOPLE') })).toThrow('找不到 STUDENTS');
+    expect(() => bundleTv({ ...TV, 'data.js': DATA.replace(/\['陳[^\]]*\],?/g, '') })).toThrow('讀不到學生名單');
   });
 });
 
@@ -50,5 +92,30 @@ describe('後台的 3D 預演頁', () => {
     expect((await db.pg.query('select 1 from lab.site_page')).rows).toHaveLength(1);
     await save(null);
     expect((await load()).html).toBeNull();
+  });
+
+  it('電視版不用登入就拿得到；後台可以關掉；公開狀態會說有沒有新版', async () => {
+    type State = { event: { tvPage: number | null; tvScene: boolean }; version: number };
+    const state = () => call<State>('lab_state');
+    const tv = (known?: number | null) => call<Page>('lab_tv_page', known === undefined ? {} : { known });
+    expect((await state()).event).toMatchObject({ tvPage: null, tvScene: true });
+    expect(await tv()).toEqual({ updatedAt: null, html: null });
+    // 後台那一份有名字，不能從公開的函式拿到
+    await save('<html>有名字</html>');
+    expect(await tv()).toEqual({ updatedAt: null, html: null });
+
+    const a = await save('<html>電視</html>', 'tv');
+    expect((await state()).event.tvPage).toBe(a.updatedAt);
+    expect(await tv()).toEqual({ updatedAt: a.updatedAt, html: '<html>電視</html>' });
+    expect(await tv(a.updatedAt)).toEqual({ updatedAt: a.updatedAt, html: null });
+
+    expect((await call<Err>('lab_admin_tv', { pw: 'x', on_off: false })).error).toBe('unauthorized');
+    await call('lab_admin_tv', { pw: PW, on_off: false });
+    expect((await state()).event).toMatchObject({ tvPage: null, tvScene: false });
+    expect(await tv()).toEqual({ updatedAt: null, html: null });
+    await call('lab_admin_tv', { pw: PW, on_off: true });
+    expect((await state()).event.tvPage).toBe(a.updatedAt);
+    await save(null, 'tv');
+    await save(null);
   });
 });

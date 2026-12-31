@@ -289,6 +289,10 @@ export interface EventInfo {
   orders: Record<CourseId, string[]>;
   peerOpenAt: number;
   peerCloseAt: number;
+  /** 中場休息時電視要不要播 3D 場景（後台開關） */
+  tvScene: boolean;
+  /** 電視用的 3D 場景的更新時間；關掉或還沒放上去是 null */
+  tvPage: number | null;
   /** 測試版：後台有「切換情境」 */
   test: boolean;
 }

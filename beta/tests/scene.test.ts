@@ -30,17 +30,17 @@ const login = async (name: string, password: string) => {
 };
 
 describe('測試情境', () => {
-  it('四種都能切，切來切去不會壞；登入中的人不會被登出', async () => {
+  it('五種都能切，切來切去不會壞；登入中的人不會被登出', async () => {
     const student = (await login('王小明', '0101')).token;
     const mentor = (await login('業師A', '1001')).token;
-    for (const s of ['peer', 'live', 'dark', 'award', 'live', 'award', 'peer', 'dark', 'peer']) {
+    for (const s of ['peer', 'live', 'dark', 'break', 'award', 'live', 'award', 'peer', 'dark', 'break', 'peer']) {
       const r = await scene(s);
       expect([s, r.error]).toEqual([s, undefined]);
       expect(r.roster).toHaveLength(48);
       const pub = await state();
       expect(pub.courses.wed.groups).toHaveLength(5);
       expect(pub.courses.thu.groups).toHaveLength(7);
-      const phases = { peer: ['pending', 'pending'], live: ['open', 'pending'], dark: ['dark', 'pending'], award: ['closed', 'closed'] }[s];
+      const phases = { peer: ['pending', 'pending'], live: ['open', 'pending'], dark: ['dark', 'pending'], break: ['closed', 'pending'], award: ['closed', 'closed'] }[s];
       expect([s, pub.courses.wed.phase, pub.courses.thu.phase]).toEqual([s, ...phases!]);
       expect((await call<MeState & Err>('lab_me', { token: student })).error).toBeUndefined();
       expect((await call<JudgeState & Err>('lab_judge', { token: mentor })).error).toBeUndefined();
@@ -51,6 +51,15 @@ describe('測試情境', () => {
       const p = await call<PeerState>('lab_peer', { token: student });
       expect(p.courses.map((c) => [c.course, c.canEdit, c.submitted])).toEqual([['wed', true, null], ['thu', true, null]]);
     }
+  });
+
+  it('中場休息：VSAI 封盤了還沒揭曉，跨域 9 分鐘後開始', async () => {
+    await scene('break');
+    const pub = await state();
+    expect([pub.active, pub.courses.wed.phase, pub.courses.wed.revealed, pub.courses.thu.phase]).toEqual(['wed', 'closed', false, 'pending']);
+    const left = pub.event.startAt.thu! - Date.now();
+    expect(left).toBeGreaterThan(8 * 60_000);
+    expect(left).toBeLessThanOrEqual(9 * 60_000 + 1000);
   });
 
   it('提報現場：第 3 組正在報告、有走勢、業師A 剩兩組；沒有人投超過 100 萬或投自己組', async () => {

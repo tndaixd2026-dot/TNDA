@@ -103,7 +103,7 @@ afterAll(async () => {
 });
 
 /** 切換測試情境：清掉投資和分數，回到固定的假資料 */
-const scene = (name: 'peer' | 'live' | 'dark' | 'award') => admin('lab_admin_test_scene', { scene: name });
+const scene = (name: 'peer' | 'live' | 'dark' | 'break' | 'award') => admin('lab_admin_test_scene', { scene: name });
 
 async function openPage(options: BrowserContextOptions): Promise<Page> {
   const page = await (await browser.newContext(options)).newPage();
@@ -118,7 +118,7 @@ const openLaptop = () => openPage({ viewport: { width: 1440, height: 780 } });
 async function login(page: Page, name: string, password: string) {
   // ?intro=0：跳過進場動畫（進場動畫另外測）
   await page.goto(base + '/?intro=0');
-  await page.getByLabel('你的姓名').fill(name);
+  await page.getByLabel('名牌上的名字').fill(name);
   await page.getByLabel('密碼', { exact: true }).fill(password);
   await page.getByRole('button', { name: '進入', exact: true }).click();
 }
@@ -162,7 +162,7 @@ describe('npm start 啟動後三個頁面都能開', () => {
     const page = await openPhone();
     const res = await page.goto(base + '/?intro=0');
     expect(res?.status()).toBe(200);
-    await expect(page.getByLabel('你的姓名').isVisible()).resolves.toBe(true);
+    await expect(page.getByLabel('名牌上的名字').isVisible()).resolves.toBe(true);
     await loginStudent(page, '王小明');
     await expect(page.getByText('VSAI（週三）').first().isVisible()).resolves.toBe(true);
     await expect(page.locator('.stock').count()).resolves.toBe(5);
@@ -232,7 +232,7 @@ describe('登入頁的開場動畫：走勢線捲成一顆殼', () => {
     await page.locator('.intro-title').waitFor({ timeout: 8000 });
     await page.locator('.intro').waitFor({ state: 'detached', timeout: 4000 });
     await expect(page.locator('.login-inner').getAttribute('inert')).resolves.toBeNull();
-    await page.getByLabel('你的姓名').fill('王小明');
+    await page.getByLabel('名牌上的名字').fill('王小明');
     await page.reload();
     await expect(page.locator('.intro').count()).resolves.toBe(0);
     await page.context().close();
@@ -244,7 +244,7 @@ describe('登入頁的開場動畫：走勢線捲成一顆殼', () => {
     await page.locator('.intro-art').waitFor();
     await page.getByRole('button', { name: /跳過/ }).click();
     await page.locator('.intro').waitFor({ state: 'detached', timeout: 2000 });
-    await page.getByLabel('你的姓名').waitFor();
+    await page.getByLabel('名牌上的名字').waitFor();
     await page.context().close();
   });
 
@@ -269,7 +269,7 @@ describe('登入頁的開場動畫：走勢線捲成一顆殼', () => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
     const page = await ctx.newPage();
     await page.goto(base + '/');
-    await page.getByLabel('你的姓名').waitFor();
+    await page.getByLabel('名牌上的名字').waitFor();
     await expect(page.locator('.intro').count()).resolves.toBe(0);
     await ctx.close();
   });
@@ -511,5 +511,57 @@ describe('瀏覽器實測：學生互評', () => {
     expect(raw).not.toMatch(/"(from|author|by|rater)"/);
     await laptop.context().close();
     await phone.context().close();
+  });
+});
+
+describe('瀏覽器實測：中場休息投到電視', () => {
+  // 真的 3D 頁面不在 repo 裡：用一個照著約定回話的小網頁代替
+  const page = (say: string) =>
+    `<!DOCTYPE html><html><head></head><body><p id="got"></p><script>onmessage=(e)=>{document.getElementById('got').textContent=JSON.stringify(e.data)};parent.postMessage({type:'${say}'},'*')</script></body></html>`;
+
+  it('電視換成 3D 場景加倒數，倒數也傳進場景；大螢幕不變；後台關掉就回到原本的畫面', async () => {
+    await admin('lab_admin_page_save', { page: 'tv', html: page('tv-ready') });
+    await scene('break');
+    const [tv, screen] = [await openScreen(), await openScreen()];
+    await Promise.all([tv.goto(base + '/screen/?tv'), screen.goto(base + '/screen/')]);
+    await tv.locator('.tvb.on').waitFor();
+    await expect(tv.locator('.tvb-time').innerText()).resolves.toMatch(/^0[789]:\d\d$/);
+    await expect(tv.locator('.tvb-text').innerText()).resolves.toMatch(/中場休息\s+\d\d:\d\d 跨域開始/);
+    const got = tv.frameLocator('.tvb-scene').locator('#got');
+    await expect.poll(() => got.innerText(), { timeout: 3000 }).toContain('"first":"時間販賣機"');
+    const before = (JSON.parse(await got.innerText()) as { left: number }).left;
+    await expect.poll(async () => (JSON.parse(await got.innerText()) as { left: number }).left, { timeout: 4000 }).toBeLessThan(before);
+    // 場景碰不到這個網站的資料
+    await expect(tv.frames()[1].evaluate(() => self.origin)).resolves.toBe('null');
+
+    await screen.locator('.waiting-title', { hasText: '中場休息' }).waitFor();
+    await expect(screen.locator('.tvb').count()).resolves.toBe(0);
+
+    await admin('lab_admin_tv', { on_off: false });
+    await tv.locator('.waiting-title', { hasText: '中場休息' }).waitFor();
+    await expect(tv.locator('.tvb').count()).resolves.toBe(0);
+    await admin('lab_admin_tv', { on_off: true });
+    await tv.locator('.tvb.on').waitFor();
+    // 跨域開盤：電視跟著大螢幕換成走勢圖
+    await admin('lab_admin_set_active', { course: 'thu' });
+    await tv.locator('.tvb.on').waitFor();
+    await admin('lab_admin_phase', { course: 'thu', action: 'open' });
+    await tv.getByText('目前排行').waitFor();
+    await expect(tv.locator('.tvb').count()).resolves.toBe(0);
+    await tv.context().close();
+    await screen.context().close();
+  });
+
+  it('3D 開不起來：電視留在原本的中場畫面', async () => {
+    await admin('lab_admin_page_save', { page: 'tv', html: page('tv-failed') });
+    await scene('break');
+    const tv = await openScreen();
+    await tv.goto(base + '/screen/?tv');
+    await tv.locator('.waiting-title', { hasText: '中場休息' }).waitFor();
+    await new Promise((r) => setTimeout(r, 1500));
+    await expect(tv.locator('.tvb').count()).resolves.toBe(0);
+    await expect(tv.locator('.waiting-title').isVisible()).resolves.toBe(true);
+    await admin('lab_admin_page_save', { page: 'tv', html: null });
+    await tv.context().close();
   });
 });

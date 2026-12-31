@@ -141,7 +141,9 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
           )}
 
           <form class="login-box" onSubmit={submit}>
-            <label for="name">你的姓名</label>
+            <label for="name">
+              帳號 <small>名牌上的名字</small>
+            </label>
             <input
               id="name"
               ref={nameRef}

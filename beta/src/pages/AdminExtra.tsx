@@ -55,11 +55,12 @@ function CourseSeg({ value, onChange, label }: { value: CourseId; onChange: (c: 
 
 // ---------- 測試版：切換情境 ----------
 
-type SceneId = 'peer' | 'live' | 'dark' | 'award';
+type SceneId = 'peer' | 'live' | 'dark' | 'break' | 'award';
 const SCENES: { id: SceneId; label: string; hint: string }[] = [
   { id: 'peer', label: '互評期間', hint: '還沒開盤，學生可以填互評' },
   { id: 'live', label: '提報現場', hint: 'VSAI 報告到一半' },
   { id: 'dark', label: '暗盤倒數', hint: 'VSAI 全部報完，最後倒數中' },
+  { id: 'break', label: '中場休息', hint: 'VSAI 封盤了，跨域 9 分鐘後開始' },
   { id: 'award', label: '準備頒獎', hint: '兩場封盤，等你確認得獎組' },
 ];
 const BAR_KEY = 'lab.admin.testbar';
