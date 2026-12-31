@@ -685,6 +685,27 @@ describe('瀏覽器實測：後台帳號', () => {
     await page.context().close();
   });
 
+  it('一堂課的業師一次改成同一組密碼：那堂課都換了，另一堂不變', async () => {
+    const page = await openLaptop();
+    await login(page, ADMIN_NAME, ADMIN_PIN);
+    await page.getByRole('button', { name: /事前準備/ }).click();
+    const form = page.locator('form', { has: page.getByRole('heading', { name: '一堂課用同一組密碼' }) });
+    await form.getByLabel('VSAI（週三） 3 位').check();
+    await form.getByLabel('新密碼').fill('6172');
+    await form.getByRole('button', { name: '全部改成這組' }).click();
+    await page.getByText('業師A、業師B、業師C。已經登入的裝置').waitFor();
+    await page.getByRole('button', { name: '全部改掉' }).click();
+    await page.getByText('VSAI（週三） 3 位業師的密碼改好了').waitFor();
+    await expect(form.getByLabel('新密碼').inputValue()).resolves.toBe('');
+    const signIn = async (name: string, password: string) => typeof (await rpcJson('lab_login', { pw: undefined, name, password })).token;
+    for (const name of ['業師A', '業師B', '業師C']) await expect(signIn(name, '6172')).resolves.toBe('string');
+    await expect(signIn('業師A', '1001')).resolves.toBe('undefined');
+    await expect(signIn('業師D', '1004')).resolves.toBe('string');
+    // 其他測試還要用原本的密碼
+    for (const [i, name] of ['業師A', '業師B', '業師C'].entries()) await admin('lab_admin_judge_save', { name, courses: {}, password: String(1001 + i) });
+    await page.context().close();
+  });
+
   it('登入過期：在哪一個分頁都會回到登入；這個瀏覽器有學生登入著，也看得到登入頁', async () => {
     const page = await openLaptop();
     await login(page, '王小明', '0101');

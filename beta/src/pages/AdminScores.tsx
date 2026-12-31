@@ -1057,6 +1057,36 @@ export function JudgesCard({ ctx, poll }: { ctx: AdminCtx; poll: Polled<AdminSco
     }
   }
 
+  /** 一堂課的業師都改成同一組密碼 */
+  async function samePassword(c: CourseId, list: AdminJudge[], password: string): Promise<boolean> {
+    const both = list.filter((j) => COURSE_IDS.every((x) => checked(j, x, 'home')));
+    const ok = await ctx.ask({
+      title: `${courseLabel(c)} ${list.length} 位業師的密碼都改成 ${password}？`,
+      body: `${list.map((j) => j.name).join('、')}。已經登入的裝置要重新登入，評過的分數不受影響。知道這組密碼的人，可以用其中任何一位的名字評分${both.length > 0 ? `。${both.map((j) => j.name).join('、')}兩堂都有，也會改成這組` : ''}`,
+      ok: '全部改掉',
+    });
+    if (!ok) return false;
+    setBusy(true);
+    const done: string[] = [];
+    try {
+      for (const j of list) {
+        const r = await rpc<JudgeSaveResult>('lab_admin_judge_save', { pw, name: j.name, courses: {}, password });
+        poll.setData(r.scoring);
+        done.push(j.name);
+      }
+      ctx.notify(`${courseLabel(c)} ${done.length} 位業師的密碼改好了`);
+      return true;
+    } catch (err) {
+      ctx.notify(`${done.length > 0 ? `只改了${done.join('、')}` : '沒有改到'}，請再按一次：${(err as Error).message}`, 'error');
+      return false;
+    } finally {
+      // 之前框起來的是舊密碼
+      keep(issued.filter((x) => !done.includes(x.name)));
+      setBusy(false);
+      void refreshOverview(ctx);
+    }
+  }
+
   const loginText = (x: Issued) => {
     const url = siteUrl();
     return `${x.name} 您好，${url ? `這是期末提報的評分網址：\n${url}` : '期末提報評分用這組登入'}\n姓名：${x.name}\n密碼：${x.password}`;
@@ -1125,6 +1155,7 @@ export function JudgesCard({ ctx, poll }: { ctx: AdminCtx; poll: Polled<AdminSco
           </>
         )}
         {poll.data && <AddJudge busy={busy} onAdd={add} />}
+        {judges.length > 0 && <SamePassword busy={busy} of={(c) => judges.filter((j) => checked(j, c, 'home'))} onSave={samePassword} />}
       </Card>
       {copy.node}
     </>
@@ -1189,6 +1220,45 @@ function AddJudge({ busy, onAdd }: { busy: boolean; onAdd: (name: string, home: 
         <Ticks title="屬於哪堂課" name="新業師" f="home" get={(c) => home[c]} set={(c, v) => setHome((h) => ({ ...h, [c]: v }))} />
         <button type="submit" class="btn ads-btn ads-main" disabled={busy || !name.trim()}>
           新增業師
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function SamePassword({ busy, of, onSave }: { busy: boolean; of: (c: CourseId) => AdminJudge[]; onSave: (c: CourseId, list: AdminJudge[], password: string) => Promise<boolean> }) {
+  const id = useId();
+  const [course, setCourse] = useState<CourseId>('wed');
+  const [password, setPassword] = useState('');
+  const list = of(course);
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (busy || list.length === 0 || !/^[0-9]{4}$/.test(password)) return;
+    if (await onSave(course, list, password)) setPassword('');
+  }
+  return (
+    <form class="adj-add" onSubmit={submit}>
+      <h3 class="ads-h3">一堂課用同一組密碼</h3>
+      <div class="adj-add-grid">
+        <div class="adj-ticks" role="radiogroup" aria-labelledby={id}>
+          <span id={id} class="adj-ticks-title">
+            哪堂課的業師
+          </span>
+          {COURSE_IDS.map((c) => (
+            <label key={c} class="adj-tick">
+              <input type="radio" name="same-password-course" checked={course === c} onChange={() => setCourse(c)} />
+              <span>
+                {courseLabel(c)} {of(c).length} 位
+              </span>
+            </label>
+          ))}
+        </div>
+        <label class="adj-field">
+          <span>新密碼</span>
+          <input class="text-input" value={password} required maxLength={4} inputMode="numeric" pattern="[0-9]{4}" title="4 碼數字" placeholder="4 碼數字" autocomplete="off" onInput={(e) => setPassword((e.target as HTMLInputElement).value)} />
+        </label>
+        <button type="submit" class="btn ads-btn" disabled={busy || list.length === 0}>
+          全部改成這組
         </button>
       </div>
     </form>
