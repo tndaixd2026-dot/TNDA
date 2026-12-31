@@ -8,13 +8,16 @@ import { PayoutTable } from '../ui/Payout.tsx';
 import { PeerIcon } from '../ui/peer/icons.tsx';
 import { Sparkle } from '../ui/y2k.tsx';
 
+/** 網路上的測試版，業師的密碼在後台改過了，不能寫在這裡：按了只填名字，密碼自己打。本機和預覽版還是種子裡的那一組 */
+const MENTOR_ASKS = import.meta.env.MODE === 'production';
+
 /** 測試版的假帳號（supabase/test-seed.sql）：全部是編的，只有測試版會顯示。後台密碼不要放進來 */
-const TEST_ACCOUNTS: readonly { name: string; password: string; who: string }[] = [
+const TEST_ACCOUNTS: readonly { name: string; password: string | null; who: string }[] = [
   { name: '王小明', password: '0101', who: '學生・兩堂' },
   { name: '許家豪', password: '0101', who: '學生・週三' },
   { name: '徐子軒', password: '0101', who: '學生・週四' },
-  { name: '業師A', password: '1001', who: '業師・週三' },
-  { name: '業師D', password: '1004', who: '業師・週四' },
+  { name: '業師A', password: MENTOR_ASKS ? null : '1001', who: '業師・週三' },
+  { name: '業師D', password: MENTOR_ASKS ? null : '1004', who: '業師・週四' },
   { name: '巴菲特', password: '4001', who: '來賓的暱稱' },
 ];
 
@@ -114,6 +117,15 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
     }
   }
 
+  function pick(name: string, pw: string | null) {
+    if (pw !== null) return void login(name, name, pw, setTestError);
+    setTestError(null);
+    setError(null);
+    setValue(name);
+    setPassword('');
+    pwRef.current?.focus();
+  }
+
   function submit(e: Event) {
     e.preventDefault();
     if (!value.trim() || !password.trim()) return;
@@ -141,10 +153,10 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
           {test && (
             <section class="login-test" aria-labelledby="login-test-title">
               <h2 id="login-test-title">測試帳號</h2>
-              <p>點一下直接登入，名字和資料都是假的</p>
+              <p>點一下直接登入，名字和資料都是假的{MENTOR_ASKS && '。業師要再打密碼'}</p>
               <div class="login-test-grid">
                 {TEST_ACCOUNTS.map((a) => (
-                  <button key={a.name} type="button" disabled={busy !== null} onClick={() => void login(a.name, a.name, a.password, setTestError)}>
+                  <button key={a.name} type="button" disabled={busy !== null} onClick={() => pick(a.name, a.password)}>
                     <strong>{a.name}</strong>
                     <span>{busy === a.name ? '登入中…' : a.who}</span>
                   </button>
