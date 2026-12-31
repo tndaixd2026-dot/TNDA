@@ -28,8 +28,10 @@ export function RehearsalTab({ ctx }: { ctx: AdminCtx }) {
   const { pw } = ctx;
   const [page, setPage] = useState<PageData | null>(cached);
   const [error, setError] = useState<string | null>(null);
-  // 各組填好的擺位；拿不到就照頁面原本的擺法
+  // 各組填好的擺位。第一次拿不到就先照頁面原本的擺法打開（要說清楚），拿到再換
   const [picks, setPicks] = useState<PlacementCodes | null>(null);
+  const [plain, setPlain] = useState(false);
+  const [total, setTotal] = useState(0);
   const [hash] = useState(() => {
     const h = openAt;
     openAt = '';
@@ -60,17 +62,30 @@ export function RehearsalTab({ ctx }: { ctx: AdminCtx }) {
   useEffect(() => {
     if (DEMO) return;
     let stopped = false;
-    rpc<AdminPlacement>('lab_admin_placement', { pw }).then(
-      (r) => !stopped && setPicks(r.codes),
-      () => !stopped && setPicks({}),
-    );
+    let again: ReturnType<typeof setTimeout> | null = null;
+    const load = (tries: number): Promise<void> =>
+      rpc<AdminPlacement>('lab_admin_placement', { pw }).then(
+        (r) => {
+          if (stopped) return;
+          setPicks(r.codes);
+          setTotal(r.groups.length);
+          setPlain(false);
+        },
+        () => {
+          if (stopped) return;
+          if (tries > 0) setPlain(true);
+          again = setTimeout(() => void load(tries + 1), 2000);
+        },
+      );
+    void load(0);
     return () => {
       stopped = true;
+      if (again) clearTimeout(again);
     };
   }, [pw, round]);
 
   const html = page?.html ?? null;
-  const url = useBlobUrl(useMemo(() => (html !== null && picks !== null ? withGlobals(html, { PICKED: picks }) : null), [html, picks]));
+  const url = useBlobUrl(useMemo(() => (html !== null && (picks !== null || plain) ? withGlobals(html, { PICKED: picks ?? {} }) : null), [html, picks, plain && picks === null]));
   const filled = Object.keys(picks ?? {}).length;
 
   async function upload(list: FileList | null) {
@@ -128,6 +143,11 @@ export function RehearsalTab({ ctx }: { ctx: AdminCtx }) {
       )}
       {!error && !page && <div class="loading">載入 3D 預演，大約 2 MB…</div>}
       {page && html === null && <p class="ads-text">還沒有放上 3D 預演，按下面的「換新版」選檔案</p>}
+      {url && picks === null && (
+        <p class="rh-note" role="status">
+          各組填的擺位還沒載入，現在看到的是預設的擺法，正在再試一次
+        </p>
+      )}
       {url && <iframe ref={frame} class="rh-frame" src={url + hash} title="1/14 期末提報 3D 預演" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads" allow="fullscreen; clipboard-write" />}
       <div class="rh-bar">
         {url && document.fullscreenEnabled && (
@@ -145,7 +165,7 @@ export function RehearsalTab({ ctx }: { ctx: AdminCtx }) {
           </label>
         )}
         {page?.updatedAt != null && <span class="ads-note">{taipeiDateTime(page.updatedAt)} 更新。換新版時，把資料夾裡的檔案全部選起來</span>}
-        {url && filled > 0 && <span class="ads-note">有 {filled} 組照他們填的擺，其他組先用第一種擺法</span>}
+        {url && filled > 0 && <span class="ads-note">{filled >= total ? '每一組都照他們填的擺' : `有 ${filled} 組照他們填的擺，其他組先用第一種擺法`}</span>}
       </div>
     </div>
   );

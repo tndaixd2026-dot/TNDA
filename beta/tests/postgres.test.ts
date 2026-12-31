@@ -332,7 +332,8 @@ describe.skipIf(!ADMIN_URL)('真正的 Postgres', () => {
       const saved = async () => (await call<PlacementState>('lab_placement', { token: tokens[0] })).courses.find((c) => c.course === 'thu')!.saved;
       for (let round = 0; round < 30; round++) {
         const base = (await saved())?.at ?? 0;
-        const r = await Promise.all(tokens.map((token, i) => call<Partial<PlacementConflict> & Err>('lab_placement_save', { token, course: 'thu', form: { code: String(1 + (i % 3)), lines: [], place: '', own: names[i], note: '' }, base })));
+        // 每次內容都不同：和存好的一模一樣時不算衝突
+        const r = await Promise.all(tokens.map((token, i) => call<Partial<PlacementConflict> & Err>('lab_placement_save', { token, course: 'thu', form: { code: String(1 + (i % 3)), lines: [], place: '', own: names[i], note: `第 ${round} 次` }, base })));
         expect(r.every((x) => !x.error)).toBe(true);
         const winner = r.flatMap((x, i) => (x.conflict ? [] : [names[i]]));
         expect(winner).toHaveLength(1);

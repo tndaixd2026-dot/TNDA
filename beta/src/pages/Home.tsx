@@ -1,12 +1,12 @@
 // 同一個網址的入口：登入 → 依身分分流。
 //   學生：投資＋道具擺位＋互評　業師：評分＋投資　老師、助理、來賓：投資　後台帳號：admin/（Login.tsx）
 import type { ComponentChildren } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { COURSE_IDS, ROLE_LABEL, courseLabel, type CourseId, type MeState, type PublicState } from '../../shared/types.ts';
 import { rpc, storageGet, storageSet, useLive, useNow, type Live } from '../api.ts';
 import { Logo, PhaseBadge } from '../ui/common.tsx';
 import { peerIdle, usePeer } from '../ui/peer/store.ts';
-import { usePlacement } from '../ui/use-placement.ts';
+import { sameGroup, usePlacement } from '../ui/use-placement.ts';
 import { Login } from './Login.tsx';
 import { Mentor } from './Mentor.tsx';
 import { Peer } from './Peer.tsx';
@@ -148,10 +148,13 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
   const [tab, setTabState] = useState<StudentTab>(() => tabGet() ?? defaultTab(pub, me, now));
   // 互評的內容和自動存檔放在這裡：切到投資再回來不會掉資料，也會繼續存
   const peer = usePeer(token, live, pub, now, props.onLogout);
-  const place = usePlacement(token, pub, props.onLogout);
+  const place = usePlacement(token, pub, me, props.onLogout);
   const [placeCourse, setPlaceCourse] = useState<CourseId | null>(null);
-  const [placing, setPlacing] = useState(false);
+  // 正在填哪一組（sameGroup）；null＝沒有在填
+  const [placing, setPlacing] = useState<string | null>(null);
   const [say, setSay] = useSay();
+  // 填完回來：游標放到結果那裡，用鍵盤和螢幕報讀的人才接得下去
+  const land = useRef(false);
   function onLogout(msg?: string) {
     // 剛打的字馬上開始送，endSession 才等得到
     peer.store.flush();
@@ -179,33 +182,56 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
   const todo = peer.changed ? '組員有變' : peer.todo > 1 ? `${peer.todo} 堂沒送` : peer.todo === 1 ? '還沒送' : peer.unsent ? '改了沒送' : undefined;
   const empty = place.data?.open ? place.data.courses.filter((c) => !c.saved).length : 0;
   const placeCur = place.data?.courses.find((c) => c.course === placeCourse) ?? place.data?.courses[0];
-  if (tab === 'place' && placing && placeCur) {
-    return (
-      <PlacementEditor
-        me={me.name}
-        cur={placeCur}
-        place={place}
-        onDone={(text) => {
-          setPlacing(false);
-          setSay(text);
-          window.scrollTo(0, 0);
-        }}
-      />
-    );
+  const filling = tab === 'place' && placing !== null && !!placeCur && placing === sameGroup(placeCur);
+  function endPlacing(text: string | null) {
+    land.current = true;
+    setPlacing(null);
+    setSay(text);
+    window.scrollTo(0, 0);
   }
+  // 填到一半助教把人換到別組：這一份是原本那一組的，回到摘要看新的組
+  const moved = placing !== null && !!placeCur && placing !== sameGroup(placeCur);
+  const [movedTo, setMovedTo] = useState<string | null>(null);
+  useEffect(() => {
+    if (!moved) return;
+    setMovedTo(sameGroup(placeCur!));
+    endPlacing(null);
+  }, [moved]);
   return (
     <>
-      <AppHeader live={live} now={now} onLogout={onLogout} quiet={tab !== 'invest'}>
-        <TabButton on={tab === 'invest'} onClick={() => setTab('invest')} label="投資" hot={!!news} hint={news} />
-        <TabButton on={tab === 'place'} onClick={() => setTab('place')} label="道具" hint={empty > 1 ? `${empty} 組沒填` : empty === 1 ? '還沒填' : undefined} />
-        <TabButton on={tab === 'peer'} onClick={() => setTab('peer')} label="互評" hint={todo} />
-      </AppHeader>
       <span class="app-sr" role="status">
-        {news ? `投資${news}，可以切到投資` : null}
+        {say}
       </span>
-      {tab === 'invest' && <Market {...props} />}
-      {tab === 'place' && <Placement me={me.name} place={place} course={placeCourse} onCourse={setPlaceCourse} onEdit={() => setPlacing(true)} say={say} />}
-      {tab === 'peer' && <Peer {...props} peer={peer} onInvest={on ? () => setTab('invest') : undefined} />}
+      {filling ? (
+        <PlacementEditor me={me.name} cur={placeCur!} place={place} onDone={endPlacing} />
+      ) : (
+        <>
+          <AppHeader live={live} now={now} onLogout={onLogout} quiet={tab !== 'invest'}>
+            <TabButton on={tab === 'invest'} onClick={() => setTab('invest')} label="投資" hot={!!news} hint={news} />
+            <TabButton on={tab === 'place'} onClick={() => setTab('place')} label="道具" hint={empty > 1 ? `${empty} 組沒填` : empty === 1 ? '還沒填' : undefined} />
+            <TabButton on={tab === 'peer'} onClick={() => setTab('peer')} label="互評" hint={todo} />
+          </AppHeader>
+          <span class="app-sr" role="status">
+            {news ? `投資${news}，可以切到投資` : null}
+          </span>
+          {tab === 'invest' && <Market {...props} />}
+          {tab === 'place' && (
+            <Placement
+              me={me.name}
+              place={place}
+              course={placeCourse}
+              onCourse={setPlaceCourse}
+              onEdit={(c) => {
+                setMovedTo(null);
+                setPlacing(sameGroup(c));
+              }}
+              land={land}
+              moved={!!placeCur && movedTo === sameGroup(placeCur)}
+            />
+          )}
+          {tab === 'peer' && <Peer {...props} peer={peer} onInvest={on ? () => setTab('invest') : undefined} />}
+        </>
+      )}
     </>
   );
 }

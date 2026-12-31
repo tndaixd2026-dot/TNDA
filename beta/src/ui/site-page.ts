@@ -36,8 +36,10 @@ export function useSitePage(on: boolean, globals: (picks: PlacementCodes) => Rec
   useEffect(() => {
     if (!on) return;
     let stopped = false;
+    let again: ReturnType<typeof setTimeout> | null = null;
     setError(null);
-    rpc<PageData>('lab_preview_page', { known: cached?.updatedAt ?? null }).then(
+    // 手機換基地台時常常剛好斷一次：自己再試一次才說讀不到
+    const load = (left: number): Promise<void> => rpc<PageData>('lab_preview_page', { known: cached?.updatedAt ?? null }).then(
       (r) => {
         // 沒有新版時不會再傳內容：沿用手上的，只換擺位
         cached = r.updatedAt === null || r.html !== null ? r : { ...r, html: cached?.html ?? null };
@@ -46,11 +48,14 @@ export function useSitePage(on: boolean, globals: (picks: PlacementCodes) => Rec
       (err: unknown) => {
         if (stopped) return;
         if (cached?.html) setPage(cached);
+        else if (left > 0) again = setTimeout(() => void load(left - 1), 1000);
         else setError((err as Error).message);
       },
     );
+    void load(1);
     return () => {
       stopped = true;
+      if (again) clearTimeout(again);
     };
   }, [on, round]);
   const html = useMemo(() => (page?.html ? withGlobals(page.html, globals(page.picks ?? {})) : null), [page]);

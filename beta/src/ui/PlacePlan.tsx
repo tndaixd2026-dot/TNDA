@@ -6,8 +6,9 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { HAS_PREVIEW } from '../pages/Preview.tsx';
 import { useSitePage } from './site-page.ts';
 
-/** 多久沒有準備好就改用文字寫 */
+/** 多久沒有準備好（包括下載）就改用文字寫；先過幾秒就讓人可以自己選 */
 const PATIENCE_MS = 20_000;
+const SLOW_MS = 6_000;
 
 export interface PlanChange {
   code: string;
@@ -29,11 +30,16 @@ export function PlacePlan({ stage, code, title, onChange, onFail }: { stage: str
   useEffect(() => {
     if (broken) fail.current();
   }, [broken]);
+  const [slow, setSlow] = useState(false);
   useEffect(() => {
-    if (!url || ready) return;
+    if (ready) return;
+    const wait = setTimeout(() => setSlow(true), SLOW_MS);
     const late = setTimeout(() => fail.current(), PATIENCE_MS);
-    return () => clearTimeout(late);
-  }, [url, ready]);
+    return () => {
+      clearTimeout(wait);
+      clearTimeout(late);
+    };
+  }, [ready]);
 
   useEffect(() => {
     const on = (e: MessageEvent) => {
@@ -55,9 +61,14 @@ export function PlacePlan({ stage, code, title, onChange, onFail }: { stage: str
     <div class="plc-plan">
       {url && <iframe ref={frame} class={`plc-frame${ready ? ' on' : ''}`} src={url} title={title} sandbox="allow-scripts" />}
       {!ready && (
-        <p class="plc-wait" role="status">
-          擺位圖載入中…
-        </p>
+        <div class="plc-wait">
+          <p role="status">{slow ? '網路比較慢，擺位圖還在載入' : '擺位圖載入中…'}</p>
+          {slow && (
+            <button type="button" class="btn btn-outline" onClick={() => fail.current()}>
+              先用文字寫
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

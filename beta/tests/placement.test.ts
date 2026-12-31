@@ -72,7 +72,7 @@ describe('學生填', () => {
   it('同一秒一起存，只有一個人存得進去', async () => {
     await reset({ roster: ROSTER });
     await Promise.all([token('甲'), token('乙')]);
-    const r = await Promise.all([save('甲', 'wed', FORM), save('乙', 'wed', FORM)]);
+    const r = await Promise.all([save('甲', 'wed', FORM), save('乙', 'wed', { ...FORM, own: '乙的' })]);
     expect(r.filter((x) => x.conflict)).toHaveLength(1);
     expect((await admin()).groups.find((x) => x.stage === 'vsai-1')!.log).toHaveLength(1);
   });
@@ -83,7 +83,40 @@ describe('學生填', () => {
     expect((await save('甲', 'wed', { own: '桌子' })).error).toBe('incomplete');
     // 看不懂的代碼當作沒有
     for (const code of ['2-0y1p', '4', '<script>', 7, '2-0y1p6-0y1p6-0y1p6-0y1p6-0y1p6-0y1p6']) expect((await save('甲', 'wed', { ...FORM, code })).error, String(code)).toBe('incomplete');
-    for (const code of ['0', '3', '1-abcde01234']) expect(course(await save('丁', 'thu', { ...FORM, code }, 9e15), 'thu').saved!.code).toBe(code);
+    let at = 0;
+    for (const code of ['0', '3', '1-abcde01234']) {
+      const s = course(await save('丁', 'thu', { ...FORM, code }, at), 'thu').saved!;
+      expect(s.code).toBe(code);
+      at = s.at;
+    }
+    // 照圖擺的就不留文字寫的位置，免得兩邊講的不一樣
+    expect(course(await save('丁', 'thu', { ...FORM, place: '門口' }, at), 'thu').saved).toMatchObject({ code: FORM.code, place: '' });
+  });
+
+  it('存進去了但沒收到回覆，再按一次也算存好，不會說是別台裝置存的，也不多記一筆', async () => {
+    await reset({ roster: ROSTER });
+    const first = course(await save('甲', 'wed', FORM), 'wed').saved!;
+    const again = await save('甲', 'wed', FORM);
+    expect(again.conflict).toBeUndefined();
+    expect(course(again, 'wed').saved).toMatchObject({ by: '甲', at: first.at });
+    // 組員打開沒有改就按儲存：還是甲填的
+    expect(course(await save('乙', 'wed', FORM, first.at), 'wed').saved).toMatchObject({ by: '甲', mine: false, at: first.at });
+    expect((await admin()).groups.find((x) => x.stage === 'vsai-1')!.log).toHaveLength(1);
+  });
+
+  it('填到一半被換到別組：不會存到新的那一組；只是改組名就照存', async () => {
+    await reset({ roster: ROSTER });
+    const theirs = course(await save('丙', 'wed', { ...FORM, own: '陀螺' }), 'wed').saved!;
+    const mine = course(await save('甲', 'wed', { ...FORM, group: '第一組：風箏' }), 'wed').saved!;
+    const set = (rows: typeof ROSTER) => call<Err & { errors?: string[] }>('lab_admin_roster', { pw: PW, entries: rows, apply: true });
+    expect((await set(ROSTER.map((x) => (x.name === '乙' ? { ...x, group: '第四組：陀螺' } : x)))).errors).toEqual([]);
+    const r = await save('乙', 'wed', { ...FORM, own: '風箏', group: '第一組：風箏' }, mine.at);
+    expect([r.error, r.message]).toEqual(['group_moved', '你現在在「第四組：陀螺」，這一份是原本那一組的，沒有存進去']);
+    // 沒說是哪一組的（舊的網頁）：時間對不上也不會蓋掉
+    expect((await save('乙', 'wed', { ...FORM, own: '風箏' }, mine.at)).conflict).toBe(true);
+    expect(course(await load('丙'), 'wed').saved).toMatchObject({ own: '陀螺', at: theirs.at });
+    expect((await set(ROSTER.map((x) => (x.group === '第一組：風箏' ? { ...x, group: '第一組：大風箏' } : x)))).errors).toEqual([]);
+    expect(course(await save('甲', 'wed', { ...FORM, own: '改', group: '第一組：風箏' }, mine.at), 'wed')).toMatchObject({ group: '第一組：大風箏', saved: { own: '改' } });
   });
 
   it('太長的會切掉，格式錯誤的擋下來', async () => {
@@ -125,7 +158,7 @@ describe('助教', () => {
     expect(await load('乙')).toMatchObject({ open: false });
     expect(course(await load('乙'), 'wed').saved!.by).toBe('甲');
     await call('lab_admin_placement_open', { pw: PW, on_off: true });
-    expect((await save('甲', 'wed', FORM, first.at)).error).toBeUndefined();
+    expect((await save('甲', 'wed', { ...FORM, note: '' }, first.at)).error).toBeUndefined();
   });
 
   it('改組名、改學生姓名：擺位跟著走', async () => {
@@ -138,6 +171,16 @@ describe('助教', () => {
     expect((await set(ROSTER.map((x) => ({ ...x, group: x.group.replace('風箏', '大風箏'), name: x.name === '甲' ? '甲 → 甲一' : x.name })))).errors).toEqual([]);
     const g = (await admin()).groups.find((x) => x.stage === 'vsai-1')!;
     expect([g.saved!.by, g.log[0].by]).toEqual(['甲一', '甲一']);
+  });
+
+  it('組名和組員一起改，擺位對不到新的組：匯入前先提醒', async () => {
+    await reset({ roster: ROSTER });
+    await save('丁', 'thu', FORM);
+    const rows = ROSTER.filter((x) => !(x.name === '丁')).map((x) => (x.group === '第二組：積木' ? { ...x, group: '第二組：新積木' } : x));
+    const r = await call<{ errors: string[]; warnings: string[] }>('lab_admin_roster', { pw: PW, entries: rows, apply: false });
+    expect(r.warnings).toContain('「第二組：積木」填好的道具擺位對不到新的組，匯入後要請他們重填');
+    const same = await call<{ errors: string[]; warnings: string[] }>('lab_admin_roster', { pw: PW, entries: ROSTER.map((x) => ({ ...x, group: x.group.replace('積木', '新積木') })), apply: false });
+    expect(same.warnings.join()).not.toContain('道具擺位');
   });
 
   it('填好的代碼跟著 3D 頁面一起給；沒有姓名和文字', async () => {

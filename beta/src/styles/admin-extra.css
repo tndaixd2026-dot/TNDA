@@ -244,6 +244,12 @@
   min-height: 24px;
   font-size: 16px;
 }
+/* 斷線時下面有整條紅色提示：七個分頁剛好排滿的寬度，頁首不用再寫一次（會擠出畫面） */
+@media (max-width: 1450px) {
+  .admin-header .conn-off {
+    display: none;
+  }
+}
 @media (max-width: 1420px) {
   .admin-header {
     gap: 6px 12px;
@@ -290,10 +296,6 @@
 }
 /* 手機：七個分頁擠一行會超出畫面，改成上面編號、下面名稱；再窄就排成兩行 */
 @media (max-width: 700px) {
-  /* 斷線時下面有整條紅色提示，頁首不用再寫一次（會多擠出一行） */
-  .admin-header .conn-off {
-    display: none;
-  }
   .admin-title {
     display: none;
   }

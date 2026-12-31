@@ -1,18 +1,18 @@
 // 道具擺位的資料：放在分頁之外（Home.tsx 的 StudentPages），組員存好以後兩秒內就會更新。
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { placementForm, type PlacementConflict, type PlacementCourse, type PlacementForm, type PlacementState } from '../../shared/placement.ts';
-import type { CourseId, PublicState } from '../../shared/types.ts';
+import { placementForm, samePlacement, type PlacementConflict, type PlacementCourse, type PlacementForm, type PlacementState } from '../../shared/placement.ts';
+import { COURSE_IDS, type MeState, type PublicState } from '../../shared/types.ts';
 import { ApiError, rpc, storageGet, storageSet } from '../api.ts';
 
 export interface PlacementApi {
   data: PlacementState | null;
   failed: boolean;
   refresh: () => Promise<void>;
-  /** base：打開時看到的那一份的時間。有組員先存了就回傳 conflict，內容不會被蓋掉 */
-  save: (course: CourseId, form: PlacementForm, base: number) => Promise<'saved' | 'conflict'>;
+  /** opened：打開時是哪一組；base：打開時看到的那一份的時間。有組員先存了就回傳 conflict，內容不會被蓋掉 */
+  save: (opened: PlacementCourse, form: PlacementForm, base: number) => Promise<'saved' | 'conflict'>;
 }
 
-export function usePlacement(token: string, pub: PublicState, onLogout: (msg?: string) => void): PlacementApi {
+export function usePlacement(token: string, pub: PublicState, me: MeState, onLogout: (msg?: string) => void): PlacementApi {
   const [data, setData] = useState<PlacementState | null>(null);
   const [failed, setFailed] = useState(false);
   // 比最後一次採用的還早送出的查詢是舊的，不採用
@@ -40,9 +40,10 @@ export function usePlacement(token: string, pub: PublicState, onLogout: (msg?: s
     }
   }, [token]);
 
-  // 有人存了、助教開關了：重新問一次。問不到就每 5 秒再試
+  // 有人存了、助教開關了、自己被換到別組：重新問一次。問不到就每 5 秒再試
   const { placementAt, placementOpen } = pub.event;
-  useEffect(() => void refresh(), [refresh, placementAt, placementOpen]);
+  const groups = COURSE_IDS.map((c) => me.courses[c]?.group ?? '').join('|');
+  useEffect(() => void refresh(), [refresh, placementAt, placementOpen, groups]);
   useEffect(() => {
     if (!failed) return;
     const again = setInterval(() => void refresh(), 5000);
@@ -50,9 +51,9 @@ export function usePlacement(token: string, pub: PublicState, onLogout: (msg?: s
   }, [failed, refresh]);
 
   const save = useCallback(
-    async (course: CourseId, form: PlacementForm, base: number) => {
+    async (opened: PlacementCourse, form: PlacementForm, base: number) => {
       try {
-        const r = await rpc<PlacementState | PlacementConflict>('lab_placement_save', { token, course, form, base });
+        const r = await rpc<PlacementState | PlacementConflict>('lab_placement_save', { token, course: opened.course, form: { ...form, group: opened.group }, base });
         const id = ++seq.current;
         if ('conflict' in r) {
           take(id, r.state);
@@ -62,7 +63,7 @@ export function usePlacement(token: string, pub: PublicState, onLogout: (msg?: s
         return 'saved';
       } catch (err) {
         guard(err);
-        if (err instanceof ApiError && err.code === 'placement_closed') void refresh();
+        if (err instanceof ApiError && (err.code === 'placement_closed' || err.code === 'group_moved')) void refresh();
         throw err;
       }
     },
@@ -72,18 +73,24 @@ export function usePlacement(token: string, pub: PublicState, onLogout: (msg?: s
 }
 
 /** 填到一半的內容留在這台裝置：不小心關掉、重新整理後可以接著填 */
-interface Draft {
+export interface Draft {
   form: PlacementForm;
+  /** 開始填的時候看到的那一份 */
   base: number;
 }
 const draftKey = (name: string, c: PlacementCourse) => `lab.placement:${name}:${c.course}:${c.group}`;
 export const baseOf = (c: PlacementCourse) => c.saved?.at ?? 0;
+/** 是不是同一組：只改組名（還是同一個組號）不算換組 */
+export const sameGroup = (c: PlacementCourse) => `${c.course}:${c.stage ?? c.group}`;
 
-export function readDraft(name: string, c: PlacementCourse): PlacementForm | null {
+/** 之後有組員存了新的一份也留著：打開接著改，儲存時會再問要留哪一份 */
+export function readDraft(name: string, c: PlacementCourse): Draft | null {
   try {
     const d = JSON.parse(storageGet(draftKey(name, c)) ?? 'null') as Draft | null;
-    // 之後有人存過新的一份：舊的草稿就不要了
-    return d && d.base === baseOf(c) && typeof d.form?.own === 'string' ? { ...placementForm(null), ...d.form } : null;
+    if (!d || typeof d.form?.own !== 'string' || typeof d.base !== 'number') return null;
+    const form = { ...placementForm(null), ...d.form };
+    // 和現在存好的一樣（送出去了，只是沒收到回覆）就不用再留
+    return c.saved && samePlacement(form, placementForm(c.saved)) ? null : { form, base: d.base };
   } catch {
     return null;
   }

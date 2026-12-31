@@ -25,7 +25,7 @@ const TEST_ACCOUNTS: readonly { name: string; password: string | null; who: stri
 ];
 
 const PASSWORD_HINTS = [
-  { who: '學生', hint: '生日四碼，例如 0926' },
+  { who: '學生', hint: '帳號打本名，密碼是生日四碼，例如 0926' },
   { who: '業師、老師、助理', hint: '名牌背面的 4 碼' },
   { who: '來賓', hint: '用名牌上的名字和背面 4 碼' },
 ];

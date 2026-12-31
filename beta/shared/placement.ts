@@ -67,6 +67,11 @@ export const samePlacement = (a: PlacementForm, b: PlacementForm): boolean => JS
 /** 道具放哪裡：照圖擺的是一樣一行，用文字寫的就是那一段 */
 export const placeLines = (f: PlacementForm): string[] => (f.code !== null ? f.lines : f.place.split('\n').filter((x) => x.trim()));
 
+/** 3D 預演頁上，學生自己帶來的東西叫這個名字 */
+const OWN_LINE = '自備道具：';
+/** 圖上有沒有放自備道具：和「自己帶的道具」要對得起來，助教才知道是什麼、放哪裡 */
+export const ownOnPlan = (f: PlacementForm): boolean => f.code !== null && f.lines.some((x) => x.startsWith(OWN_LINE));
+
 /** 給助教貼到群組的文字 */
 export function placementText(groups: AdminPlacementGroup[]): string {
   const done = groups.filter((g) => g.saved).length;

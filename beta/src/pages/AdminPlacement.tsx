@@ -120,7 +120,7 @@ function Group({ g }: { g: AdminPlacementGroup }) {
           <p>還沒有人填</p>
         )}
         {s && s.code !== null && g.stage && (
-          <button type="button" class="link-btn" onClick={() => openRehearsal(`#set-${g.stage}`)}>
+          <button type="button" class="link-btn" onClick={() => openRehearsal(`#set-${g.stage}-${s.code}`)}>
             在圖上看
           </button>
         )}

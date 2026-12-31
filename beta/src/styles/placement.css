@@ -22,6 +22,37 @@
   gap: 8px;
 }
 
+/* 填到一半、圖沒有打開 */
+.plc-half {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  font-size: 15px;
+  color: var(--ink-700);
+}
+.plc-half .link-btn,
+.plc-wrote .link-btn {
+  min-height: 44px;
+  color: var(--orange-700);
+  padding: 0;
+  font-size: 16px;
+}
+.plc-half .btn {
+  min-height: 44px;
+  font-size: 16px;
+}
+.plc-moved,
+.plc-tip {
+  padding: 10px 12px;
+  background: var(--ink-100);
+  font-size: 16px;
+  font-weight: 700;
+}
+.plc-moved {
+  margin-bottom: 16px !important;
+}
+
 /* 填好的內容 */
 .plc-ans {
   margin: 0;
@@ -172,11 +203,36 @@
 }
 .plc-wait {
   position: absolute;
-  top: 40%;
+  top: 36%;
   left: 0;
   right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
   text-align: center;
   font-size: 16px;
+}
+/* 換成圖之前寫的文字 */
+.plc-wrote {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 4px var(--gutter-r) 4px var(--gutter-l);
+  border-bottom: 1px solid var(--ink-200);
+  font-size: 15px;
+}
+.plc-wrote p {
+  flex: 1 1 0;
+  min-width: 0;
+  max-height: 44px;
+  overflow: auto;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.plc-wrote .link-btn {
+  flex: none;
 }
 .plc-page {
   flex: 1 1 0;

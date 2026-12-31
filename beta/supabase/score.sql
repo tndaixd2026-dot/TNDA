@@ -385,6 +385,12 @@ begin
             where mv.new_grp is not null and exists (select 1 from lab.score s where s.course = c and s.grp = mv.old_grp
                                                        and num_nonnulls(s.creative, s.visual, s.experience) > 0)
             group by mv.new_grp having count(*) > 1) m);
+    -- 填好的道具擺位跟不到新的組：組名和組員一起改了一半以上
+    res := res || array(
+      select format('「%s」填好的道具擺位對不到新的組，匯入後要請他們重填', mv.old_grp)
+      from lab.group_moves(c, cmp) with ordinality as mv(old_grp, new_grp, o)
+      join lab.placement p on p.course = c and p.grp = mv.old_grp
+      where mv.new_grp is null order by mv.o);
   end loop;
   -- 和業師、老師、助理、來賓同名：匯入後變成學生（見 ensure_student_accounts）
   res := res || array(
@@ -1500,8 +1506,9 @@ begin
 end
 $$;
 
--- 存這一組的擺位。base＝打開時看到的那一份的時間（還沒有人填過是 0）：
--- 填的這段時間有組員先存了，就不蓋掉，回傳 conflict 和現在的內容，讓學生決定要留哪一份
+-- 存這一組的擺位。form.group＝打開時是哪一組；base＝打開時看到的那一份的時間（還沒有人填過是 0）：
+-- 填的這段時間有組員先存了，就不蓋掉，回傳 conflict 和現在的內容，讓學生決定要留哪一份。
+-- 內容和現在這一份一樣就當作存好了（手機訊號不好時會重送），不多記一筆
 create or replace function public.lab_placement_save(token text, course text, form jsonb, base numeric default null) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -1510,28 +1517,33 @@ declare
   v_base numeric := coalesce(base, 0);
   v_grp text;
   v_name text;
+  v_from text;
   v_code text;
   v_lines jsonb;
   v_place text;
   v_own text;
   v_note text;
   v_at timestamptz;
+  v_now lab.placement;
 begin
   if v_key is null then return lab.err('bad_session', '請重新登入'); end if;
   if lab.role_of(v_key) <> 'student' then return lab.err('forbidden', '只有學生要填道具擺位'); end if;
   if not lab.valid_course(v_course) then return lab.err('bad_course', '場次錯誤'); end if;
+  -- 助教正在匯入名單、改組名：等他改完再看是哪一組
+  perform 1 from lab.course co where co.course = v_course for share;
   select r.grp, r.name into v_grp, v_name from lab.roster r where r.course = v_course and r.name_key = v_key;
   if v_grp is null then return lab.err('not_in_course', '你不在這堂課的名單上'); end if;
   if form is null or jsonb_typeof(form) <> 'object' or length(form::text) > 20000 then return lab.err('bad_form', '內容格式錯誤或太長'); end if;
+  -- 填到一半被換到別組：這一份是照原本那一組的器材擺的。只是改組名（還是同一個組號）就沒關係
+  v_from := form ->> 'group';
+  if v_from <> v_grp and lab.stage_id(v_course, v_from) is distinct from lab.stage_id(v_course, v_grp) then
+    return lab.err('group_moved', format('你現在在「%s」，這一份是原本那一組的，沒有存進去', v_grp));
+  end if;
   -- 同一組的兩個人同時存：排隊，後到的那個人才看得到前一個人存的
   perform 1 from lab.event e where e.id = 1 for update;
   if not coalesce((select e.placement_open from lab.event e where e.id = 1), false) then
     return lab.err('placement_closed', '道具擺位已經截止，要改請找助教');
   end if;
-  if exists (select 1 from lab.placement p where p.course = v_course and p.grp = v_grp and lab.ms(p.updated_at) > v_base) then
-    return jsonb_build_object('conflict', true, 'state', lab.placement_state(v_key));
-  end if;
-
   if jsonb_typeof(form -> 'code') = 'string' and form ->> 'code' ~ '^[0-3](-([0-9a-z]{5}){1,5})?$' then v_code := form ->> 'code'; end if;
   select coalesce(jsonb_agg(t.x order by t.o), '[]'::jsonb) into v_lines
   from (select lab.clean_text(e.v #>> '{}', 120) as x, e.o
@@ -1542,6 +1554,17 @@ begin
   v_own := case when jsonb_typeof(form -> 'own') = 'string' then lab.clean_text(form ->> 'own', 500) else '' end;
   v_note := case when jsonb_typeof(form -> 'note') = 'string' then lab.clean_text(form ->> 'note', 500) else '' end;
   if v_code is null and v_place = '' then return lab.err('incomplete', '還沒寫道具要放在哪裡'); end if;
+  if v_code is not null then v_place := ''; end if;
+
+  select * into v_now from lab.placement p where p.course = v_course and p.grp = v_grp;
+  if found then
+    if (v_now.code, v_now.lines, v_now.place, v_now.own, v_now.note) is not distinct from (v_code, v_lines, v_place, v_own, v_note) then
+      return lab.placement_state(v_key);
+    end if;
+    if lab.ms(v_now.updated_at) <> v_base then
+      return jsonb_build_object('conflict', true, 'state', lab.placement_state(v_key));
+    end if;
+  end if;
 
   v_at := clock_timestamp();
   insert into lab.placement (course, grp, code, lines, place, own, note, by_key, by_name, updated_at)
