@@ -1,0 +1,86 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { defineConfig, type ViteUserConfig } from 'vitest/config';
+import { demoAssets, demoBarCss, demoFiles, pgliteUrls } from './src/demo/vite-plugin.ts';
+
+// 正式版（npm run build）：連 deploy.config.json 裡的 Supabase，放到 GitHub Pages。
+// 本機版（npm run build:local，mode = standalone）：連同一台主機的 server/main.ts（開發、測試、現場備援）。
+// 示範版（npm run build:demo，mode = demo）：整個資料庫跑在瀏覽器裡，不連任何伺服器，輸出到 dist-demo/（見 src/demo/）。
+// 環境變數 VITE_SUPABASE_URL／VITE_SUPABASE_ANON_KEY 可以覆蓋 deploy.config.json。
+export default defineConfig(({ mode }) => {
+  if (mode === 'demo') return demoConfig();
+  const local = mode === 'standalone' || mode === 'development';
+  const deploy = JSON.parse(readFileSync(resolve(__dirname, 'deploy.config.json'), 'utf8')) as {
+    supabaseUrl: string;
+    supabaseAnonKey: string;
+  };
+  const url = local ? '' : (process.env.VITE_SUPABASE_URL ?? deploy.supabaseUrl);
+  const key = local ? '' : (process.env.VITE_SUPABASE_ANON_KEY ?? deploy.supabaseAnonKey);
+  return {
+    base: './',
+    define: {
+      'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(url),
+      'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(key),
+    },
+    build: {
+      outDir: 'dist',
+      // 舊一點的手機也能跑：iOS Safari 14、Android Chrome 87（含 LINE 等 App 內建瀏覽器）
+      target: ['es2020', 'safari14', 'chrome87', 'firefox78', 'edge88'],
+      sourcemap: false,
+      rollupOptions: {
+        input: {
+          student: resolve(__dirname, 'index.html'),
+          screen: resolve(__dirname, 'screen/index.html'),
+          admin: resolve(__dirname, 'admin/index.html'),
+        },
+      },
+    },
+    server: {
+      host: true,
+      proxy: {
+        '/rest': { target: 'http://localhost:8787' },
+      },
+    },
+    test: {
+      include: ['tests/**/*.test.ts', 'src/demo/**/*.test.ts'],
+      // 瀏覽器端對端測試另外用 `npm run test:e2e` 執行
+      exclude: ['tests/e2e/**', 'node_modules/**'],
+      environment: 'node',
+      testTimeout: 20_000,
+      hookTimeout: 30_000,
+    },
+  };
+});
+
+/** 示範版。環境變數見 scripts/build-demo.mjs */
+function demoConfig(): ViteUserConfig {
+  const enc = process.env.DEMO_ASSETS ?? 'wasm';
+  if (enc !== 'wasm' && enc !== 'raw' && enc !== 'text') throw new Error('DEMO_ASSETS 只能是 wasm、raw、text');
+  const localFonts = process.env.DEMO_FONTS === 'local';
+  const publicUrl = process.env.DEMO_URL ?? '';
+  const files = demoFiles(__dirname, enc);
+  const target = ['es2020', 'safari14', 'chrome87', 'firefox78', 'edge88'];
+  // PGlite 裡有 Node 才會走到的程式和用不到的 eval：建置時不用一直提醒
+  const onwarn: NonNullable<NonNullable<ViteUserConfig['build']>['rollupOptions']>['onwarn'] = (w, warn) => {
+    if (w.code !== 'EVAL' && !/externalized for browser/.test(w.message)) warn(w);
+  };
+  return {
+    root: resolve(__dirname, 'demo'),
+    publicDir: resolve(__dirname, 'public'),
+    base: './',
+    plugins: [pgliteUrls(), demoAssets(files, localFonts)],
+    define: {
+      'import.meta.env.VITE_SUPABASE_URL': '""',
+      'import.meta.env.VITE_SUPABASE_ANON_KEY': '""',
+      __DEMO_URL__: JSON.stringify(publicUrl),
+      __DEMO_FILES__: JSON.stringify(Object.fromEntries(files.map((f) => [f.key, f.file]))),
+    },
+    css: { postcss: { plugins: [demoBarCss()] } },
+    worker: {
+      format: 'iife',
+      plugins: () => [pgliteUrls()],
+      rollupOptions: { output: { inlineDynamicImports: true } },
+    },
+    build: { outDir: resolve(__dirname, 'dist-demo'), emptyOutDir: true, target, sourcemap: false, chunkSizeWarningLimit: 2000, rollupOptions: { onwarn } },
+  };
+}

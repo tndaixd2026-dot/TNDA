@@ -1,0 +1,293 @@
+/* 示範版：最上面的身分列、載入畫面。頁面放在身分列下面的捲動區，所以不會互相蓋到。
+   頁面裡的 100vh 和 position: fixed 在建置時會扣掉 --demo-bar（見 vite-plugin.ts） */
+:root {
+  /* 按鈕 44px＋下面的線 */
+  --demo-bar: 45px;
+}
+.demo-root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+.demo-page {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+html.screen-mode .demo-page {
+  overflow: hidden;
+}
+/* 直拿的手機看大螢幕：照投影的比例縮小放在中間，不要拉長成看不懂的樣子 */
+@media (max-aspect-ratio: 1/1) {
+  html.screen-mode .demo-page {
+    display: grid;
+    align-content: center;
+    gap: 16px;
+    background: #000;
+  }
+  .demo-page .screen {
+    width: 100vw;
+    height: 67.5vw;
+  }
+  .demo-page-screen::after {
+    content: '投影用的畫面，手機橫拿會變大';
+    color: #dad6d0;
+    font-size: 16px;
+    text-align: center;
+  }
+}
+
+.demo-page .join-url {
+  overflow-wrap: anywhere;
+}
+
+/* 預覽版放在別的頁面裡，螢幕常亮一定不能用：不顯示使用者處理不了的提醒 */
+.demo-page .wake {
+  display: none;
+}
+
+.demo-top {
+  position: relative;
+  z-index: 60;
+  flex: none;
+  font-family: 'Archivo', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+  font-size: 14px;
+  line-height: 1.2;
+}
+.demo-bar {
+  display: flex;
+  align-items: stretch;
+  height: var(--demo-bar);
+  padding: 0 max(8px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+  background: #000;
+  color: #fff;
+  border-bottom: 1px solid #55504a;
+  white-space: nowrap;
+}
+.demo-note,
+.demo-sync {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding-right: 10px;
+  color: #dad6d0;
+}
+.demo-note {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.demo-note strong {
+  color: #ff6e50;
+}
+.demo-sync {
+  margin-left: auto;
+  padding: 0 8px;
+}
+.demo-top button {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.demo-top button:disabled {
+  color: #b7b2ac;
+  cursor: default;
+}
+.demo-top button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -4px;
+}
+.demo-top .demo-who {
+  flex: none;
+  min-width: 44px;
+  padding: 0 11px;
+}
+.demo-top .demo-who:hover,
+.demo-top .demo-restart:hover {
+  background: #2a2724;
+}
+.demo-top .demo-who[aria-pressed='true'],
+.demo-top .demo-switch,
+.demo-top .demo-restart.on {
+  background: #ff4f2c;
+  color: #000;
+}
+.demo-top .demo-who[aria-pressed='true']:focus-visible,
+.demo-top .demo-switch:focus-visible,
+.demo-top .demo-restart.on:focus-visible {
+  outline-color: #000;
+}
+.demo-top .demo-restart {
+  flex: none;
+  padding: 0 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.demo-top .demo-restart.on {
+  text-decoration: none;
+}
+
+/* 手機：目前的身分＋「換身分」，按下去打開清單 */
+.demo-top .demo-switch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 0 14px;
+}
+.demo-bar .demo-restart + .demo-switch {
+  margin-left: 6px;
+}
+.demo-bar .demo-note + .demo-restart {
+  margin-left: auto;
+}
+.demo-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  max-height: calc(100vh - var(--demo-bar));
+  overflow: auto;
+  background: #55504a;
+  color: #fff;
+  border-bottom: 3px solid #ff4f2c;
+}
+.demo-list > * {
+  background: #161412;
+}
+.demo-top .demo-list .demo-who {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  min-height: 60px;
+  padding: 8px 14px;
+  background: #161412;
+  font-size: 16px;
+  text-align: left;
+}
+.demo-top .demo-list .demo-who[aria-pressed='true'] {
+  background: #ff4f2c;
+}
+.demo-list .demo-who small {
+  font-size: 13px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+.demo-top .demo-list .demo-restart {
+  min-height: 60px;
+  background: #161412;
+  font-size: 16px;
+}
+.demo-top .demo-list .demo-restart.on {
+  background: #ff4f2c;
+}
+.demo-list .demo-sync {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.demo-list .demo-sync:empty {
+  display: none;
+}
+@media (min-width: 560px) {
+  .demo-list {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.demo-boot {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 24px;
+  background: #000;
+  color: #fff;
+}
+.demo-boot-box {
+  width: min(420px, 100%);
+}
+.demo-boot h1 {
+  margin: 0 0 24px;
+  font-family: 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+  font-size: 44px;
+  font-weight: 900;
+  line-height: 1.15;
+}
+.demo-boot p {
+  margin: 12px 0 0;
+  font-size: 16px;
+}
+.demo-boot .demo-boot-tag {
+  margin: 0 0 8px;
+  color: #ff6e50;
+  font-weight: 700;
+}
+.demo-boot-detail {
+  margin-top: 16px;
+  color: #b7b2ac;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.demo-boot-detail summary {
+  min-height: 44px;
+  line-height: 44px;
+  cursor: pointer;
+}
+.demo-boot-detail p {
+  margin: 0;
+  font-size: 14px;
+}
+.demo-boot .demo-boot-size {
+  margin-top: 2px;
+  color: #b7b2ac;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.demo-progress {
+  height: 16px;
+  border: 2px solid #fff;
+}
+.demo-progress span {
+  display: block;
+  height: 100%;
+  background: #ff4f2c;
+  transition: width 120ms linear;
+}
+.demo-retry {
+  min-height: 48px;
+  margin-top: 20px;
+  padding: 0 24px;
+  border: 2px solid #ff4f2c;
+  background: #ff4f2c;
+  color: #000;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.demo-ask-title {
+  font-size: 22px;
+  line-height: 1.4;
+  white-space: pre-line;
+}
+@media (prefers-reduced-motion: reduce) {
+  .demo-progress span {
+    transition: none;
+  }
+}

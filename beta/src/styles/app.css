@@ -1,0 +1,878 @@
+/* 共用頁首與分頁（Home.tsx） */
+
+/* 只給螢幕報讀的文字 */
+.app-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.app-loading {
+  min-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+}
+
+.app-head {
+  --head-row: 48px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+  padding: env(safe-area-inset-top) var(--gutter-r) 0 var(--gutter-l);
+}
+.app-head :focus-visible {
+  outline-color: var(--tnda-white);
+}
+.app-head-row {
+  display: flex;
+  align-items: center;
+  gap: 0 12px;
+  min-height: 60px;
+}
+.app-head .logo {
+  flex: none;
+}
+.app-head-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+.app-head-title strong {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-size: 16px;
+}
+.app-head-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-head-title .role-tag {
+  flex: none;
+  padding: 1px 6px;
+}
+.app-head-title > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  color: var(--ink-200);
+  white-space: nowrap;
+}
+.app-head-phase {
+  flex: none;
+  order: 3;
+  margin-left: auto;
+}
+.app-head .phase-pending {
+  color: var(--ink-200);
+}
+.app-head-out {
+  flex: none;
+  order: 4;
+  min-width: 44px;
+  min-height: 44px;
+  margin-right: -8px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--ink-200);
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.app-head-title ~ .app-head-out:nth-child(3) {
+  margin-left: auto;
+}
+.app-head-out:hover {
+  color: var(--tnda-white);
+}
+
+.app-tabs {
+  display: flex;
+  order: 2;
+  align-self: stretch;
+  margin-left: 12px;
+}
+.app-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 20px;
+  border: 0;
+  border-bottom: 4px solid transparent;
+  border-top: 4px solid transparent;
+  background: none;
+  color: var(--ink-200);
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.app-tab.on {
+  color: var(--tnda-white);
+  border-bottom-color: var(--tnda-orange);
+}
+.app-tab:hover:not(.on):not(.hot) {
+  color: var(--tnda-white);
+}
+.app-tab:focus-visible {
+  outline-offset: -4px;
+}
+.app-tab-hint {
+  padding: 2px 6px;
+  background: var(--ink-700);
+  color: var(--tnda-white);
+  font-size: 13px;
+  line-height: 1.3;
+}
+.app-tab.on .app-tab-hint {
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+}
+/* 開盤中但人在互評頁：分頁變成一顆橘色按鈕，不擋住正在填的東西 */
+.app-tab.hot {
+  z-index: 0;
+  color: var(--tnda-black);
+}
+.app-tab.hot::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  right: 2px;
+  bottom: 2px;
+  left: 2px;
+  background: var(--tnda-orange);
+  animation: hot-tab 1s var(--ease-standard) 3;
+}
+.app-tab.hot .app-tab-hint {
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+}
+@keyframes hot-tab {
+  50% {
+    background: var(--tnda-white);
+  }
+}
+.app-tab-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  background: var(--tnda-orange);
+}
+.app-head-off {
+  margin: 0 calc(var(--gutter-r) * -1) 0 calc(var(--gutter-l) * -1);
+  padding: 4px 16px;
+  background: var(--tnda-white);
+  border-bottom: 2px solid var(--tnda-black);
+  color: var(--orange-700);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.app-head-phase .phase-badge {
+  font-size: 14px;
+  letter-spacing: 0;
+}
+
+@media (max-width: 640px) {
+  .app-head-row {
+    flex-wrap: wrap;
+    min-height: 0;
+    padding-top: 2px;
+  }
+  .app-head-title {
+    flex: 1 1 0;
+    min-height: var(--head-row);
+    justify-content: center;
+  }
+  .app-head-phase {
+    margin-left: 0;
+  }
+  .app-head-phase .phase-badge {
+    padding: 6px 7px;
+  }
+  .app-tabs {
+    order: 5;
+    flex: 1 0 100%;
+    margin: 0;
+  }
+  .app-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 46px;
+    padding: 0 8px;
+  }
+  /* 往下捲時第一列捲走，只留分頁那一列 */
+  .app-head-tabs {
+    top: calc(-2px - var(--head-row));
+  }
+  /* 用鍵盤走到「登出」：第一列要露出來 */
+  .app-head-tabs:has(.app-head-out:focus-visible) {
+    top: 0;
+  }
+}
+@media (max-width: 359px) {
+  .app-head-row {
+    gap: 0 8px;
+  }
+  /* 暗盤倒數那一格最寬，窄螢幕縮一點才不會蓋到堂課名稱 */
+  .app-head-phase .phase-badge {
+    gap: 4px;
+    padding: 6px 5px;
+    font-size: 13px;
+  }
+  .app-tab {
+    gap: 6px;
+  }
+}
+/* 手機橫拿等矮螢幕：頁首不固定，留給內容 */
+@media (max-height: 500px) {
+  .app-head {
+    position: static;
+  }
+}
+
+
+/* =====================================================================
+   投資頁（Student.tsx）：學生、來賓、業師共用
+   橘底只代表「現在台上的那一組」；其他都是黑、白
+   ===================================================================== */
+.student {
+  display: block;
+  max-width: 592px;
+  margin: 0 auto;
+  padding: 12px var(--gutter-r) calc(80px + env(safe-area-inset-bottom)) var(--gutter-l);
+}
+.student h2,
+.student p {
+  margin: 0;
+}
+
+/* ---------- 現在的狀況 ---------- */
+.mk-now {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 12px 14px 14px;
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+  font-size: 16px;
+}
+.mk-kicker {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 15px;
+  font-weight: 700;
+}
+/* 簡報／演示／講評、剩多久：整頁最大的字 */
+.mk-big {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 12px;
+  font-family: var(--font-cjk);
+  font-size: clamp(30px, 9.6vw, 40px);
+  font-weight: 900;
+  line-height: 1.2;
+}
+.mk-big > span {
+  white-space: nowrap;
+}
+.mk-big small {
+  margin-right: 8px;
+  font-size: 16px;
+  font-weight: 700;
+}
+.mk-clock {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 0.94em;
+}
+.mk-when {
+  font-size: 18px;
+}
+.mk-when strong {
+  font-size: 22px;
+}
+.mk-left {
+  font-variant-numeric: tabular-nums;
+}
+.mk-track {
+  display: flex;
+  gap: 4px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.mk-track li {
+  flex-basis: 0;
+  /* 簡報只有 3 分鐘，320px 也要放得下兩個字 */
+  min-width: 2.6em;
+  color: var(--ink-200);
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.mk-track li.on {
+  color: var(--tnda-white);
+  font-weight: 800;
+}
+.mk-track li > i {
+  display: block;
+  height: 10px;
+  background: rgba(255, 255, 255, 0.26);
+}
+.mk-track li > i > i {
+  display: block;
+  height: 100%;
+  background: var(--tnda-white);
+}
+.mk-track li.on > i > i {
+  background: var(--tnda-orange);
+}
+.mk-turn {
+  padding: 4px 0 12px;
+  font-size: 16px;
+}
+
+/* 台上那組：黑底是時間，橘底是那一組，＋ 就在這裡 */
+.mk-stage {
+  margin-bottom: 12px;
+  border: 3px solid var(--tnda-black);
+}
+.mk-stage .mk-now {
+  margin-bottom: 0;
+  padding: 9px 11px 11px;
+}
+
+/* ---------- 餘額 ---------- */
+.wallet {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border: 2px solid var(--tnda-black);
+  color: var(--ink-700);
+  font-size: 15px;
+}
+.wallet-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  color: var(--tnda-black);
+  font-weight: 700;
+}
+.wallet-value {
+  font-size: 28px;
+  font-weight: 400;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.wallet-value small {
+  font-family: var(--font-cjk);
+  font-weight: 700;
+  font-size: 0.56em;
+}
+.wallet-in {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  margin-bottom: 16px;
+}
+.stepper > span {
+  margin-right: auto;
+  font-size: 15px;
+  font-weight: 700;
+}
+.student .seg {
+  min-height: 48px;
+  min-width: 68px;
+  padding: 6px 12px;
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.student .seg-on {
+  color: var(--tnda-white);
+}
+.mk-title {
+  margin-bottom: 8px !important;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+/* ---------- 每一組 ---------- */
+.stocks {
+  /* minmax(0, …)：組名再長也不會把卡片撐出畫面 */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+.stock {
+  padding: 12px;
+  border: 2px solid var(--tnda-black);
+  background: var(--tnda-white);
+}
+.stock-live {
+  padding: 10px 11px 11px;
+  border: 0;
+  background: var(--tnda-orange);
+  color: var(--tnda-black);
+}
+.stock-own {
+  border-color: var(--ink-300);
+  background: var(--ink-100);
+}
+.stock-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.stock-head .group-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 18px;
+  line-height: 1.4;
+}
+.student .group-nick {
+  color: inherit;
+}
+/* 台上那組的組名完整顯示，可以換行 */
+.stock-live .group-name {
+  align-items: flex-start;
+}
+.stock-live .group-name .swatch {
+  margin-top: 7px;
+  outline: 2px solid var(--tnda-black);
+}
+.stock-live .group-text {
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+.stock-live .group-nick {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.stock-quote {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.4;
+}
+.quote-total {
+  font-size: 18px;
+}
+.quote-total small {
+  margin-left: 3px;
+  font-family: var(--font-cjk);
+  font-weight: 700;
+  font-size: 14px;
+}
+.quote-rank {
+  font-size: 14px;
+  font-weight: 700;
+}
+.quote-muted {
+  flex: none;
+  color: var(--ink-700);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.8;
+}
+.stock-live .quote-muted {
+  color: var(--tnda-black);
+}
+.stock-boost-tag {
+  font-size: 16px;
+  font-weight: 700;
+}
+.stock-boost-tag strong {
+  font-size: 20px;
+  font-weight: 800;
+}
+.stock-next {
+  display: inline-block;
+  padding: 1px 8px;
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+  font-size: 14px;
+  font-weight: 700;
+}
+.stock-own-note {
+  color: var(--ink-700);
+  font-size: 15px;
+  font-weight: 700;
+}
+.stock-live .stock-own-note {
+  color: var(--tnda-black);
+}
+/* −　我投 40 萬　＋ */
+.stock-trade {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 56px;
+  gap: 8px;
+  margin-top: 8px;
+}
+.btn-round,
+.hold-amount {
+  min-height: 52px;
+  padding: 0;
+  border: 2px solid var(--tnda-black);
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+}
+.btn-round {
+  display: grid;
+  place-items: center;
+}
+.btn-round:active:not(:disabled) {
+  transform: translate(2px, 2px);
+}
+.btn-round:disabled {
+  opacity: 1;
+  border-color: var(--ink-300);
+  background: var(--ink-100);
+  color: var(--ink-300);
+}
+.student .btn-plus:not(:disabled) {
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+}
+.hold-amount {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: center;
+  justify-content: center;
+  gap: 0 8px;
+  font-size: 21px;
+  white-space: nowrap;
+}
+.hold-amount small {
+  font-family: var(--font-cjk);
+  font-weight: 700;
+  font-size: 14px;
+}
+.hold-label {
+  font-family: var(--font-cjk);
+  font-size: 14px;
+  font-weight: 700;
+}
+.hold-long {
+  font-size: 16px;
+}
+.hold-on {
+  box-shadow: inset 0 -4px 0 var(--tnda-orange);
+}
+.stock-live .hold-on {
+  box-shadow: inset 0 -4px 0 var(--tnda-black);
+}
+.stock-weighted {
+  margin-top: 6px !important;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+}
+.stock-live :focus-visible,
+.student .btn-plus:focus-visible {
+  outline: 3px solid var(--tnda-black);
+  outline-offset: 2px;
+}
+
+/* 直接輸入金額 */
+.amount-editor {
+  margin-top: 10px;
+  padding: 10px;
+  border: 2px solid var(--tnda-black);
+  background: var(--tnda-white);
+}
+.amount-editor .amount-editor-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.amount-editor .text-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  padding: 8px 10px;
+  font-size: 20px;
+  font-weight: 700;
+}
+.amount-editor .btn {
+  flex: none;
+  min-height: 48px;
+  padding: 8px 12px;
+  font-family: var(--font-cjk);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.amount-editor .unit {
+  font-weight: 700;
+}
+.amount-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.student .chip {
+  min-width: 48px;
+  min-height: 48px;
+  padding: 6px 10px;
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: 700;
+}
+.amount-preview {
+  margin-top: 8px !important;
+  color: var(--ink-700);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 倍率怎麼算 */
+.mk-how {
+  border: solid var(--tnda-black);
+  border-width: 2px 0;
+}
+.mk-how summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+.mk-how summary::-webkit-details-marker {
+  display: none;
+}
+.mk-how[open] summary .peer-icon {
+  transform: rotate(180deg);
+}
+.mk-how .payout {
+  margin: 0 0 14px;
+}
+.payout-phone .payout-rank,
+.payout-phone .payout-sub,
+.payout-phone .payout-tier-sub,
+.payout-phone .payout-tier-now {
+  font-size: 14px;
+  opacity: 1;
+}
+.payout-phone .payout-formula {
+  margin: 10px 0 0;
+  font-size: 15px;
+}
+
+/* ---------- 還沒開盤、封盤後的清單 ---------- */
+.stocks-next {
+  gap: 0;
+  border-bottom: 2px solid var(--tnda-black);
+}
+.stocks-next .stock {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 11px 8px;
+  border-width: 2px 0 0;
+  border-color: var(--tnda-black);
+}
+.mk-no {
+  flex: none;
+  min-width: 1.6em;
+  font-family: var(--font-display);
+  font-size: 15px;
+}
+.mk-who {
+  flex: 1;
+  min-width: 0;
+}
+.mk-who .group-name {
+  display: flex;
+  font-size: 17px;
+}
+.mk-who .stock-own-note {
+  display: block;
+}
+.mk-slot {
+  flex: none;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.student .card {
+  --pad-x: 14px;
+  --pad-y: 14px;
+}
+.mk-list {
+  font-size: 15px;
+}
+.mk-list h2 {
+  margin-bottom: 8px;
+  font-size: 18px;
+  font-weight: 800;
+}
+.mk-list ul,
+.mk-list ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mk-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--ink-300);
+}
+.mk-list li > .group-name {
+  flex: 1;
+}
+.mk-list .mk-no {
+  /* 橘色小字在白底要用深一點的橘 */
+  color: var(--orange-700);
+}
+.mk-amount {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+.mk-amount strong {
+  font-size: 17px;
+}
+.mk-amount small {
+  font-size: 14px;
+  font-weight: 700;
+}
+.mk-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.student .award-tag {
+  margin-left: 0;
+  font-size: 14px;
+}
+.mk-rank li {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+}
+.mk-mine {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  font-weight: 700;
+}
+.mk-cut {
+  display: block;
+  color: var(--ink-700);
+}
+.mk-cut span {
+  white-space: nowrap;
+}
+
+/* ---------- 我的報酬 ---------- */
+.result-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+  font-size: 16px;
+  /* 揭曉時捲到這裡：避開固定的頁首（手機只有分頁列固定） */
+  scroll-margin-top: 76px;
+  animation: win-open 700ms var(--ease-out) both;
+}
+.result-card h2 {
+  font-size: 18px;
+  font-weight: 800;
+}
+.result-spark {
+  position: absolute;
+  right: 16px;
+  top: 14px;
+  animation: twinkle 2.4s var(--ease-standard) infinite;
+}
+.result-value {
+  font-size: clamp(38px, 13vw, 52px);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.result-long {
+  font-size: clamp(30px, 10.4vw, 46px);
+}
+.result-value small {
+  font-family: var(--font-cjk);
+  font-weight: 700;
+  font-size: 0.5em;
+}
+.result-rank {
+  font-size: 18px;
+  font-weight: 700;
+}
+.result-rank .award-tag {
+  margin-left: 8px;
+}
+@media (max-width: 359px) {
+  .hold-label {
+    font-size: 13px;
+  }
+  .hold-amount {
+    font-size: 19px;
+  }
+  .hold-long {
+    font-size: 15px;
+  }
+  .student .seg {
+    min-width: 60px;
+    padding: 6px 8px;
+  }
+  .amount-editor {
+    padding: 8px;
+  }
+  .amount-editor .amount-editor-row {
+    gap: 6px;
+  }
+  .amount-editor .btn {
+    padding: 8px 10px;
+  }
+}

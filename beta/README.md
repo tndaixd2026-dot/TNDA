@@ -1,0 +1,51 @@
+# 期末提報「這個殼以！」整合網站：測試版
+
+把投資（PitchMarket）、學生互評、業師評分、助教後台、現場大螢幕放在同一個網站，登入後依身分進到對的畫面。
+
+這是**獨立的測試版**：從 [`invest/`](../invest/) 複製出來另外改，資料表放在自己的 `lab` schema、函式都叫 `lab_*`、瀏覽器儲存的鍵都用 `lab.` 開頭，不會碰到正式投資網的資料。**名單、組名、業師、評語全部是假的**，真的名單、生日、成績不能放進這個 repo（它是公開的）。
+
+| 路徑 | 給誰用 |
+|---|---|
+| `./` | 所有人登入。學生：互評＋投資；業師：評分＋投資；來賓：投資 |
+| `./admin/` | 助教後台：事前準備、當天現場、業師評分、學生互評、結算輸出 |
+| `./screen/` | 現場大螢幕 |
+
+## 在自己的電腦跑
+
+```bash
+npm ci
+npm run build:local && npm start      # http://localhost:8787 ，後台密碼 admin（只有本機）
+```
+
+`SCENE=peer|live|dark|award` 決定一開始的情境（互評期間、提報現場、暗盤倒數、準備頒獎），後台最上面也可以切換。
+假帳號：學生王小明（兩堂都修）、許家豪（週三）、徐子軒（週四），密碼 `0101`；業師A 到業師G，密碼 `A1234` 到 `G1234`；來賓用任何名字，密碼 `TNDA`。
+
+## 檔案
+
+| 位置 | 內容 |
+|---|---|
+| `supabase/schema.sql` | 投資：資料表、規則、登入、後台（由投資網改名而來） |
+| `supabase/score.sql` | 業師評分、天使投資獎、學生互評、各組資料、學期成績、匯出 |
+| `supabase/test-seed.sql` | **只給測試版**的假資料和情境切換，正式版不要執行 |
+| `shared/` | 前後端共用的型別、計分、Excel 匯出 |
+| `src/` | 網頁（Preact）；`src/demo/` 是整個後端跑在瀏覽器裡的預覽版 |
+| `server/` | 本機伺服器：PGlite，或設 `DATABASE_URL` 連真的 Postgres |
+
+三個 SQL 檔都可以重複執行，順序是 schema → score → test-seed。
+
+## 測試
+
+```bash
+npm run typecheck && npm test         # 型別、規則、成績、Excel
+npm run test:e2e                      # Chromium 走完整流程
+PG_TEST_URL=postgres://… npx vitest run tests/postgres.test.ts      # 真的 Postgres：權限、封盤競賽、鎖死
+BASE=http://localhost:8787 ADMIN_PW=admin USERS=50 SECONDS=60 node scripts/load-test.mjs
+npm run build:demo                    # 預覽版：一個 index.html，不用伺服器
+```
+
+壓力測試會把資料切回「提報現場」情境，只肯在測試版上執行。
+
+## 部署
+
+推到預設分支時，`.github/workflows/deploy.yml` 會把它建到 `…/beta/`。測試版的步驟沒有過，只會少掉測試版，不會擋住正式網站。
+測試版的後台密碼用 SQL 設定（`select lab.set_admin_password('…')`），不要寫進 repo。

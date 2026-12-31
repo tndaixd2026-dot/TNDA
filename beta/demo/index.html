@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="UTF-8" />
+    <title>這個殼以！期末提報測試版</title>
+    <meta
+      name="claude:search"
+      content="期末提報「這個殼以！」整合網站的測試版：學生互評和投資、業師評分、來賓投資、助教後台、現場大螢幕都在同一頁。最上面一條可以直接換身分操作，資料全部是假的。橘、黑、白的方塊風格。"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="color-scheme" content="only light" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <style>
+      body {
+        margin: 0;
+        background: #000;
+        color: #fff;
+      }
+      .first {
+        padding: 36vh 24px 0;
+        text-align: center;
+        font: 700 18px/1.5 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+      }
+      .first button {
+        display: block;
+        min-height: 48px;
+        margin: 20px auto 0;
+        padding: 0 28px;
+        border: 0;
+        background: #ff4f2c;
+        color: #000;
+        font: inherit;
+        cursor: pointer;
+      }
+    </style>
+    <script>
+      // 主程式沒有載到時要說明，不能一直停在「載入中」。這段要比主程式先執行，寫法要讓舊瀏覽器也看得懂
+      (function () {
+        function tell(text) {
+          var box = document.querySelector('.first');
+          if (!box) return;
+          box.setAttribute('role', 'alert');
+          box.textContent = text;
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = '重新整理';
+          b.onclick = function () {
+            location.reload();
+          };
+          box.appendChild(b);
+        }
+        var failed = false;
+        window.addEventListener(
+          'error',
+          function (e) {
+            var el = e.target;
+            if (failed || !el || el.tagName !== 'SCRIPT') return;
+            failed = true;
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fail);
+            else fail();
+          },
+          true
+        );
+        function fail() {
+          tell('沒有載入成功，請重新整理這一頁');
+        }
+        if (!('noModule' in document.createElement('script'))) {
+          document.addEventListener('DOMContentLoaded', function () {
+            tell('這個瀏覽器太舊，請換一台手機或用電腦打開');
+          });
+        } else
+          setTimeout(function () {
+            if (!failed) tell('網路有點慢，還在載入。等太久的話請重新整理這一頁');
+          }, 8000);
+      })();
+    </script>
+    <!--demo-fonts-->
+  </head>
+  <body data-page="student">
+    <div id="app"><p class="first">測試版載入中</p></div>
+    <script type="module" src="../src/demo/main.tsx"></script>
+  </body>
+</html>
