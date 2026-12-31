@@ -1,7 +1,8 @@
-// 當天現場的「背景音樂」：開場前和中場休息放 Spotify 播放清單。哪一台電腦都能按，聲音從負責播放的那台出來。
+// 當天現場的「背景音樂」：開場前、中場休息、散場放 Spotify 播放清單。哪一台電腦都能按，聲音從負責播放的那台出來。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { clockTime } from '../../shared/format.ts';
 import { isMusicTime, momentLabel, quietAt, type MusicState } from '../../shared/music.ts';
+import { Cover, SpotifyMark } from '../ui/NowPlaying.tsx';
 import { canAuthorize, redirectUri } from '../ui/spotify.ts';
 import { canPlayMusic } from '../ui/use-music.ts';
 import type { AdminCtx } from './AdminLive.tsx';
@@ -34,8 +35,9 @@ export function MusicCard({ ctx }: { ctx: AdminCtx }) {
 /** 什麼時候會自己停 */
 function stopNote({ music, pub }: AdminCtx): string {
   const at = quietAt(pub);
-  if (isMusicTime(music.moment) && at < Infinity) return `${clockTime(at)} ${music.moment === 'before' ? '開場' : '中場結束'}時自己停`;
-  return '開場前、中場休息用，其他時間不會自己播';
+  if (music.moment !== 'end' && isMusicTime(music.moment) && at < Infinity) return `${clockTime(at)} ${music.moment === 'before' ? '開場' : '中場結束'}時自己停`;
+  if (music.moment === 'end') return '散場時放，放完按暫停';
+  return '開場前、中場休息、散場用，其他時間不會自己播';
 }
 
 function Deck({ ctx, m }: { ctx: AdminCtx; m: MusicState }) {
@@ -48,33 +50,54 @@ function Deck({ ctx, m }: { ctx: AdminCtx; m: MusicState }) {
     if (m.playing) return void music.send({ pause: true });
     if (
       !isMusicTime(music.moment) &&
-      !(await ask({ title: `現在是${momentLabel(music.moment)}，要放音樂嗎？`, body: '平常只在開場前和中場休息放', ok: '放音樂' }))
+      !(await ask({ title: `現在是${momentLabel(music.moment)}，要放音樂嗎？`, body: '平常只在開場前、中場休息和散場放', ok: '放音樂' }))
     )
       return;
     await music.send({ play: music.moment });
   }
 
+  const starting = m.playing && m.online && s?.state !== 'playing';
   return (
     <>
-      <div class="mus-now" aria-live="polite">
-        <strong class="mus-title">{track ? track.title : headline(m, music.mine)}</strong>
-        <span class="mus-sub">{track ? track.artist : detail(m, music.mine)}</span>
-      </div>
-      <div class="mus-bar">
-        <button type="button" class="btn mus-btn" aria-label="上一首" disabled={!usable || !m.playing} onClick={() => void music.send({ skip: -1 })}>
-          <Icon d="M6 5h2.5v14H6zM20 5v14L9.5 12z" />
-        </button>
-        <button type="button" class="btn mus-btn mus-play" disabled={!usable && !m.playing} onClick={() => void toggle()}>
-          <Icon d={m.playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M7 4.5v15L20 12z'} />
-          {m.playing ? '暫停' : '播放'}
-        </button>
-        <button type="button" class="btn mus-btn" aria-label="下一首" disabled={!usable || !m.playing} onClick={() => void music.send({ skip: 1 })}>
-          <Icon d="M4 5v14l10.5-7zM15.5 5H18v14h-2.5z" />
-        </button>
-        <Volume ctx={ctx} m={m} />
+      <div class="mus-deck">
+        <Cover song={track} link={track?.link} />
+        <div class="mus-now" aria-live="polite">
+          <span class={`mus-state${s?.state === 'playing' && m.online ? ' on' : ''}`}>{track ? (starting ? '正在接上聲音' : s?.state === 'playing' ? '現在播放' : '暫停中') : '背景音樂'}</span>
+          <strong class="mus-title">
+            {track?.link ? (
+              <a href={track.link} target="_blank" rel="noreferrer">
+                {track.title}
+              </a>
+            ) : track ? (
+              track.title
+            ) : (
+              headline(m, music.mine)
+            )}
+          </strong>
+          <span class="mus-sub">{track ? track.artist : detail(m, music.mine)}</span>
+          {track && (
+            <span class="mus-from">
+              <SpotifyMark class="mus-mark" />
+              {track.album}
+            </span>
+          )}
+        </div>
+        <div class="mus-bar">
+          <button type="button" class="btn mus-btn" aria-label="上一首" disabled={!usable || !m.playing} onClick={() => void music.send({ skip: -1 })}>
+            <Icon d="M6 5h2.5v14H6zM20 5v14L9.5 12z" />
+          </button>
+          <button type="button" class="btn mus-btn mus-play" disabled={!usable && !m.playing} onClick={() => void toggle()}>
+            <Icon d={m.playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M7 4.5v15L20 12z'} />
+            {m.playing ? '暫停' : '播放'}
+          </button>
+          <button type="button" class="btn mus-btn" aria-label="下一首" disabled={!usable || !m.playing} onClick={() => void music.send({ skip: 1 })}>
+            <Icon d="M4 5v14l10.5-7zM15.5 5H18v14h-2.5z" />
+          </button>
+          <Volume ctx={ctx} m={m} />
+        </div>
       </div>
       <div class="mus-foot">
-        <span>{!m.online ? '現在沒有電腦在播' : music.mine ? '聲音從這台電腦出來，後台分頁不要關' : '聲音從另一台電腦出來'}</span>
+        <span>{!m.online ? '現在沒有電腦在播' : `${music.mine ? '聲音從這台電腦出來，後台分頁不要關' : '聲音從另一台電腦出來'}${isMusicTime(music.moment) ? '。LED 牆和電視會放封面和歌名' : ''}`}</span>
         {music.mine && (s?.state === 'login' || s?.state === 'account') ? (
           <button type="button" class="btn ads-btn ads-ink" disabled={music.busy} onClick={() => void music.claim(true)}>
             重新連接 Spotify
@@ -113,7 +136,7 @@ function headline(m: MusicState, mine: boolean): string {
     case 'ready':
     case 'playing':
     case 'paused':
-      return '準備好了';
+      return m.playing ? '正在接上聲音…' : '準備好了';
     default:
       return '正在連 Spotify…';
   }
@@ -129,8 +152,10 @@ function detail(m: MusicState, mine: boolean): string {
     case 'account':
     case 'error':
       return m.status.message ?? '再按一次播放';
+    case 'connecting':
+      return m.status.message ?? '';
     default:
-      return '';
+      return m.playing ? '' : '按播放就會放設定好的播放清單';
   }
 }
 

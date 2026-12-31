@@ -227,16 +227,30 @@ describe('npm start 啟動後三個頁面都能開', () => {
   });
 });
 
-describe('登入頁的開場動畫：走勢線捲成一顆殼', () => {
-  it('第一次開啟會播：走勢線捲成殼，再出現主題；播完才能登入；同一分頁不再播', async () => {
+describe('登入頁的開場動畫：主視覺的蛋裂開', () => {
+  it('第一次開啟會播：先排出蛋，再裂開；播完才能登入；同一分頁不再播', async () => {
     const page = await openPhone();
     await page.goto(base + '/');
     await page.locator('.intro').waitFor();
     await expect(page.locator('.login-inner').getAttribute('inert')).resolves.not.toBeNull();
-    // 走勢線畫完（殼成形）才出現標題
-    await page.locator('.intro-art').waitFor();
-    await expect(page.locator('.intro-title').count()).resolves.toBe(0);
-    await page.locator('.intro-title').waitFor({ timeout: 8000 });
+    await page.locator('.intro-stage-draw').waitFor();
+    await page.locator('.intro-stage-hatch').waitFor({ timeout: 8000 });
+    // 真的有畫出東西：蛋的白、標題的橘、小雞的黃
+    await page.waitForTimeout(1200);
+    const colors = await page.locator('canvas.intro-art').evaluate((el) => {
+      const c = el as HTMLCanvasElement;
+      const { data } = c.getContext('2d')!.getImageData(0, 0, c.width, c.height);
+      const n = { white: 0, orange: 0, yellow: 0 };
+      for (let i = 0; i < data.length; i += 4) {
+        const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+        // 字很細，邊緣會比較暗
+        if (r > 180 && g > 180 && b > 180) n.white++;
+        else if (r > 210 && g > 50 && g < 100 && b < 70) n.orange++;
+        else if (r > 120 && g > r * 0.7 && b < 40) n.yellow++;
+      }
+      return n;
+    });
+    for (const n of Object.values(colors)) expect(n).toBeGreaterThan(500);
     await page.locator('.intro').waitFor({ state: 'detached', timeout: 4000 });
     await expect(page.locator('.login-inner').getAttribute('inert')).resolves.toBeNull();
     await page.getByLabel('名牌上的名字').fill('王小明');
@@ -263,8 +277,8 @@ describe('登入頁的開場動畫：走勢線捲成一顆殼', () => {
       if (m) calls.push(m[1]);
     });
     await page.goto(base + '/?intro=1');
-    await page.locator('.intro-title').waitFor();
-    expect((await page.locator('.intro').innerText()).replace(/\s/g, '')).toBe('這個殼以！115-1期末提報跳過');
+    await page.locator('.intro-stage-hatch').waitFor();
+    expect((await page.locator('.intro').innerText()).replace(/\s/g, '')).toBe('>HATCH_SUCCESS_跳過');
     expect(new Set(calls)).toEqual(new Set(['lab_state']));
     await page.locator('.intro').waitFor({ state: 'detached', timeout: 5000 });
     // 登入頁下面有測試帳號（只有測試版才有），所以看不在測試帳號裡的學生
@@ -279,6 +293,28 @@ describe('登入頁的開場動畫：走勢線捲成一顆殼', () => {
     await page.getByLabel('名牌上的名字').waitFor();
     await expect(page.locator('.intro').count()).resolves.toBe(0);
     await ctx.close();
+  });
+});
+
+describe('登入頁的現場模擬圖', () => {
+  it('不用登入就能打開 3D 和 2D，按「回首頁」或上一頁都回到登入頁；還沒放上來時說明', async () => {
+    const phone = await openPhone();
+    await phone.goto(base + '/?intro=0');
+    await phone.getByRole('link', { name: /3D 現場/ }).click();
+    await phone.getByText('模擬圖還沒放上來').waitFor();
+    // 真的頁面不在 repo 裡：用一個把網址印出來的小網頁代替
+    const html = `<!DOCTYPE html><html><head></head><body><p id="at"></p><script>document.getElementById('at').textContent=(location.hash||'3d')+' '+self.origin</script></body></html>`;
+    await admin('lab_admin_page_save', { page: 'public', html });
+    await phone.reload();
+    await phone.frameLocator('.pv-frame').getByText('3d null').waitFor();
+    await phone.getByRole('link', { name: '回首頁' }).click();
+    await phone.getByLabel('密碼', { exact: true }).waitFor();
+    await phone.getByRole('link', { name: /2D 道具圖/ }).click();
+    await phone.frameLocator('.pv-frame').getByText('#props null').waitFor();
+    await phone.goBack();
+    await phone.getByLabel('密碼', { exact: true }).waitFor();
+    await admin('lab_admin_page_save', { page: 'public', html: null });
+    await phone.context().close();
   });
 });
 
@@ -742,7 +778,7 @@ describe('背景音樂（假的 Spotify）', () => {
       constructor(o) { this.o = o; this.on = {}; sp.me = this; }
       addListener(e, cb) { this.on[e] = cb; }
       emit(e, x) { this.on[e] && this.on[e](x); }
-      state() { return { paused: !sp.playing, context: { uri: sp.uri || null }, track_window: { current_track: { name: '第 ' + sp.track + ' 首歌', artists: [{ name: '測試樂團' }] } } }; }
+      state() { return { paused: !sp.playing, context: { uri: sp.uri || null }, track_window: { current_track: { name: '第 ' + sp.track + ' 首歌', uri: 'spotify:track:T1b2C3d4E5f6G7h8I9j0Kl', artists: [{ name: '測試樂團' }], album: { name: '測試專輯', images: [{ url: 'https://i.scdn.co/image/ab67616d00001e02' + sp.track, width: 300, height: 300 }] } } } }; }
       set(p) { sp.playing = p; this.emit('player_state_changed', this.state()); }
       async connect() { this.o.getOAuthToken((t) => { sp.token = t; sp.connected = true; setTimeout(() => this.emit('ready', { device_id: 'dev1' }), 50); }); return true; }
       disconnect() { sp.connected = false; sp.playing = false; }
@@ -756,7 +792,11 @@ describe('背景音樂（假的 Spotify）', () => {
     } };
     window.onSpotifyWebPlaybackSDKReady();`;
 
+  /** 專輯封面：不要真的去 Spotify 拿 */
+  const fakeCover = (page: Page) => page.route('https://i.scdn.co/**', (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"/>' }));
+
   async function fakeSpotify(page: Page) {
+    await fakeCover(page);
     const seen = { logins: 0, refreshes: 0, delay: 0 };
     let challenge = '';
     await page.route('https://accounts.spotify.com/authorize?**', async (r) => {
@@ -822,6 +862,7 @@ describe('背景音樂（假的 Spotify）', () => {
 
     // 另一台（手機）按播放，聲音從電腦出來；電腦切到別的分頁也不會斷
     const phone = await openPhone();
+    await fakeCover(phone);
     await loginAdmin(phone);
     const remote = phone.locator('.mus');
     await remote.getByText('聲音從另一台電腦出來').waitFor();
@@ -882,6 +923,29 @@ describe('背景音樂（假的 Spotify）', () => {
     const before = await step.textContent();
     await pc.keyboard.press('ArrowRight');
     await expect.poll(() => step.textContent()).not.toBe(before);
+    // 散場：可以再放音樂，LED 牆和電視都有專輯封面和歌名；按暫停就收掉
+    await admin('lab_admin_stage', { action: 'end' });
+    const walls = [await openScreen(), await openScreen()];
+    for (const [i, p] of walls.entries()) {
+      await fakeCover(p);
+      await p.goto(base + (i ? '/screen/?tv' : '/screen/?led'));
+      await p.getByText('謝謝大家').waitFor();
+    }
+    expect(await walls[0].locator('.song').count()).toBe(0);
+    await step.getByText('散場').waitFor();
+    await card.getByText('散場時放，放完按暫停').waitFor();
+    await card.getByRole('button', { name: '播放', exact: true }).click();
+    await expect.poll(async () => (await sp(pc)).loud).toBe(true);
+    const track = (await sp(pc)).track;
+    for (const p of walls) {
+      await p.locator('.song', { hasText: `第 ${track} 首歌` }).waitFor();
+      await p.getByRole('img', { name: '專輯封面：測試專輯' }).waitFor();
+    }
+    await card.getByRole('button', { name: '暫停' }).click();
+    for (const p of walls) {
+      await p.locator('.song').waitFor({ state: 'detached', timeout: 15_000 });
+      await p.context().close();
+    }
     await scene('break');
 
     // 登出後台：馬上停；Spotify 的憑證沒有送到我們的伺服器

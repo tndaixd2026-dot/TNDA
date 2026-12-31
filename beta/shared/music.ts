@@ -1,4 +1,4 @@
-// 背景音樂：開場前、中場休息時放 Spotify。流程走到下一段就自己停，不會在報告或頒獎時響起來。
+// 背景音樂：開場前、中場休息、散場時放 Spotify。流程走到下一段就自己停，不會在報告或頒獎時響起來。
 import { COURSE_IDS, type PublicState } from './types.ts';
 
 /** 後台看到的狀態（lab_admin_music）。Spotify 的登入資料只留在播放的那台電腦，不在這裡 */
@@ -62,8 +62,17 @@ export function quietAt(pub: PublicState): number {
 /** 沒有名單的那一場不算 */
 const inUse = (pub: PublicState) => COURSE_IDS.map((c) => pub.courses[c]).filter((c) => c.students > 0 || c.phase !== 'pending');
 
-/** 本來就會放音樂的兩段：其他時候按播放要先確認 */
-export const isMusicTime = (moment: string) => moment === 'before' || moment === 'break';
+/** 本來就會放音樂的三段：其他時候按播放要先確認，大螢幕也只在這三段放專輯封面 */
+export const isMusicTime = (moment: string) => moment === 'before' || moment === 'break' || moment === 'end';
+
+/** 大螢幕上「現在播放」的歌（lab_now_playing，公開） */
+export interface Song {
+  title: string;
+  artist?: string;
+  album?: string;
+  cover?: string;
+  link?: string;
+}
 
 const LABEL: Record<string, string> = {
   before: '開場前',
@@ -73,5 +82,6 @@ const LABEL: Record<string, string> = {
   closed: '封盤後',
   awards: '頒獎',
   summary: '業師總結',
+  end: '散場',
 };
 export const momentLabel = (moment: string) => LABEL[moment] ?? (moment.endsWith(':dark') ? '暗盤' : '報告中');

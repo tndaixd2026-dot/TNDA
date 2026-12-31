@@ -952,6 +952,72 @@
   width: auto;
   height: 2.2em;
 }
+/* 現在播放的歌：封面整張放，不裁切、不疊東西（Spotify 的規範）。大小跟著外面的字級 */
+.song {
+  display: flex;
+  align-items: center;
+  gap: 1.3em;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40em;
+}
+.song-cover {
+  flex: none;
+  width: 8em;
+  height: 8em;
+  border-radius: 8px;
+  object-fit: contain;
+}
+.song-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-family: var(--font-cjk);
+}
+.song-title,
+.song-artist {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+.song-title {
+  font-size: 2em;
+  font-weight: 900;
+}
+.song-artist {
+  font-size: 1.6em;
+  font-weight: 700;
+}
+.song-mark {
+  flex: none;
+  width: 1.9em;
+  height: 1.9em;
+  margin-top: 0.7em;
+}
+/* 有歌的時候，左邊的字讓位給歌名 */
+.tvb-bar:has(.song) {
+  gap: 2em;
+}
+/* 投資即時，還沒開盤：主題標籤右邊的空位 */
+.pending-song {
+  grid-area: head;
+  justify-self: end;
+  align-self: start;
+  max-width: calc(100% - 22rem);
+  padding: 0.9rem 1.8rem 0.9rem 0.9rem;
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+  font-size: 0.95rem;
+}
+/* 投資即時，封盤後：最下面 */
+.screen-song {
+  margin: -0.4rem -2rem -1.6rem;
+  padding: 0.8rem 2rem;
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+  font-size: 0.8rem;
+}
 @media (prefers-reduced-motion: reduce) {
   .tvb.on {
     transition: none;

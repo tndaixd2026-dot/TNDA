@@ -207,11 +207,12 @@ export interface SlideScene {
   recap?: RecapCourse[];
 }
 
-/** 大螢幕舞台：盤況 → 頒獎 → 業師總結（管理員一步一步切換） */
+/** 大螢幕舞台：盤況 → 頒獎 → 業師總結 → 散場（管理員一步一步切換） */
 export type Stage =
   | { mode: 'market'; step: number; total: number; scene: null }
   | { mode: 'awards'; step: number; total: number; scene: AwardScene }
-  | { mode: 'summary'; step: number; total: number; scene: SlideScene };
+  | { mode: 'summary'; step: number; total: number; scene: SlideScene }
+  | { mode: 'end'; step: number; total: number; scene: null };
 
 /** teacher：學校老師、教授；staff：現場助理；guest：來賓（用投資名人的暱稱）。這三種只能投資。admin：登入後進助教後台，不能投資和評分 */
 export type Role = 'student' | 'mentor' | 'teacher' | 'staff' | 'guest' | 'admin';

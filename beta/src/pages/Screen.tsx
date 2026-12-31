@@ -7,6 +7,7 @@ import { clockTime, countdown, wan } from '../../shared/format.ts';
 import { longCountdown, taipeiDateTime } from '../../shared/score.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import { multiplierForRank, PRESENT_STAGES } from '../../shared/rules.ts';
+import { isMusicTime, musicMoment, quietAt, type Song } from '../../shared/music.ts';
 import { contentOf, SCREEN_NAME, type ScreenId } from '../../shared/screens.ts';
 import {
   COURSE_IDS,
@@ -26,6 +27,7 @@ import { PresentingBar, presentingNow } from '../ui/Presenting.tsx';
 import { GroupCarousel } from '../ui/Showcase.tsx';
 import { AwardsView, SlideView } from '../ui/Stage.tsx';
 import { KeyVisual } from '../ui/KeyVisual.tsx';
+import { SongCard, useNowPlaying } from '../ui/NowPlaying.tsx';
 import { useOpenMark, useShow } from '../ui/screens.ts';
 import { TvBreak, useTvPage, type BreakInfo } from '../ui/TvBreak.tsx';
 import { Count, Sparkle, Ticker, Wan, WinBar } from '../ui/y2k.tsx';
@@ -84,19 +86,32 @@ function Display({ id }: { id: ScreenId }) {
   useEffect(() => setScene(null), [resting, html]);
   const info: BreakInfo = rest ?? { line: '', leftMs: null, first: '' };
 
+  // 開場前、中場休息、散場有放音樂時，留一小塊放專輯封面
+  const moment = live.pub ? musicMoment(live.pub, now) : '';
+  const song = useNowPlaying(isMusicTime(moment) && content !== 'off');
+
   let body: ComponentChildren = null;
   if (content === 'off') body = <main class="screen-off" aria-label="黑畫面" />;
-  else if (content === 'kv') body = <KeyVisual connected={live.connected} />;
+  else if (content === 'end') body = <KeyVisual say={{ title: '謝謝大家' }} song={song} connected={live.connected} />;
+  else if (content === 'kv') body = <KeyVisual say={song && live.pub ? sayNow(live.pub, moment) : null} song={song} connected={live.connected} />;
   // 流程上還不是中場（場控自己選的）時，原本的中場畫面沒有東西可以放，用主視覺
-  else if (content === 'break' && (id === 'led' || !rest)) body = <KeyVisual rest={info} connected={live.connected} />;
-  else body = <MainScreen key="main" live={live} course={course} now={now} marketOnly={show === 'market'} />;
+  else if (content === 'break' && (id === 'led' || !rest)) body = <KeyVisual rest={info} song={song} connected={live.connected} />;
+  else body = <MainScreen key="main" live={live} course={course} now={now} song={song} marketOnly={show === 'market'} />;
   return (
     <>
-      {html !== null && resting && scene !== false && <TvBreak key="tv" html={html} info={info} connected={live.connected} ready={scene === true} onReady={setScene} />}
+      {html !== null && resting && scene !== false && <TvBreak key="tv" html={html} info={info} song={song} connected={live.connected} ready={scene === true} onReady={setScene} />}
       {!(resting && scene === true) && body}
       <FullButton id={id} />
     </>
   );
+}
+
+/** 主視覺下面有歌的時候，左邊寫現在是什麼 */
+function sayNow(pub: PublicState, moment: string): { title: string; line?: string } {
+  if (moment === 'break') return { title: '中場休息' };
+  if (moment === 'end') return { title: '謝謝大家' };
+  const at = quietAt(pub);
+  return { title: '即將開場', line: at < Infinity ? `${clockTime(at)} 開場` : undefined };
 }
 
 /** 全螢幕按鈕：剛打開、滑鼠移動時才出現，投影時不會擋到畫面 */
@@ -145,7 +160,7 @@ function useScreenMode() {
 }
 
 /** marketOnly：頒獎時也只放投資即時 */
-function MainScreen({ live, course, now, marketOnly }: { live: ReturnType<typeof useLive>; course: CourseId; now: number; marketOnly?: boolean }) {
+function MainScreen({ live, course, now, song, marketOnly }: { live: ReturnType<typeof useLive>; course: CourseId; now: number; song?: Song | null; marketOnly?: boolean }) {
   if (!live.pub)
     return (
       <main class="screen screen-loading">
@@ -158,7 +173,7 @@ function MainScreen({ live, course, now, marketOnly }: { live: ReturnType<typeof
 
   // 頒獎與業師總結：同一個網址，由管理員頁切換
   const stage = live.pub.stage;
-  if (stage.mode !== 'market' && !marketOnly) {
+  if ((stage.mode === 'awards' || stage.mode === 'summary') && !marketOnly) {
     const sc = stage.scene;
     const ranking = stage.mode === 'awards' && stage.scene.kind === 'ranking' ? stage.scene.course : null;
     const title = stage.mode === 'awards' ? '頒獎典禮' : '業師總結';
@@ -191,8 +206,10 @@ function MainScreen({ live, course, now, marketOnly }: { live: ReturnType<typeof
     );
   }
 
+  // 未開盤的歌放在標題右邊的空位；封盤後沒有跑馬燈，放在最下面
+  const waitingSong = pc.phase === 'closed' ? song : null;
   return (
-    <div class={`screen screen-phase-${pc.phase}${pc.phase !== 'closed' ? ' has-ticker' : ''}`}>
+    <div class={`screen screen-phase-${pc.phase}${pc.phase !== 'closed' || waitingSong ? ' has-ticker' : ''}`}>
       <header class="screen-header">
         <div class="screen-title">
           <Logo tone={pc.phase === 'pending' ? 'black' : 'white'} size={56} />
@@ -229,12 +246,18 @@ function MainScreen({ live, course, now, marketOnly }: { live: ReturnType<typeof
         </div>
       </header>
 
-      {pc.phase === 'pending' && <PendingView pub={live.pub} pc={pc} now={now} />}
+      {pc.phase === 'pending' && <PendingView pub={live.pub} pc={pc} now={now} song={song ?? null} />}
       {pc.phase === 'open' && <LiveView pc={pc} points={points} now={now} offset={live.offset} />}
       {pc.phase === 'dark' && <DarkView pc={pc} now={now} />}
       {pc.phase === 'closed' && pc.revealed && <ResultsView pc={pc} points={points} now={now} />}
       {pc.phase === 'closed' && !pc.revealed && <WaitingView pub={live.pub} pc={pc} now={now} />}
-      {pc.phase !== 'closed' && <ScreenTicker pc={pc} />}
+      {waitingSong ? (
+        <div class="screen-song">
+          <SongCard song={waitingSong} />
+        </div>
+      ) : (
+        pc.phase !== 'closed' && <ScreenTicker pc={pc} />
+      )}
     </div>
   );
 }
@@ -316,7 +339,7 @@ function JoinBox({ big }: { big?: boolean }) {
   );
 }
 
-function PendingView({ pub, pc, now }: { pub: PublicState; pc: PublicCourse; now: number }) {
+function PendingView({ pub, pc, now, song }: { pub: PublicState; pc: PublicCourse; now: number; song: Song | null }) {
   const idx = groupIndexMap(pc);
   const { darkMs } = pub;
   const start = startsAt(pub, pc.course, now);
@@ -325,9 +348,10 @@ function PendingView({ pub, pc, now }: { pub: PublicState; pc: PublicCourse; now
   const dark = darkMs % 60_000 === 0 ? `${darkMs / 60_000} 分鐘` : `${Math.round(darkMs / 1000)} 秒`;
   return (
     <main class={`screen-pending${JOIN_URL ? '' : ' no-join'}`}>
-      <Sparkle class="deco-spark p1" size="5rem" color="#fff" />
+      {/* 有放專輯封面時不能有東西疊在上面 */}
+      {!song && <Sparkle class="deco-spark p1" size="5rem" color="#fff" />}
       <Sparkle class="deco-spark p2" size="2.4rem" color="#000" />
-      <Sparkle class="deco-spark p3" size="3.2rem" color="#fff" />
+      {!song && <Sparkle class="deco-spark p3" size="3.2rem" color="#fff" />}
       <div class="pending-head">
         <ThemeTag size="lg" />
         <div class="pending-kicker">
@@ -337,6 +361,11 @@ function PendingView({ pub, pc, now }: { pub: PublicState; pc: PublicCourse; now
           {start && start.leftMs < 12 * 3600_000 && <span class="pending-left-time">還有 {longCountdown(start.leftMs)}</span>}
         </div>
       </div>
+      {song && (
+        <div class="pending-song">
+          <SongCard song={song} />
+        </div>
+      )}
       <h1 class="pending-title">
         <span class="display">PitchMarket</span>
         <span class="pending-title-zh">用 100 萬，投你看好的組</span>

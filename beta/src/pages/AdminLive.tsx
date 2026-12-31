@@ -11,6 +11,7 @@ import { ArmButton, type ConfirmOptions } from '../ui/confirm.tsx';
 import { presentingNow, type PresentingNow } from '../ui/Presenting.tsx';
 import type { Music } from '../ui/use-music.ts';
 import { MusicCard } from './AdminMusic.tsx';
+import type { StageMode } from '../../shared/screens.ts';
 import { PollNote, StartCard, allClean, anyPresented, forgetConfirm, goAdminTab, lostConfirm, rehearsalCount, useScoring, type Polled } from './AdminScores.tsx';
 
 export type Act = (fn: string, args: Record<string, unknown>, done?: string) => Promise<boolean>;
@@ -75,7 +76,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
   const phase = (c: CourseId, action: 'open' | 'dark' | 'close' | 'reopen', done: string) => act('lab_admin_phase', { course: c, action }, done);
   const present = (g: string | null) =>
     act('lab_admin_present', { course: A, grp: g }, g ? `${short(g)}開始報告：簡報 ×1.4` : '已停止計時');
-  const stage = (action: 'market' | 'awards' | 'summary', done: string) => act('lab_admin_stage', { action }, done);
+  const stage = (action: StageMode, done: string) => act('lab_admin_stage', { action }, done);
 
   // 換頁一律送「跳到第幾步」：簡報筆連按、上一個請求還沒回來時多按，都只會走到同一步，不會跳過揭曉
   const sending = useRef(false);
@@ -92,11 +93,13 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
     }
   }
 
+  /** 頒獎、總結才有上一步、下一步 */
+  const stepping = st.mode === 'awards' || st.mode === 'summary';
   // 簡報筆／鍵盤（頒獎、總結時）：→、PageDown、空白鍵＝下一步；←、PageUp＝上一步
   const confirmOpen = useRef(ctx.confirmOpen);
   confirmOpen.current = ctx.confirmOpen;
   useEffect(() => {
-    if (st.mode === 'market') return;
+    if (!stepping) return;
     const onKey = (e: KeyboardEvent) => {
       if (confirmOpen.current) return;
       const t = e.target as HTMLElement | null;
@@ -116,9 +119,18 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
 
   // ---------- 下一步是什麼 ----------
   const unrevealed = courses.filter((c) => pub.courses[c].phase === 'closed' && !ov.courses[c].revealed);
-  const summaryAction = (key: string): MainAction =>
+  const unrevealedText = `${unrevealed.map(courseLabel).join('、')}的結果還沒在頒獎揭曉，切過去會立刻公開到所有手機（不能收回）`;
+  const endAction: MainAction = {
+    key: 'end',
+    label: '散場 →',
+    hint: '兩個螢幕都換成主視覺，可以再放音樂',
+    tier: unrevealed.length ? 3 : 1,
+    confirm: { title: '現在散場？', body: unrevealedText, ok: '散場', tone: 'danger' },
+    run: () => void stage('end', '大螢幕：散場'),
+  };
+  const summaryAction = (): MainAction =>
     ov.slides.length === 0
-      ? { key, label: '頒獎結束', hint: '沒有總結投影片', tier: 1 }
+      ? endAction
       : {
           key: 'summary',
           label: '業師總結 →',
@@ -126,7 +138,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
           tier: unrevealed.length ? 3 : 1,
           confirm: {
             title: '切到業師總結？',
-            body: `${unrevealed.map(courseLabel).join('、')}的結果還沒在頒獎揭曉，切過去會立刻公開到所有手機（不能收回）`,
+            body: unrevealedText,
             ok: '切到業師總結',
             tone: 'danger',
           },
@@ -138,12 +150,14 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
     main =
       st.step < st.total - 1
         ? { key: 'awards', label: '下一步 →', hint: st.awardLabels[st.step + 1], tier: 1, run: () => void go(st.step + 1) }
-        : summaryAction('awards');
+        : summaryAction();
   } else if (st.mode === 'summary') {
     main =
       st.step < st.total - 1
         ? { key: 'summary', label: '下一頁 →', hint: st.slideLabels[st.step + 1], tier: 1, run: () => void go(st.step + 1) }
-        : { key: 'summary', label: '最後一頁', hint: '大螢幕停在這一頁；要看排行榜到「備用操作」切回', tier: 1 };
+        : endAction;
+  } else if (st.mode === 'end') {
+    main = { key: 'end', label: '散場', hint: '要放音樂按下面的「播放」；要看排行榜到「備用操作」切回', tier: 1 };
   } else if (courses.length === 0) {
     main = null;
   } else if (!courses.includes(A)) {
@@ -202,7 +216,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
     if (rest.length) {
       main = { key: `${rest[0]}:switch`, label: `切到${courseLabel(rest[0])}`, hint: '這一場的結果保密，頒獎時才揭曉', tier: 1, run: () => void sw(rest[0]) };
     } else if (unrevealed.length === 0) {
-      main = summaryAction('awards');
+      main = summaryAction();
     } else if (angelMissing.length) {
       // 先確認得獎組才輪到頒獎；真的來不及，「備用操作」裡還是可以直接開始
       main = {
@@ -223,7 +237,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
         <NowPanel ctx={ctx} courses={courses} live={live} next={next} />
         {main && <MainButton a={main} busy={busy} ask={ask} />}
         {st.mode === 'market' && leftover > 0 && poll.data && <StartCard ctx={ctx} poll={poll} sc={poll.data} />}
-        {st.mode !== 'market' && (
+        {stepping && (
           <div class="live-prev">
             <button class="btn btn-lg btn-outline" disabled={busy || st.step === 0} onClick={() => void go(st.step - 1)}>
               ← 上一步
@@ -289,6 +303,14 @@ function NowPanel({ ctx, courses, live, next }: { ctx: AdminCtx; courses: Course
   const A = pub.active;
   const pc = pub.courses[A];
 
+  if (st.mode === 'end') {
+    return (
+      <section class="now now-stage">
+        <div class="now-kicker">散場</div>
+        <div class="now-big">謝謝大家</div>
+      </section>
+    );
+  }
   if (st.mode !== 'market') {
     const labels = st.mode === 'awards' ? st.awardLabels : st.slideLabels;
     return (
@@ -567,7 +589,7 @@ function Backup({
   sw: (c: CourseId) => Promise<boolean>;
   phase: (c: CourseId, action: 'open' | 'dark' | 'close' | 'reopen', done: string) => Promise<boolean>;
   present: (g: string | null) => Promise<boolean>;
-  stage: (action: 'market' | 'awards' | 'summary', done: string) => Promise<boolean>;
+  stage: (action: StageMode, done: string) => Promise<boolean>;
 }) {
   const { ov, pub, busy, ask } = ctx;
   const A = pub.active;
@@ -702,6 +724,23 @@ function Backup({
           >
             {st.mode === 'summary' ? '總結從第一頁開始' : '業師總結'}
           </button>
+          <button
+            class="btn"
+            disabled={busy || st.mode === 'end'}
+            onClick={() =>
+              guarded(
+                {
+                  title: '現在散場？',
+                  body: unrevealed.length ? `${unrevealed.map(courseLabel).join('、')}的結果還沒揭曉，切過去會立刻公開到所有手機（不能收回）` : '兩個螢幕都換成主視覺',
+                  ok: '散場',
+                  tone: unrevealed.length ? 'danger' : 'accent',
+                },
+                () => stage('end', '大螢幕：散場'),
+              )
+            }
+          >
+            散場
+          </button>
         </div>
       </div>
     </details>
@@ -739,7 +778,7 @@ function Timeline({
   };
   const allRevealed = courses.length > 0 && courses.every((c) => ov.courses[c].revealed);
   const allAngel = courses.every((c) => ov.courses[c].angel.length > 0);
-  const sumDone = st.mode === 'summary' && st.step === st.total - 1;
+  const sumDone = st.mode === 'end' || (st.mode === 'summary' && st.step === st.total - 1);
   const nowRef = useRef<HTMLOListElement>(null);
   // 進度清單自動捲到「現在」那一格。只捲清單自己：scrollIntoView 會連整頁一起捲，手機一打開就跑到最下面
   useEffect(() => {
@@ -859,6 +898,11 @@ function Timeline({
                     {st.step + 1}/{st.total}
                   </span>
                 )}
+              </li>
+              <li {...item(false, 'end', st.mode === 'end')}>
+                <span class="tl-dot" />
+                散場
+                {status(false, 'end', st.mode === 'end')}
               </li>
             </ol>
           </li>
