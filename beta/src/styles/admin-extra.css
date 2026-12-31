@@ -36,7 +36,8 @@
 .xt .text-input[aria-invalid='true'] {
   border-color: var(--orange-700);
 }
-.xt .muted a {
+.xt .muted a,
+.bdg .ads-note a {
   color: var(--orange-700);
   font-weight: 700;
 }
@@ -263,7 +264,7 @@
     min-width: 0;
   }
 }
-/* 手機：五個分頁擠一行會超出畫面，改成上面編號、下面名稱 */
+/* 手機：六個分頁擠一行會超出畫面，改成上面編號、下面名稱；再窄就排成兩行 */
 @media (max-width: 640px) {
   /* 斷線時下面有整條紅色提示，頁首不用再寫一次（會多擠出一行） */
   .admin-header .conn-off {
@@ -279,7 +280,7 @@
     flex-direction: column;
     gap: 0;
     padding: 4px 0;
-    font-size: 14px;
+    font-size: 13px;
     line-height: 1.3;
   }
 }
@@ -287,8 +288,14 @@
   .admin-brand .logo-word {
     display: none;
   }
+  .admin-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
   .admin-tab {
-    font-size: 13px;
+    flex-direction: row;
+    gap: 4px;
+    font-size: 14px;
   }
 }
 @media (max-width: 640px), (max-height: 500px) {

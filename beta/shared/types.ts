@@ -213,7 +213,9 @@ export type Stage =
   | { mode: 'awards'; step: number; total: number; scene: AwardScene }
   | { mode: 'summary'; step: number; total: number; scene: SlideScene };
 
-export type Role = 'student' | 'mentor' | 'guest';
+/** teacher：學校老師、教授；staff：現場助理；guest：來賓（用投資名人的暱稱）。這三種只能投資 */
+export type Role = 'student' | 'mentor' | 'teacher' | 'staff' | 'guest';
+export const ROLE_LABEL: Record<Role, string> = { student: '學生', mentor: '業師', teacher: '老師', staff: '助理', guest: '來賓' };
 
 export interface MyCourse {
   course: CourseId;
@@ -225,7 +227,7 @@ export interface MyCourse {
   invested: number;
   remaining: number;
   /** 封盤後：有投資才有個人名次（分母只算有投資的人） */
-  /** 業師、老師、來賓：rank、of 為 null（不參加股神獎） */
+  /** 業師、老師、助理、來賓：rank、of 為 null（不參加股神獎） */
   result: { payout: number; rank: number | null; of: number | null } | null;
   /** 封盤後：因為自己沒投完而從自己那組倒扣的金額；沒登入過的人不倒扣 */
   deducted: number | null;
@@ -276,12 +278,23 @@ export interface AdminOverview {
   darkMs: number;
   roster: RosterEntry[];
   courses: Record<CourseId, AdminCourse>;
-  /** 一台裝置限一位來賓（擋同一支手機換名字重複投資） */
-  guestOneDevice: boolean;
   stage: Stage & { awardLabels: string[]; slideLabels: string[] };
   groupInfo: Record<CourseId, { group: string; slogan: string; coverVer: number | null }[]>;
   slides: AdminSlide[];
-  accounts: { name: string; role: Role; hasPassword: boolean; locked: boolean }[];
+  accounts: AdminAccount[];
+}
+
+export interface AdminAccount {
+  name: string;
+  role: Role;
+  hasPassword: boolean;
+  /** 錯太多次，現在鎖著 */
+  locked: boolean;
+  /** 名牌背面的 4 碼；學生是 null（生日不存原文） */
+  pin: string | null;
+  /** 上次登入成功之後連續輸錯幾次 */
+  fails: number;
+  loggedIn: boolean;
 }
 
 export interface AdminSlide {

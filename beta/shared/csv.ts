@@ -26,7 +26,7 @@ export function resultsCsv(course: CourseId, r: Results): string {
     ['名次（只算有投資的人）', '姓名', '組別', '已投資', '未花完', '報酬', '下注快慢（秒，同分時小者勝）'],
     ...r.investors.map((i) => [i.rank, i.name, i.group, i.invested, i.unspent, i.payout, Math.round((i.delayMs ?? 0) / 100) / 10]),
     [],
-    [`${courseLabel(course)} 業師、老師、來賓（算進各組總額，不倒扣、不排名）`],
+    [`${courseLabel(course)} 業師、老師、助理、來賓（算進各組總額，不倒扣、不排名）`],
     ['姓名', '已投資', '報酬'],
     ...(r.others ?? []).map((o) => [o.name, o.invested, o.payout]),
     [],

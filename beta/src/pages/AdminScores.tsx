@@ -27,7 +27,7 @@ const joinShort = (list: string[]) => list.map(shortGroup).join('、');
 // ---------- 後台共用的小工具 ----------
 
 /** 換到另一個分頁（Admin.tsx 監聽 lab-admin-tab） */
-export function goAdminTab(tab: 'prep' | 'live' | 'scores' | 'peers' | 'results') {
+export function goAdminTab(tab: 'prep' | 'live' | 'scores' | 'peers' | 'results' | 'rehearsal') {
   storageSet('lab.admin.tab', tab);
   window.dispatchEvent(new CustomEvent('lab-admin-tab', { detail: tab }));
 }
@@ -930,7 +930,7 @@ interface Issued {
   name: string;
   password: string;
 }
-/** 剛產生的密碼只看得到這一次：放在記憶體，切分頁回來還在，重新整理就沒了 */
+/** 剛產生的密碼先框在最上面，方便直接傳給業師；之後在「名牌帳號」查得到 */
 let issued: Issued[] = [];
 
 type JudgeField = 'home' | 'judging';
@@ -953,7 +953,7 @@ export function JudgesCard({ ctx, poll }: { ctx: AdminCtx; poll: Polled<AdminSco
   };
   const addIssued = (name: string, password: string) => {
     keep([{ name, password }, ...issued.filter((x) => x.name !== name)]);
-    // 密碼只出現這一次，框在卡片最上面：捲過去才看得到
+    // 框在卡片最上面：捲過去才看得到
     setTimeout(() => document.querySelector('.adj-issued')?.scrollIntoView({ block: 'center' }), 60);
   };
 
@@ -1003,6 +1003,7 @@ export function JudgesCard({ ctx, poll }: { ctx: AdminCtx; poll: Polled<AdminSco
       poll.setData(r.scoring);
       if (r.password) addIssued(r.name, r.password);
       ctx.notify(`${r.name}的密碼已重設`);
+      void refreshOverview(ctx);
     } catch (err) {
       ctx.notify((err as Error).message, 'error');
     } finally {
@@ -1072,7 +1073,7 @@ export function JudgesCard({ ctx, poll }: { ctx: AdminCtx; poll: Polled<AdminSco
           <div key={x.name} class="adj-issued" role="status">
             <div class="adj-issued-text">
               <span>
-                <strong>{x.name}</strong> 的密碼，只會出現這一次
+                <strong>{x.name}</strong> 的密碼，之後在「名牌帳號」查得到
               </span>
               <code class="adj-code">{x.password}</code>
             </div>
@@ -1182,8 +1183,8 @@ function AddJudge({ busy, onAdd }: { busy: boolean; onAdd: (name: string, home: 
           <input class="text-input" value={name} maxLength={40} autocomplete="off" onInput={(e) => setName((e.target as HTMLInputElement).value)} />
         </label>
         <label class="adj-field">
-          <span>密碼（空白就自動產生）</span>
-          <input class="text-input" value={password} maxLength={40} autocomplete="off" autocapitalize="off" spellcheck={false} onInput={(e) => setPassword((e.target as HTMLInputElement).value)} />
+          <span>密碼（空白就產生 4 碼）</span>
+          <input class="text-input" value={password} maxLength={4} inputMode="numeric" pattern="[0-9]{4}" title="4 碼數字" autocomplete="off" autocapitalize="off" spellcheck={false} onInput={(e) => setPassword((e.target as HTMLInputElement).value)} />
         </label>
         <Ticks title="屬於哪堂課" name="新業師" f="home" get={(c) => home[c]} set={(c, v) => setHome((h) => ({ ...h, [c]: v }))} />
         <button type="submit" class="btn ads-btn ads-main" disabled={busy || !name.trim()}>

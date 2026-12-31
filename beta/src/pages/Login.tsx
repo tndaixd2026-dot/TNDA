@@ -1,7 +1,7 @@
 // 登入：同一個網址，登入後依身分進到不同畫面（Home.tsx）。
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { LoginResult, PublicState } from '../../shared/types.ts';
-import { deviceId, rpc } from '../api.ts';
+import { rpc } from '../api.ts';
 import { Logo, pad2 } from '../ui/common.tsx';
 import { Intro, shouldPlayIntro } from '../ui/Intro.tsx';
 import { PayoutTable } from '../ui/Payout.tsx';
@@ -13,15 +13,15 @@ const TEST_ACCOUNTS: readonly { name: string; password: string; who: string }[] 
   { name: '王小明', password: '0101', who: '學生・兩堂' },
   { name: '許家豪', password: '0101', who: '學生・週三' },
   { name: '徐子軒', password: '0101', who: '學生・週四' },
-  { name: '業師A', password: 'A1234', who: '業師・週三' },
-  { name: '業師D', password: 'D1234', who: '業師・週四' },
-  { name: '測試來賓', password: 'TNDA', who: '現場來賓' },
+  { name: '業師A', password: '1001', who: '業師・週三' },
+  { name: '業師D', password: '1004', who: '業師・週四' },
+  { name: '巴菲特', password: '4001', who: '來賓的暱稱' },
 ];
 
 const PASSWORD_HINTS = [
   { who: '學生', hint: '生日四碼，例如 0403' },
-  { who: '業師', hint: '助教給你的密碼' },
-  { who: '來賓', hint: '打自己的姓名，密碼是 TNDA' },
+  { who: '業師、老師、助理', hint: '名牌背面的 4 碼' },
+  { who: '來賓', hint: '用名牌上的名字和背面 4 碼' },
 ];
 
 const RULES = ['每場 100 萬，只能投別組', '沒有上限，可以 all in', '沒投完的錢，從自己組扣', '最後 5 分鐘暗盤，金額隱藏'];
@@ -78,13 +78,13 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
   }, [intro]);
   const test = useTestMode();
 
-  async function login(who: string, name: string, pw: string, fail: (msg: string) => void, device?: string) {
+  async function login(who: string, name: string, pw: string, fail: (msg: string) => void) {
     if (busy) return;
     setBusy(who);
     setError(null);
     setTestError(null);
     try {
-      const res = await rpc<LoginResult>('lab_login', { name, password: pw, ...(device ? { device } : {}) });
+      const res = await rpc<LoginResult>('lab_login', { name, password: pw });
       onLogin(res.token);
     } catch (err) {
       fail((err as Error).message);
@@ -98,7 +98,7 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
     void login('form', value, password, (msg) => {
       setError(msg);
       pwRef.current?.select();
-    }, deviceId());
+    });
   }
 
   return (
@@ -164,6 +164,7 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => void; n
                 value={password}
                 onInput={(e) => setPassword((e.target as HTMLInputElement).value)}
                 autocomplete="current-password"
+                inputMode="numeric"
                 autocapitalize="none"
                 spellcheck={false}
                 aria-describedby="login-hints"

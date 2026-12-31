@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AdminMaterials, AdminPeer, AdminPeerStudent, AdminScoring, EventInfo, ExportData, JudgeGroup, PeerForm, PeerRawForm, PeerState } from '../shared/score.ts';
 import type { AdminOverview, CourseId, RosterEntry } from '../shared/types.ts';
-import { call, db, invest, login, phase, PW, reset, state, useInvestServer, W, type Err } from './kit.ts';
+import { account, call, db, invest, login, phase, PW, reset, state, useInvestServer, W, type Err } from './kit.ts';
 
 useInvestServer();
 
@@ -431,8 +431,8 @@ describe('名單改學生姓名', () => {
     await phase('wed', 'open');
     await invest('甲', W2, 30 * W);
     const old = await token('甲');
-    // 本人先用正確的名字以來賓身分登入過，還投了錢
-    const g = await call<{ token: string }>('lab_login', { name: '甲乙', password: 'TNDA' });
+    // 正確的名字先被建成來賓、登入過，還投了錢
+    const g = { token: await account('甲乙') };
     await call('lab_invest', { token: g.token, course: 'wed', grp: W2, amount: 99 * W });
 
     const list = as('甲', '甲 → 甲乙');

@@ -93,13 +93,15 @@ describe('瀏覽器裡的後端', { timeout: 90_000 }, () => {
     for (const [name, pw, role] of [
       ['王小明', '0101', 'student'],
       ['徐子軒', '0101', 'student'],
-      ['業師A', 'A1234', 'mentor'],
-      ['業師D', 'D1234', 'mentor'],
-      ['來賓', 'TNDA', 'guest'],
+      ['業師A', '1001', 'mentor'],
+      ['業師D', '1004', 'mentor'],
+      ['巴菲特', '4001', 'guest'],
+      ['測試老師', '2001', 'teacher'],
+      ['測試助理', '3001', 'staff'],
     ]) {
       expect((await d.call('lab_me', { token: await d.login(name, pw) })).role).toBe(role);
     }
-    const token = await d.login('業師A', 'A1234');
+    const token = await d.login('業師A', '1001');
     const grp = (await orderOf(d))[2];
     await d.call('lab_judge_save', { token, course: 'wed', grp, item: 'creative', value: 88 });
     const sc = await d.call('lab_admin_scoring', { pw: PW });
@@ -128,7 +130,7 @@ describe('瀏覽器裡的後端', { timeout: 90_000 }, () => {
 
   it('放太久再打開：同一個情境重新開始，登入還在，台上那組的時間重新算', async () => {
     const a = await device();
-    const token = await a.login('業師A', 'A1234');
+    const token = await a.login('業師A', '1001');
     const grp = (await orderOf(a))[2];
     await a.call('lab_judge_save', { token, course: 'wed', grp, item: 'creative', value: 88 });
     // 上台時間退回三小時前
@@ -203,7 +205,7 @@ describe('跨裝置同步', { timeout: 90_000 }, () => {
     expect(await total(b, g3)).toBe(await total(a, g3));
 
     // B：業師評分 → A 的助教後台看得到
-    const m = await b.login('業師A', 'A1234');
+    const m = await b.login('業師A', '1001');
     for (const [item, value] of [['creative', 91], ['visual', 82], ['experience', 73]] as const) {
       await b.call('lab_judge_save', { token: m, course: 'wed', grp: g3, item, value });
     }
@@ -249,7 +251,7 @@ describe('跨裝置同步', { timeout: 90_000 }, () => {
     const { a, b } = await pair();
     await settle({ a, b });
     const grp = (await orderOf(a))[1];
-    const [ta, tb] = [await a.login('業師B', 'B1234'), await b.login('業師B', 'B1234')];
+    const [ta, tb] = [await a.login('業師B', '1002'), await b.login('業師B', '1002')];
     const rate = (d: Device, token: string, value: number) => d.call('lab_judge_save', { token, course: 'wed', grp, item: 'visual', value });
     await Promise.all([rate(a, ta, 60), rate(b, tb, 70)]);
     await Promise.all([rate(a, ta, 61), rate(b, tb, 71)]);
@@ -286,7 +288,7 @@ describe('跨裝置同步', { timeout: 90_000 }, () => {
   it('切換情境：另一台整份換過去，之後照樣同步；推的份數不多', async () => {
     const { store, a, b } = await pair();
     await settle({ a, b });
-    const tb = await b.login('業師D', 'D1234');
+    const tb = await b.login('業師D', '1004');
     const before = store.writes();
     expect(await a.call('lab_admin_test_scene', { pw: PW, scene: 'award' })).not.toHaveProperty('error');
     await until(async () => (await b.call('lab_state')).active === 'thu', 'B 換情境');

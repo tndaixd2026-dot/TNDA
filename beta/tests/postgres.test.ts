@@ -142,7 +142,7 @@ describe.skipIf(!ADMIN_URL)('真正的 Postgres', () => {
   });
 
   describe('同時操作', () => {
-    const judgeTokens = () => Promise.all([...'ABCDEFG'].map((x) => login(`業師${x}`, `${x}1234`)));
+    const judgeTokens = () => Promise.all([...'ABCDEFG'].map((x, i) => login(`業師${x}`, String(1001 + i))));
     const snapshot = async () => (await owner.query(`select * from lab.score where course = 'wed' order by grp, name_key`)).rows;
 
     it('封盤競賽：業師一直按分數時封盤，重複 100 次；封盤後的分數不會再變，回應「存好了」的一定有存進去', async () => {
@@ -216,10 +216,11 @@ describe.skipIf(!ADMIN_URL)('真正的 Postgres', () => {
       expect(failures).toEqual([]);
     }, 60_000);
 
-    it('同一個人同時下很多單也不會超過 100 萬；來賓登入連點兩下，兩個憑證都有效', async () => {
+    it('同一個人同時下很多單也不會超過 100 萬；登入連點兩下，兩個憑證都有效', async () => {
       await scene('live');
       const order = (await call<AdminOverview>('lab_admin_overview', { pw: PW })).courses.wed.order;
-      const guests = await Promise.all(Array.from({ length: 10 }, (_, i) => Promise.all([1, 2, 3].map(() => login(`來賓${i}`, 'TNDA')))));
+      await call('lab_admin_account_save', { pw: PW, entries: Array.from({ length: 10 }, (_, i) => ({ name: `來賓${i}`, role: 'guest', password: '7777' })), apply: true });
+      const guests = await Promise.all(Array.from({ length: 10 }, (_, i) => Promise.all([1, 2, 3].map(() => login(`來賓${i}`, '7777')))));
       for (const three of guests) for (const token of three) expect((await call<MeState & Err>('lab_me', { token })).error).toBeUndefined();
       const token = guests[0][0];
       const r = await Promise.all(Array.from({ length: 40 }, (_, i) =>
@@ -412,7 +413,7 @@ describe.skipIf(!ADMIN_URL)('真正的 Postgres', () => {
           ['lab_peer_draft', { token, course: c, form: blank, base: Date.now() - rnd(3000) }],
           ['lab_peer', { token }],
         ]); })),
-        ...Array.from({ length: 6 }, () => loop(20, () => pick<[string, Record<string, unknown>]>([['lab_state', {}], ['lab_history', {}], ['lab_login', { name: pick(['來賓1', '來賓2', '臨時業師']), password: pick(['TNDA', 'abcd']) }]]))),
+        ...Array.from({ length: 6 }, () => loop(20, () => pick<[string, Record<string, unknown>]>([['lab_state', {}], ['lab_history', {}], ['lab_login', { name: pick(['來賓1', '來賓2', '臨時業師']), password: pick(['7777', 'abcd']) }]]))),
       ]);
       await owner.query('update lab.config set dark_ms = 300000 where id = 1');
       console.log(`亂按 8 秒：${[...counts.values()].reduce((a, b) => a + b, 0)} 次呼叫、${counts.size} 種函式`);

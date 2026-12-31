@@ -5,7 +5,7 @@ import type { Server } from 'node:http';
 import { afterAll, beforeAll, beforeEach, expect } from 'vitest';
 import { createApp } from '../server/app.ts';
 import { openDb, type Db } from '../server/db.ts';
-import type { AdminOverview, HistoryPoint, Lot, MeState, PublicState, Results, RosterEntry } from '../shared/types.ts';
+import type { AdminOverview, HistoryPoint, Lot, MeState, PublicState, Results, Role, RosterEntry } from '../shared/types.ts';
 
 export const W = 10_000;
 export const STUDENT_PW = '0101';
@@ -51,7 +51,7 @@ export function useInvestServer() {
 /** 每個測試從乾淨的資料開始 */
 export async function reset(opts: { darkMs?: number; roster?: RosterEntry[] } = {}) {
   await db.pg.exec(`
-    truncate lab.alloc, lab.lot, lab.presence, lab.history, lab.roster, lab.session, lab.guest_device, lab.admin_guard,
+    truncate lab.alloc, lab.lot, lab.presence, lab.history, lab.roster, lab.session, lab.admin_guard,
       lab.judge, lab.score, lab.score_log, lab.peer_form, lab.peer_item, lab.peer_adjust, lab.material, lab.extra_grade restart identity;
     delete from lab.account a;
     truncate lab.group_info;
@@ -63,7 +63,7 @@ export async function reset(opts: { darkMs?: number; roster?: RosterEntry[] } = 
       presenting = null, presenting_at = null, presented = '{}'::jsonb, angel = '[]'::jsonb, angel_revealed = false, angel_confirmed_at = null, present_order = '[]'::jsonb;
     -- 活動當天才跑測試也一樣：第一組上台固定在 10 天後（未開盤時先上來填互評不算到場）
     update lab.event set wed_start = now() + interval '10 days', thu_start = now() + interval '10 days 2 hours', official_at = null, test_mode = false;
-    update lab.config set active = 'wed', guest_one_device = true, stage_mode = 'market', stage_step = 0, version = version + 1;
+    update lab.config set active = 'wed', stage_mode = 'market', stage_step = 0, version = version + 1;
   `);
   await db.pg.query('update lab.config set dark_ms = $1 where id = 1', [opts.darkMs ?? 60_000]);
   await db.pg.query(
@@ -86,6 +86,12 @@ export async function call<T = Record<string, unknown>>(fn: string, args: Record
   });
   expect(res.status).toBe(200);
   return (await res.json()) as T;
+}
+/** 助教先建好的帳號（老師、助理、來賓、業師）：回傳登入憑證 */
+export async function account(name: string, role: Role = 'guest', password = '7777'): Promise<string> {
+  const r = await call<{ ok: boolean; errors: string[] }>('lab_admin_account_save', { pw: PW, entries: [{ name, role, password }], apply: true });
+  expect(r.errors).toEqual([]);
+  return (await call<{ token: string }>('lab_login', { name, password })).token;
 }
 export type Err = { error?: string; message?: string };
 export const state = (at = base) => call<PublicState>('lab_state', {}, at);

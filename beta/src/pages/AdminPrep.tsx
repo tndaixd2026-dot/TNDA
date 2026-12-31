@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'preact/hooks';
 import { parseRosterCsv, rosterToCsv, splitGroupLabel } from '../../shared/roster.ts';
 import { taipeiDateTime, taipeiTime, type AdminMaterials, type AdminScoring } from '../../shared/score.ts';
-import { COURSE_IDS, COURSE_SHORT, courseLabel, type AdminOverview, type CourseId, type RosterPreview } from '../../shared/types.ts';
+import { BADGE_ROLES } from '../../shared/badges.ts';
+import { COURSE_IDS, COURSE_SHORT, ROLE_LABEL, courseLabel, type AdminOverview, type CourseId, type Role, type RosterPreview } from '../../shared/types.ts';
 import { rpc } from '../api.ts';
 import { Card, Eyebrow, pad2, seriesColor } from '../ui/common.tsx';
 import { useConfirm } from '../ui/confirm.tsx';
@@ -28,6 +29,7 @@ const PREP = [
   { id: 'prep-roster', label: '名單' },
   { id: 'prep-accounts', label: '學生密碼' },
   { id: 'prep-judges', label: '業師名單' },
+  { id: 'prep-badges', label: '名牌帳號' },
   { id: 'prep-event', label: '當天時間' },
   { id: 'prep-order', label: '上台順序' },
   { id: 'prep-groups', label: '各組作品' },
@@ -59,6 +61,7 @@ export function Checklist({ ctx, sc, materials }: { ctx: AdminCtx; sc: AdminScor
   const courses = COURSE_IDS.filter((c) => ov.courses[c].groups.length > 0);
   const students = ov.accounts.filter((a) => a.role === 'student');
   const noPw = students.filter((a) => !a.hasPassword).length;
+  const badge = (r: Role) => ov.accounts.filter((a) => a.role === r);
   const info = COURSE_IDS.flatMap((c) => ov.groupInfo[c]);
   const covers = info.filter((g) => g.coverVer !== null).length;
   const slogans = info.filter((g) => g.slogan.trim()).length;
@@ -83,6 +86,10 @@ export function Checklist({ ctx, sc, materials }: { ctx: AdminCtx; sc: AdminScor
     'prep-judges': {
       ok: courses.length > 0 && courses.every((c) => homeN(c) > 0) && judgeTodo.length === 0,
       detail: sc ? [perCourse((c) => `${homeN(c)} 位`), ...judgeTodo.map(([n, t]) => `${n} ${t}`)].join('｜') : '檢查中…',
+    },
+    'prep-badges': {
+      ok: BADGE_ROLES.every((r) => badge(r).every((a) => a.hasPassword)) && badge('guest').length > 0,
+      detail: BADGE_ROLES.map((r) => `${ROLE_LABEL[r]} ${badge(r).length}`).join('｜'),
     },
     'prep-event': {
       ok: start.wed !== null && start.thu !== null,

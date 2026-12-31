@@ -186,19 +186,16 @@ interface SaveResult {
   created: number;
   updated: number;
 }
-type PasswordEntry = { name: string; role: Role; password: string };
+type PasswordEntry = { name: string; role: Role; password: string } | { name: string; role: Role; unlock: true };
 
-/** 學生密碼和來賓。業師另外在「業師名單」管理（每人一組密碼） */
+/** 學生密碼（生日四碼）。其他人的在「名牌帳號」 */
 export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview; pw: string; onChanged: () => Promise<void>; notify: Notify }) {
   const [pwCsv, setPwCsv] = useState('');
   const [busy, setBusy] = useState(false);
   /** 正在改誰的密碼 */
   const [editing, setEditing] = useState<string | null>(null);
-  const confirm = useConfirm();
   const students = ov.accounts.filter((a) => a.role === 'student');
   const noPw = students.filter((a) => !a.hasPassword);
-  const guests = ov.accounts.filter((a) => a.role === 'guest');
-  const mentors = ov.accounts.filter((a) => a.role === 'mentor').length;
 
   async function save(entries: PasswordEntry[], done: string) {
     setBusy(true);
@@ -233,34 +230,6 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
     if (await save(entries, `已設定 ${entries.length} 位學生的密碼`)) setPwCsv('');
   }
 
-  async function remove(name: string) {
-    const ok = await confirm.ask({ title: `刪除來賓「${name}」？`, body: '他的投資也會一起刪除，手機會回到登入畫面', ok: '刪除', tone: 'danger' });
-    if (!ok) return;
-    setBusy(true);
-    try {
-      await rpc('lab_admin_account_delete', { pw, name });
-      await onChanged();
-      notify(`已刪除「${name}」`);
-    } catch (err) {
-      notify((err as Error).message, 'error');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function guestRule() {
-    setBusy(true);
-    try {
-      await rpc('lab_admin_guest_rule', { pw, on_off: !ov.guestOneDevice });
-      await onChanged();
-      notify(ov.guestOneDevice ? '同一台裝置可以登入多位來賓' : '一台裝置限一位來賓');
-    } catch (err) {
-      notify((err as Error).message, 'error');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const row = (a: AdminOverview['accounts'][number]) => (
     <li key={a.name}>
       <span class="account-name">{a.name}</span>
@@ -268,7 +237,7 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
       {editing === a.name ? (
         <PasswordForm
           name={a.name}
-          placeholder={a.role === 'student' ? '生日四碼，例如 0403' : '新密碼'}
+          placeholder="生日四碼，例如 0403"
           busy={busy}
           onCancel={() => setEditing(null)}
           onSave={async (password) => {
@@ -280,9 +249,9 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
           <button type="button" class="link-btn" disabled={busy} aria-label={`${a.hasPassword ? '改密碼' : '設定密碼'}：${a.name}`} onClick={() => setEditing(a.name)}>
             {a.hasPassword ? '改密碼' : '設定密碼'}
           </button>
-          {a.role === 'guest' && (
-            <button type="button" class="link-btn" disabled={busy} aria-label={`刪除：${a.name}`} onClick={() => void remove(a.name)}>
-              刪除
+          {a.locked && (
+            <button type="button" class="link-btn" disabled={busy} aria-label={`解鎖：${a.name}`} onClick={() => void save([{ name: a.name, role: a.role, unlock: true }], `「${a.name}」可以登入了`)}>
+              解鎖
             </button>
           )}
         </span>
@@ -292,30 +261,13 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
 
   return (
     <Card id="prep-accounts" class="xt">
-      <PrepTitle id="prep-accounts" note="與來賓" />
-      <p class="muted">學生用姓名和生日四碼登入，來賓自己打名字和 TNDA 就能進來。連續錯 5 次會鎖 1 分鐘</p>
+      <PrepTitle id="prep-accounts" />
       <p class="muted">
-        業師不在這裡，到<a class="adm-inline-link" href="#prep-judges">業師名單</a>新增和改密碼，每人一組
+        學生用姓名和生日四碼登入，{students.length} 位裡有 {students.length - noPw.length} 位設好了。連續錯 5 次會先鎖住，越錯鎖越久
       </p>
-      <div class="stat-row">
-        <div class="stat">
-          <div class="stat-label">學生</div>
-          <div class="stat-value">{students.length - noPw.length}</div>
-          <div class="muted">／{students.length} 位有密碼</div>
-        </div>
-        <div class="stat">
-          <div class="stat-label">來賓</div>
-          <div class="stat-value">{guests.length}</div>
-          <div class="muted">位登入過</div>
-        </div>
-        <div class="stat">
-          <div class="stat-label">業師</div>
-          <div class="stat-value">{mentors}</div>
-          <div class="muted">位，在業師名單</div>
-        </div>
-      </div>
-
-      <h3 class="sub-title">學生密碼</h3>
+      <p class="muted">
+        業師、老師、助理、來賓在<a class="adm-inline-link" href="#prep-badges">名牌帳號</a>
+      </p>
       {noPw.length > 0 && (
         <>
           <p class="form-error">{noPw.length} 位還沒有密碼，不能登入</p>
@@ -343,20 +295,6 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
           設定密碼
         </button>
       </div>
-
-      <h3 class="sub-title">來賓</h3>
-      <p class="muted">
-        {ov.guestOneDevice
-          ? '一台裝置限一位來賓，同一支手機換名字會被擋。刪掉來賓後，那台裝置就能換人登入'
-          : '沒有限制，同一支手機換名字就能再投一次，投資會算進一飛沖天獎'}
-      </p>
-      <div class="btn-row">
-        <button type="button" class="btn btn-outline" disabled={busy} onClick={() => void guestRule()}>
-          {ov.guestOneDevice ? '取消這個限制' : '改成一台裝置限一位來賓'}
-        </button>
-      </div>
-      {guests.length === 0 ? <p class="muted">還沒有來賓登入</p> : <ul class="account-list">{guests.map(row)}</ul>}
-      {confirm.node && <OnTop>{confirm.node}</OnTop>}
     </Card>
   );
 }

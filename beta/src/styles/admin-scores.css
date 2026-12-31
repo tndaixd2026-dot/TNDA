@@ -881,6 +881,57 @@
   font-size: 17px;
 }
 
+/* ---------- 名牌帳號（事前準備） ---------- */
+.bdg-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.bdg-group {
+  margin-top: 22px;
+}
+.bdg-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
+  gap: 0 32px;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.bdg-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 14px;
+  min-height: 60px;
+  border-top: 1px solid var(--ink-300);
+}
+.bdg-who strong {
+  display: block;
+  font-size: 17px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.bdg-who > span {
+  font-size: 14px;
+}
+.bdg-pin {
+  min-width: 4.4em;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-align: right;
+}
+.bdg-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.bdg-seg {
+  margin: 10px 0 14px;
+}
+
 /* ---------- ④ 學生互評 ---------- */
 .adp-top {
   display: grid;
@@ -1338,5 +1389,34 @@
   }
   .adp-status {
     grid-column: 2 / -1;
+  }
+}
+
+/* ---------- ⑥ 3D 預演 ---------- */
+.admin.admin-tab-rehearsal {
+  max-width: none;
+}
+/* 預演頁自己會照視窗大小排版：盡量給它整個寬度和高度 */
+.rh-frame {
+  display: block;
+  width: 100%;
+  height: max(520px, calc(100dvh - var(--admin-head) - 100px));
+  border: var(--border-bold) solid var(--tnda-black);
+  background: var(--tnda-orange);
+}
+.rh-bar,
+.rh-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin: 12px 0;
+}
+.rh-note {
+  font-weight: 700;
+}
+@media (max-width: 640px) {
+  .rh-frame {
+    height: 92dvh;
   }
 }
