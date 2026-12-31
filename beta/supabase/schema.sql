@@ -76,29 +76,33 @@ create table if not exists lab.history (
 );
 create index if not exists history_course_id on lab.history (course, id);
 
--- 帳號：學生（名單匯入時自動建立，密碼 = 生日後四碼）、業師／老師、訪客（密碼預設 TNDA）
--- 業師、老師、訪客兩場都能投、每場各 100 萬；投資算進各組總額，但不倒扣、不參加股神獎
+-- 帳號：學生（名單匯入時自動建立，密碼 = 生日後四碼）；業師、老師（學校老師、教授）、助理、來賓由助教先建好，
+-- 名字和隨機 4 碼數字印在名牌背面。來賓的名字是投資界名人的暱稱，一張名牌一個帳號，不能換名字重複投資
+-- 業師、老師、助理、來賓兩場都能投、每場各 100 萬；投資算進各組總額，但不倒扣、不參加股神獎
 create table if not exists lab.account (
   name_key text primary key,
   name text not null,
-  role text not null default 'student' check (role in ('student', 'mentor', 'guest')),
+  role text not null default 'student' check (role in ('student', 'mentor', 'teacher', 'staff', 'guest')),
   salt text,
   pw_hash text,
-  -- 連續輸錯 5 次鎖 1 分鐘
+  -- 連續輸錯的次數：每 5 次鎖一次，越錯越久（見 lab_login）
   fails int not null default 0,
   locked_until timestamptz
 );
 -- 最後一次登入成功（後台的「登入過」；重設密碼就歸零）
 alter table lab.account add column if not exists login_at timestamptz;
--- 一台裝置限一位來賓：來賓的投資也算進一飛沖天獎，不能讓同一支手機換名字一直投。
--- 裝置代號是手機自己產生的亂數，資料庫只存 SHA-256。一位來賓可以用很多台裝置；帳號刪掉後，那台裝置就能換人用
-create table if not exists lab.guest_device (
-  device_hash text primary key,
-  name_key text not null,
-  at timestamptz not null default now()
+-- 名牌背面印的密碼（隨機 4 碼數字）：後台要能查、能印，所以業師、老師、助理、來賓存一份原文。
+-- 學生的密碼是生日，只存雜湊，這裡永遠是空的
+alter table lab.account add column if not exists pin text;
+-- 舊資料庫只有三種身分
+alter table lab.account drop constraint if exists account_role_check;
+alter table lab.account add constraint account_role_check check (role in ('student', 'mentor', 'teacher', 'staff', 'guest'));
+-- 後台裡的整頁內容（現在只有「3D 預演」）：裡面有學生姓名和各組簡報，不能放進公開的 Git，所以存在這裡，只有後台密碼看得到
+create table if not exists lab.site_page (
+  id text primary key check (id in ('rehearsal')),
+  html text not null,
+  updated_at timestamptz not null default now()
 );
-create index if not exists guest_device_key on lab.guest_device (name_key);
-alter table lab.config add column if not exists guest_one_device boolean not null default true;
 -- 登入後發給手機的憑證（存在手機的 localStorage）。資料庫只存 SHA-256：就算資料外流也不能拿來登入
 create table if not exists lab.session (
   token_hash text primary key,
@@ -184,7 +188,7 @@ alter table lab.presence enable row level security;
 alter table lab.history enable row level security;
 alter table lab.account enable row level security;
 alter table lab.session enable row level security;
-alter table lab.guest_device enable row level security;
+alter table lab.site_page enable row level security;
 alter table lab.group_info enable row level security;
 alter table lab.slide enable row level security;
 alter table lab.lot enable row level security;
@@ -373,15 +377,21 @@ declare
   v_salt text := replace(gen_random_uuid()::text, '-', '');
 begin
   update lab.account
-     set salt = v_salt, pw_hash = lab.pw_hash(v_salt, pw), fails = 0, locked_until = null, login_at = null
+     set salt = v_salt, pw_hash = lab.pw_hash(v_salt, pw), fails = 0, locked_until = null, login_at = null,
+         pin = case when role <> 'student' then lab.norm_name(pw) end
    where name_key = k;
   delete from lab.session s where s.name_key = k;
 end
 $$;
 
+create or replace function lab.role_label(r text) returns text
+language sql immutable set search_path = '' as $$
+  select case r when 'student' then '學生' when 'mentor' then '業師' when 'teacher' then '老師' when 'staff' then '助理' else '來賓' end
+$$;
+
 -- 名單上的學生都要有帳號（還沒設密碼的不能登入）
--- 名單優先：先建成業師／訪客的人後來出現在學生名單上 → 改成學生（不然能投自己組、也不會被倒扣）。
--- 來賓的密碼大家都知道，誰都能先用這個名字登入：變成學生時清掉密碼和登入，等助教設定生日密碼（後台看得到誰還沒有密碼）
+-- 名單優先：先建成業師、來賓等身分的人後來出現在學生名單上 → 改成學生（不然能投自己組、也不會被倒扣）。
+-- 原本的 4 碼可能已經給了別人：變成學生時清掉密碼和登入，等助教設定生日密碼（後台看得到誰還沒有密碼）
 create or replace function lab.ensure_student_accounts() returns void
 language plpgsql volatile set search_path = '' as $$
 declare
@@ -391,7 +401,7 @@ begin
     insert into lab.account (name_key, name, role)
     select distinct on (r.name_key) r.name_key, r.name, 'student' from lab.roster r
     on conflict (name_key) do update
-      set role = 'student', name = excluded.name, salt = null, pw_hash = null, fails = 0, locked_until = null, login_at = null
+      set role = 'student', name = excluded.name, salt = null, pw_hash = null, pin = null, fails = 0, locked_until = null, login_at = null
       where lab.account.role <> 'student'
     returning name_key)
   select array_agg(up.name_key) into v_keys from up;
@@ -548,7 +558,7 @@ $$;
   - 依最終金額排名（同分同名次、下一名順延）→ 倍率 ×3、×2、×1.5、其餘 ×1；最高的組即使為負數也得獎
   - 個人報酬 = Σ（每筆金額 × 加權 × 該組倍率），未花完的錢不計入；個人名次只算有投資的人
   - 報酬同分時比下注快慢（delay_ms 依金額加權平均，四捨五入到毫秒，小者在前）；仍相同才並列
-  - 業師、老師、訪客（account.role <> 'student'）：投資算進各組總額；不倒扣、不參加股神獎與個人名次（另列在 others）
+  - 業師、老師、助理、來賓（account.role <> 'student'）：投資算進各組總額；不倒扣、不參加股神獎與個人名次（另列在 others）
 */
 create or replace function lab.compute_results(c text) returns jsonb
 language sql stable set search_path = '' as $$
@@ -978,7 +988,7 @@ begin
 end
 $$;
 
--- 某個人的資料（只有自己的投資）。學生：名單上有的場次；業師、老師、訪客：兩場都有（沒有自己的組）
+-- 某個人的資料（只有自己的投資）。學生：名單上有的場次；其他身分：兩場都有（沒有自己的組）
 create or replace function lab.me(k text) returns jsonb
 language plpgsql stable set search_path = '' as $$
 declare
@@ -1092,7 +1102,6 @@ language sql stable set search_path = '' as $$
                        order by r.course desc, r.name collate "C")
       from lab.roster r), '[]'::jsonb),
     'courses', jsonb_build_object('wed', lab.admin_course('wed'), 'thu', lab.admin_course('thu')),
-    'guestOneDevice', cfg.guest_one_device,
     'stage', lab.admin_stage(),
     'groupInfo', jsonb_build_object(
       'wed', (select coalesce(jsonb_agg(jsonb_build_object('group', u.g, 'slogan', coalesce(gi.slogan, ''),
@@ -1108,8 +1117,9 @@ language sql stable set search_path = '' as $$
                  'imageVer', case when sl.image is not null then sl.image_ver end) order by sl.pos, sl.id), '[]'::jsonb)
                from lab.slide sl),
     'accounts', (select coalesce(jsonb_agg(jsonb_build_object('name', a.name, 'role', a.role,
-                   'hasPassword', a.pw_hash is not null, 'locked', a.locked_until is not null and a.locked_until > now())
-                   order by case a.role when 'student' then 0 when 'mentor' then 1 else 2 end, a.name collate "C"), '[]'::jsonb)
+                   'hasPassword', a.pw_hash is not null, 'locked', a.locked_until is not null and a.locked_until > now(),
+                   'pin', a.pin, 'fails', a.fails, 'loggedIn', a.login_at is not null)
+                   order by array_position(array['student', 'mentor', 'teacher', 'staff', 'guest'], a.role), a.name collate "C"), '[]'::jsonb)
                  from lab.account a
                  where a.role <> 'student' or exists (select 1 from lab.roster r where r.name_key = a.name_key))
   )
@@ -1150,22 +1160,19 @@ begin
 end
 $$;
 
--- 登入：姓名＋密碼（學生＝生日後四碼；業師、老師預設 TNDA；名單外的來賓輸入自己的姓名＋TNDA 自動建立帳號）→ 發給手機一個憑證 token
+-- 登入：姓名＋密碼（學生＝生日後四碼；其他人＝名牌背面的 4 碼數字。帳號都是助教先建好的，不能自己註冊）→ 發給手機一個憑證 token
 -- 舊版用姓名直接登入的函式移除（參數名稱改了，要先 drop）
 drop function if exists public.lab_me(text);
 drop function if exists public.lab_invest(text, text, text, numeric);
 
-drop function if exists public.lab_login(text, text);
+drop function if exists public.lab_login(text, text, text);
 
--- device：這台裝置自己產生的亂數（32 個十六進位字）。只有來賓會用到；沒給就不檢查
-create or replace function public.lab_login(name text, password text, device text default null) returns jsonb
+create or replace function public.lab_login(name text, password text) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   v_input text := name;
   v_key text := lab.name_key(name);
   v_pw text := password;
-  v_device text := case when device ~ '^[0-9a-f]{32}$' then lab.token_hash(device) end;
-  v_taken text;
   acc lab.account;
   v_token text;
   v_active text;
@@ -1176,49 +1183,26 @@ begin
   -- 要封盤就先封（會鎖場次），再鎖帳號
   select cfg.active into v_active from lab.config cfg where cfg.id = 1;
   perform lab.expire_due(v_active);
-  if v_device is not null and exists (select 1 from lab.config cfg where cfg.id = 1 and cfg.guest_one_device) then
-    -- 同一台裝置同時用兩個名字登入：排隊，後面的那個看得到前面的
-    perform pg_advisory_xact_lock(hashtextextended(v_device, 0));
-    select a.name into v_taken from lab.guest_device d join lab.account a on a.name_key = d.name_key and a.role = 'guest'
-     where d.device_hash = v_device and d.name_key <> v_key;
-  end if;
   select * into acc from lab.account a where a.name_key = v_key for update;
   if not found or (acc.role = 'student' and not exists (select 1 from lab.roster r where r.name_key = v_key)) then
-    -- 現場來賓：名單、業師以外的人，輸入自己的姓名＋來賓密碼 TNDA（大小寫不拘）就自動建立來賓帳號
-    if upper(lab.norm_name(coalesce(v_pw, ''))) = 'TNDA' and lab.norm_name(v_input) <> '' then
-      if length(lab.norm_name(v_input)) > 40 then return lab.err('bad_login', '姓名太長'); end if;
-      if v_taken is not null then return lab.err('guest_device', format('這台裝置已經用「%s」登入過，請用同一個名字', v_taken)); end if;
-      insert into lab.account (name_key, name, role) values (v_key, lab.norm_name(v_input), 'guest')
-      on conflict (name_key) do update set role = 'guest', name = excluded.name where lab.account.role = 'student';
-      -- 連點兩下登入時，另一個請求可能剛建好同一個帳號：不要重設密碼（會把先登入的那次登出）
-      if found then perform lab.set_password(v_key, 'TNDA'); end if;
-      select * into acc from lab.account a where a.name_key = v_key;
-    else
-      return lab.err('not_in_roster', format('查無「%s」，請確認姓名（來賓密碼 TNDA）', left(lab.norm_name(v_input), 40)));
-    end if;
+    return lab.err('not_in_roster', format('查無「%s」，請照名牌上的名字輸入', left(lab.norm_name(v_input), 40)));
   end if;
   if acc.pw_hash is null then
     return lab.err('no_password', '尚未設定密碼，請洽助教');
   end if;
   if acc.locked_until is not null and acc.locked_until > now() then
-    return lab.err('locked', '錯太多次，1 分鐘後再試');
+    return lab.err('locked', format('錯太多次，%s 分鐘後再試，急的話請助教解鎖', ceil(extract(epoch from acc.locked_until - now()) / 60)));
   end if;
   if lab.pw_hash(acc.salt, coalesce(v_pw, '')) <> acc.pw_hash then
-    update lab.account
-       set fails = case when acc.fails + 1 >= 5 then 0 else acc.fails + 1 end,
-           locked_until = case when acc.fails + 1 >= 5 then now() + interval '1 minute' end
-     where name_key = v_key;
+    -- 密碼只有 4 碼：一直猜錯就越鎖越久（第 5 次 1 分鐘、第 10 次 5 分鐘、之後每 5 次 30 分鐘），登入成功才歸零
+    update lab.account a
+       set fails = a.fails + 1,
+           locked_until = case when (a.fails + 1) % 5 = 0
+             then now() + case when a.fails + 1 >= 15 then interval '30 minutes' when a.fails + 1 >= 10 then interval '5 minutes' else interval '1 minute' end end
+     where a.name_key = v_key;
     return lab.err('bad_password',
       case when acc.role = 'student' then '密碼不對，請輸入生日四碼，例如 0403'
-           when acc.role = 'guest' and acc.pw_hash = lab.pw_hash(acc.salt, 'TNDA') then '密碼不對，來賓密碼是 TNDA'
-           else '密碼不對，請用助教給你的那組' end);
-  end if;
-  if acc.role = 'guest' then
-    if v_taken is not null then return lab.err('guest_device', format('這台裝置已經用「%s」登入過，請用同一個名字', v_taken)); end if;
-    if v_device is not null then
-      insert into lab.guest_device (device_hash, name_key) values (v_device, v_key)
-      on conflict (device_hash) do update set name_key = excluded.name_key, at = now() where lab.guest_device.name_key <> excluded.name_key;
-    end if;
+           else '密碼不對，請輸入名牌背面的 4 碼數字' end);
   end if;
   update lab.account set fails = 0, locked_until = null, login_at = now() where name_key = v_key;
   delete from lab.session s where s.name_key = v_key and s.created_at <= now() - interval '60 days';
@@ -1695,7 +1679,7 @@ begin
         from (select distinct al.name_key from al) s
         left join lab.roster ro on ro.course = c and ro.name_key = s.name_key
         where not exists (select 1 from jsonb_array_elements(v_cmp) x where x ->> 'course' = c and x ->> 'key' = s.name_key)
-          -- 業師、老師、訪客本來就不在名單上，投資保留（除非這次被加進學生名單）
+          -- 業師、老師、助理、來賓本來就不在名單上，投資保留（除非這次被加進學生名單）
           and not (exists (select 1 from lab.account ac where ac.name_key = s.name_key and ac.role <> 'student')
                    and not exists (select 1 from jsonb_array_elements(v_cmp) x where x ->> 'key' = s.name_key))
         union all
@@ -1765,16 +1749,6 @@ begin
     'dropped', v_dropped,
     'warnings', to_jsonb(v_warnings)
   );
-end
-$$;
-
--- 一台裝置限一位來賓：現場有狀況（例如兩位來賓共用一支手機）時可以先關掉
-create or replace function public.lab_admin_guest_rule(pw text, on_off boolean) returns jsonb
-language plpgsql volatile security definer set search_path = '' as $$
-begin
-  if not lab.check_admin(pw) then return lab.admin_denied(); end if;
-  update lab.config set guest_one_device = coalesce(on_off, true) where id = 1;
-  return lab.admin_overview();
 end
 $$;
 
@@ -1919,8 +1893,43 @@ begin
 end
 $$;
 
--- 帳號：entries = [{name, role: student|mentor|guest, password?}]
--- student：名單上要有這個人，設定密碼（生日後四碼）；mentor／guest：沒有就建立（密碼沒給 → TNDA），有就改密碼
+-- 後台裡的整頁內容。known＝手上那一份的更新時間：沒有變就不再傳一次（一份大約 2 MB）
+create or replace function public.lab_admin_page(pw text, page text, known double precision default null) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  p lab.site_page;
+begin
+  if not lab.check_admin(pw) then return lab.admin_denied(); end if;
+  select * into p from lab.site_page sp where sp.id = page;
+  if not found then return jsonb_build_object('updatedAt', null, 'html', null); end if;
+  return jsonb_build_object('updatedAt', lab.ms(p.updated_at), 'html', case when known is distinct from lab.ms(p.updated_at)::double precision then p.html end);
+end
+$$;
+
+-- 換成新的一版；html 是 null 就拿掉
+create or replace function public.lab_admin_page_save(pw text, page text, html text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_html text := html;
+  v_at timestamptz := clock_timestamp();
+begin
+  if not lab.check_admin(pw) then return lab.admin_denied(); end if;
+  if page is distinct from 'rehearsal' then return lab.err('bad_page', '沒有這一頁'); end if;
+  if v_html is null then
+    delete from lab.site_page sp where sp.id = page;
+    return jsonb_build_object('updatedAt', null);
+  end if;
+  if length(v_html) > 8000000 then return lab.err('too_big', '檔案太大，最多 8 MB'); end if;
+  if v_html !~* '<html' then return lab.err('bad_page', '這不是網頁檔'); end if;
+  insert into lab.site_page (id, html, updated_at) values (page, v_html, v_at)
+  on conflict (id) do update set html = excluded.html, updated_at = excluded.updated_at;
+  return jsonb_build_object('updatedAt', lab.ms(v_at));
+end
+$$;
+
+-- 帳號：entries = [{name, role: student|mentor|teacher|staff|guest, password?, reset?, unlock?}]
+-- student：名單上要有這個人，設定密碼（生日後四碼）；其他身分：沒有就建立，密碼沒給就產生隨機 4 碼，有給就照給的。
+-- reset：重新產生 4 碼（原本的登入會失效）；unlock：只解除「錯太多次」的鎖定，密碼和登入不變
 create or replace function public.lab_admin_account_save(pw text, entries jsonb, apply boolean default false) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -1935,7 +1944,8 @@ declare
   acc lab.account;
   v_created int := 0;
   v_updated int := 0;
-  -- 自動產生的業師密碼，只在這一次回傳
+  v_seen text[] := '{}';
+  -- 這次自動產生的密碼
   v_passwords jsonb := '[]'::jsonb;
 begin
   if not lab.check_admin(pw) then return lab.admin_denied(); end if;
@@ -1949,9 +1959,17 @@ begin
     v_role := coalesce(e ->> 'role', 'student');
     v_pw := nullif(lab.norm_name(e ->> 'password'), '');
     if v_name = '' or length(v_name) > 40 then v_errors := v_errors || format('第 %s 筆：姓名是空的或太長', i); continue; end if;
-    if v_role not in ('student', 'mentor', 'guest') then v_errors := v_errors || format('第 %s 筆：身分錯誤', i); continue; end if;
+    if v_role not in ('student', 'mentor', 'teacher', 'staff', 'guest') then v_errors := v_errors || format('第 %s 筆：身分錯誤', i); continue; end if;
+    if v_key = any (v_seen) then v_errors := v_errors || format('第 %s 筆：「%s」重複了', i, v_name); continue; end if;
+    v_seen := v_seen || v_key;
     if v_pw is not null and length(v_pw) > 40 then v_errors := v_errors || format('第 %s 筆：密碼太長', i); continue; end if;
     select * into acc from lab.account a where a.name_key = v_key;
+    if e ->> 'unlock' = 'true' then
+      if not found then v_errors := v_errors || format('第 %s 筆：沒有「%s」這個帳號', i, v_name); continue; end if;
+      if v_apply then update lab.account a set fails = 0, locked_until = null where a.name_key = v_key; end if;
+      v_updated := v_updated + 1;
+      continue;
+    end if;
     if v_role = 'student' then
       if not exists (select 1 from lab.roster r where r.name_key = v_key) then
         v_errors := v_errors || format('第 %s 筆：「%s」不在學生名單上', i, v_name); continue;
@@ -1961,29 +1979,27 @@ begin
       v_updated := v_updated + 1;
     else
       if found and acc.role = 'student' then
-        v_errors := v_errors || format('第 %s 筆：「%s」是學生，不能改成業師或訪客', i, v_name); continue;
+        v_errors := v_errors || format('第 %s 筆：「%s」是學生，不能改成別的身分', i, v_name); continue;
       end if;
       if not found then
         if v_apply then
-          -- 剛好有人用這個名字以來賓身分登入：直接改成要建立的身分，密碼下面會重設
           insert into lab.account (name_key, name, role) values (v_key, v_name, v_role)
           on conflict (name_key) do update set name = excluded.name, role = excluded.role;
-          -- 業師能評分，不用共用密碼：沒給就每人一組
-          if v_role = 'mentor' and v_pw is null then
+          if v_pw is null then
             v_pw := lab.random_password();
             v_passwords := v_passwords || jsonb_build_array(jsonb_build_object('name', v_name, 'password', v_pw));
           end if;
-          perform lab.set_password(v_key, coalesce(v_pw, 'TNDA'));
+          perform lab.set_password(v_key, v_pw);
         end if;
         v_created := v_created + 1;
       else
         if acc.role = 'mentor' and v_role <> 'mentor' and exists (
              select 1 from lab.score sc where sc.name_key = v_key and num_nonnulls(sc.creative, sc.visual, sc.experience) > 0) then
-          v_errors := v_errors || format('第 %s 筆：「%s」已經評過分，不能改成來賓', i, v_name); continue;
+          v_errors := v_errors || format('第 %s 筆：「%s」已經評過分，不能改成別的身分', i, v_name); continue;
         end if;
         if v_apply then
-          -- 用同名來賓登入過的人不能直接變成業師：換一組新密碼，原本的登入失效
-          if acc.role = 'guest' and v_role = 'mentor' and v_pw is null then
+          -- 本來不是業師的人改成業師：換一組新密碼，原本的登入失效
+          if v_pw is null and (e ->> 'reset' = 'true' or (acc.role <> 'mentor' and v_role = 'mentor')) then
             v_pw := lab.random_password();
             v_passwords := v_passwords || jsonb_build_array(jsonb_build_object('name', v_name, 'password', v_pw));
           end if;
@@ -2006,7 +2022,7 @@ begin
 end
 $$;
 
--- 刪除業師／訪客帳號（連同他的投資）；學生帳號跟著名單，不能在這裡刪
+-- 刪除業師、老師、助理、來賓的帳號（連同他的投資）；學生帳號跟著名單，不能在這裡刪
 create or replace function public.lab_admin_account_delete(pw text, name text) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -2018,7 +2034,7 @@ begin
   perform 1 from lab.course co order by co.course for update;
   perform 1 from lab.account a where a.name_key = v_key for update;
   if not exists (select 1 from lab.account a where a.name_key = v_key and a.role <> 'student') then
-    return lab.err('not_found', '找不到這個業師／訪客帳號');
+    return lab.err('not_found', '找不到這個帳號，或是學生（學生跟著名單）');
   end if;
   if exists (select 1 from lab.score sc where sc.name_key = v_key and num_nonnulls(sc.creative, sc.visual, sc.experience) > 0) then
     return lab.err('has_scores', '這位業師已經評過分，不能刪除；不採計請取消勾選參與評審');
@@ -2033,7 +2049,6 @@ begin
   delete from lab.session s where s.name_key = v_key;
   delete from lab.score sc where sc.name_key = v_key;
   delete from lab.judge j where j.name_key = v_key;
-  delete from lab.guest_device d where d.name_key = v_key;
   delete from lab.account a where a.name_key = v_key;
   foreach c in array array['wed', 'thu'] loop
     if exists (select 1 from lab.course co where co.course = c and co.phase in ('open', 'dark')) then
@@ -2047,10 +2062,6 @@ $$;
 
 -- ---------- 預設資料 ----------
 select lab.ensure_student_accounts();
--- 來賓改成現場輸入自己的姓名＋TNDA 自動建立：舊版預設的 TNDA1～TNDA5 沒有投資就移除
-delete from lab.account a
- where a.role = 'guest' and a.name_key in ('tnda1', 'tnda2', 'tnda3', 'tnda4', 'tnda5')
-   and not exists (select 1 from lab.alloc al where al.name_key = a.name_key);
 -- 業師總結的預設投影片（之後在管理員頁修改）
 insert into lab.slide (pos, kind, title, subtitle, body)
 select v.pos, v.kind, v.title, v.subtitle, v.body
@@ -2073,7 +2084,7 @@ begin
     'lab_invest(text, text, text, numeric)', 'lab_admin_check(text)', 'lab_admin_overview(text)',
     'lab_admin_set_active(text, text)', 'lab_admin_phase(text, text, text)', 'lab_admin_reset(text, text)',
     'lab_admin_roster(text, jsonb, boolean)', 'lab_admin_results(text, text)',
-    'lab_login(text, text, text)', 'lab_admin_guest_rule(text, boolean)', 'lab_logout(text)', 'lab_group_cover(text, text)', 'lab_slide_image(bigint)',
+    'lab_login(text, text)', 'lab_admin_page(text, text, double precision)', 'lab_admin_page_save(text, text, text)', 'lab_logout(text)', 'lab_group_cover(text, text)', 'lab_slide_image(bigint)',
     'lab_admin_stage(text, text, integer)', 'lab_admin_group(text, text, text, text, text, boolean)',
     'lab_admin_slides(text, jsonb)', 'lab_admin_account_save(text, jsonb, boolean)', 'lab_admin_account_delete(text, text)',
     'lab_admin_present(text, text, text)', 'lab_admin_angel(text, text, jsonb)', 'lab_admin_order(text, text, jsonb)',

@@ -247,7 +247,7 @@ end
 $$;
 
 -- 名單上的一位學生改名：帳號、密碼、登入、投資、互評、成績都跟著搬（兩堂課一起）。
--- 新名字剛好有來賓帳號時（本人先用正確的名字登入過），以名單上的帳號為準；只有來賓那邊投過的場次，投資留著
+-- 新名字剛好已經有別的帳號時（例如先被建成助理），以名單上的帳號為準；只有那個帳號投過的場次，投資留著
 create or replace function lab.rename_student(k_old text, k_new text, new_name text) returns void
 language plpgsql volatile set search_path = '' as $$
 declare
@@ -266,7 +266,6 @@ begin
 
   delete from lab.session s where s.name_key = k_new;
   delete from lab.judge j where j.name_key = k_new;
-  delete from lab.guest_device d where d.name_key = k_new;
   delete from lab.account a where a.name_key = k_new;
   delete from lab.alloc a where a.name_key = k_new and exists (select 1 from lab.alloc o where o.name_key = k_old and o.course = a.course);
   delete from lab.presence n where n.name_key = k_new and exists (select 1 from lab.presence o where o.name_key = k_old and o.course = n.course);
@@ -348,12 +347,12 @@ begin
                                                        and num_nonnulls(s.creative, s.visual, s.experience) > 0)
             group by mv.new_grp having count(*) > 1) m);
   end loop;
-  -- 和業師、來賓同名：匯入後變成學生（見 ensure_student_accounts）
+  -- 和業師、老師、助理、來賓同名：匯入後變成學生（見 ensure_student_accounts）
   res := res || array(
     select distinct case a.role when 'mentor' then format('「%s」是業師，匯入後會變成學生，不能再評分，也要重新設定密碼', a.name)
-                                else format('「%s」用來賓身分登入過，匯入後會變成學生，要重新設定密碼', a.name) end
+                                else format('「%s」已經有%s帳號，匯入後會變成學生，要重新設定密碼', a.name, lab.role_label(a.role)) end
     from jsonb_array_elements(entries) x join lab.account a on a.name_key = x ->> 'key'
-    where a.role = 'mentor' or (a.role = 'guest' and not renames ? (x ->> 'key')));
+    where a.role = 'mentor' or (a.role <> 'student' and not renames ? (x ->> 'key')));
   if array_length(res, 1) > 30 then res := res[1:30] || format('另外還有 %s 項', array_length(res, 1) - 30); end if;
   return res;
 end
@@ -906,8 +905,8 @@ begin
   if v_new then
     insert into lab.account (name_key, name, role) values (v_key, v_name, 'mentor')
     on conflict (name_key) do update set role = 'mentor', name = excluded.name;
-  elsif acc.role = 'guest' then
-    -- 有人先用這個名字以來賓身分登入過：改成業師時一定要換密碼，原本的登入也失效
+  elsif acc.role <> 'mentor' then
+    -- 原本是老師、助理或來賓：改成業師時一定要換密碼，原本的登入也失效
     update lab.account set role = 'mentor', name = v_name where name_key = v_key;
     v_new := true;
   end if;
@@ -936,11 +935,19 @@ begin
 end
 $$;
 
--- 業師密碼：6 個不容易看錯的字（沒有 0/O、1/I/L）
 create or replace function lab.random_password() returns text
-language sql volatile set search_path = '' as $$
-  select string_agg(substr('ABCDEFGHJKMNPQRSTUVWXYZ23456789', 1 + (get_byte(b.v, i) % 31), 1), '')
-  from (select uuid_send(gen_random_uuid()) as v) b, unnest(array[0, 1, 2, 3, 4, 5]) as i
+language plpgsql volatile set search_path = '' as $$
+declare
+  v text;
+begin
+  -- 4 碼數字，印在名牌背面。不用 0 開頭（試算表會吃掉）、不用太好猜的，也不和別人重複
+  loop
+    v := (1000 + ('x' || encode(substr(uuid_send(gen_random_uuid()), 1, 4), 'hex'))::bit(32)::bigint % 9000)::text;
+    exit when v !~ '^(.)\1\1\1$' and position(v in '0123456789') = 0 and position(v in '9876543210') = 0
+          and not exists (select 1 from lab.account a where a.pin = v);
+  end loop;
+  return v;
+end
 $$;
 
 -- 確認得獎組：封盤、每位參與的業師都評完，而且只能選最高分（同分時業師討論後選一組）

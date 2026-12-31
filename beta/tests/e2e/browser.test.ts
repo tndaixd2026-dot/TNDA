@@ -406,7 +406,7 @@ describe('瀏覽器實測：業師評分', () => {
     await scene('peer');
     await admin('lab_admin_phase', { course: 'wed', action: 'open' });
     const phone = await openPhone();
-    await login(phone, '業師A', 'A1234');
+    await login(phone, '業師A', '1001');
     await phone.locator('.mx-item', { hasText: '光的翻譯機' }).click();
     await phone.getByRole('heading', { name: /光的翻譯機/ }).waitFor();
 
@@ -492,7 +492,7 @@ describe('瀏覽器實測：學生互評', () => {
 
     // 業師：同一組的組員互評
     const laptop = await openLaptop();
-    await login(laptop, '業師A', 'A1234');
+    await login(laptop, '業師A', '1001');
     await laptop.locator('.mx-item', { hasText: '會呼吸的牆' }).click();
     await laptop.getByRole('tab', { name: /互評/ }).click();
     const member = laptop.locator('.mx-member', { hasText: mate });
@@ -500,7 +500,7 @@ describe('瀏覽器實測：學生互評', () => {
     const reply = await fetch(`${base}/rest/v1/rpc/lab_login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: '業師A', password: 'A1234' }),
+      body: JSON.stringify({ name: '業師A', password: '1001' }),
     }).then((r) => r.json() as Promise<{ token: string }>);
     const raw = await fetch(`${base}/rest/v1/rpc/lab_judge_group`, {
       method: 'POST',

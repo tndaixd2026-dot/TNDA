@@ -32,7 +32,7 @@ const login = async (name: string, password: string) => {
 describe('測試情境', () => {
   it('四種都能切，切來切去不會壞；登入中的人不會被登出', async () => {
     const student = (await login('王小明', '0101')).token;
-    const mentor = (await login('業師A', 'A1234')).token;
+    const mentor = (await login('業師A', '1001')).token;
     for (const s of ['peer', 'live', 'dark', 'award', 'live', 'award', 'peer', 'dark', 'peer']) {
       const r = await scene(s);
       expect([s, r.error]).toEqual([s, undefined]);

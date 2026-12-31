@@ -19,9 +19,9 @@ interface Person {
 const PEOPLE: Person[] = [
   { id: 's1', label: '學生王小明', note: '兩堂都修', name: '王小明', password: '0101' },
   { id: 's2', label: '學生徐子軒', note: '只修跨域', name: '徐子軒', password: '0101' },
-  { id: 'm1', label: '業師A', note: 'VSAI', name: '業師A', password: 'A1234' },
-  { id: 'm2', label: '業師D', note: '跨域', name: '業師D', password: 'D1234' },
-  { id: 'g1', label: '來賓', note: '只有投資', name: '來賓', password: 'TNDA' },
+  { id: 'm1', label: '業師A', note: 'VSAI', name: '業師A', password: '1001' },
+  { id: 'm2', label: '業師D', note: '跨域', name: '業師D', password: '1004' },
+  { id: 'g1', label: '來賓', note: '暱稱巴菲特，只有投資', name: '巴菲特', password: '4001' },
 ];
 
 const TOKEN_KEY = 'lab.token';

@@ -1,12 +1,14 @@
-// 助教後台：事前準備 → 當天現場 → 業師評分 → 學生互評 → 結算輸出。
+// 助教後台：事前準備 → 當天現場 → 業師評分 → 學生互評 → 結算輸出，最後是 3D 預演。
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AdminMaterials } from '../../shared/score.ts';
 import { COURSE_IDS, type AdminOverview } from '../../shared/types.ts';
+import { BadgesCard } from './AdminBadges.tsx';
 import { AccountsCard, GroupsCard, SlidesCard } from './AdminEvent.tsx';
 import { LiveTab, useWakeLock, type AdminCtx } from './AdminLive.tsx';
 import { Checklist, OfficialCard, OrderCard, ResetCard, RosterCard } from './AdminPrep.tsx';
 import { EventCard, ExportCard, MaterialsCard, TestBar } from './AdminExtra.tsx';
 import { PeersTab } from './AdminPeers.tsx';
+import { RehearsalTab } from './AdminRehearsal.tsx';
 import { ResultsTab } from './AdminResults.tsx';
 import { JudgesCard, ScoresTab, useScoring } from './AdminScores.tsx';
 import { ApiError, rpc, storageGet, storageSet, useLive, useNow } from '../api.ts';
@@ -117,13 +119,14 @@ function AdminLogin({ onOk }: { onOk: (pw: string) => void }) {
   );
 }
 
-type Tab = 'prep' | 'live' | 'scores' | 'peers' | 'results';
+type Tab = 'prep' | 'live' | 'scores' | 'peers' | 'results' | 'rehearsal';
 const TABS: { id: Tab; num: string; label: string }[] = [
   { id: 'prep', num: '①', label: '事前準備' },
   { id: 'live', num: '②', label: '當天現場' },
   { id: 'scores', num: '③', label: '業師評分' },
   { id: 'peers', num: '④', label: '學生互評' },
   { id: 'results', num: '⑤', label: '結算輸出' },
+  { id: 'rehearsal', num: '⑥', label: '3D 預演' },
 ];
 const TAB_KEY = 'lab.admin.tab';
 
@@ -289,7 +292,8 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
         </div>
       )}
 
-      <TestBar ctx={ctx} />
+      {/* 3D 預演和測試情境無關，把高度留給它 */}
+      {tab !== 'rehearsal' && <TestBar ctx={ctx} />}
 
       <main ref={main} class="admin-main" tabIndex={-1}>
         <h1 class="ads-sr">助教後台：{TABS.find((t) => t.id === tab)?.label}</h1>
@@ -302,6 +306,7 @@ function AdminPanel({ pw, onLogout }: { pw: string; onLogout: () => void }) {
         )}
         {tab === 'scores' && <ScoresTab ctx={ctx} />}
         {tab === 'peers' && <PeersTab ctx={ctx} />}
+        {tab === 'rehearsal' && <RehearsalTab ctx={ctx} />}
         {tab === 'results' && (
           <>
             <ExportCard ctx={ctx} />
@@ -326,6 +331,7 @@ function PrepTab({ ctx, pw, setOv, refresh }: { ctx: AdminCtx; pw: string; setOv
       <RosterCard ov={ov} pw={pw} onApplied={setOv} notify={notify} />
       <AccountsCard ov={ov} pw={pw} onChanged={refresh} notify={notify} />
       <JudgesCard ctx={ctx} poll={poll} />
+      <BadgesCard ctx={ctx} />
       <EventCard ctx={ctx} />
       <OrderCard ctx={ctx} />
       <GroupsCard ov={ov} act={act} busy={busy} notify={notify} />

@@ -61,15 +61,26 @@ begin
     perform lab.set_password(v_name, '0101');
   end loop;
 
-  -- 業師：A～C 是週三，D～G 是週四；密碼是「英文字母＋1234」
+  -- 業師：A～C 是週三，D～G 是週四；密碼 1001～1007（正式的是隨機 4 碼，這裡固定才方便測試）
   for m in select chr(64 + i) as ch, i from generate_series(1, 7) as i loop
     insert into lab.account (name_key, name, role) values (lab.name_key('業師' || m.ch), '業師' || m.ch, 'mentor') on conflict do nothing;
     if (select a.pw_hash is null from lab.account a where a.name_key = lab.name_key('業師' || m.ch)) then
-      perform lab.set_password(lab.name_key('業師' || m.ch), m.ch || '1234');
+      perform lab.set_password(lab.name_key('業師' || m.ch), (1000 + m.i)::text);
     end if;
     insert into lab.judge (name_key, course, home, judging)
     values (lab.name_key('業師' || m.ch), 'wed', m.i <= 3, true), (lab.name_key('業師' || m.ch), 'thu', m.i > 3, true)
     on conflict on constraint judge_pkey do update set home = excluded.home, judging = true, reopened = false;
+  end loop;
+
+  -- 老師、助理、來賓：來賓的名字是投資界名人的暱稱，密碼 4001 開始照順序
+  for m in select x.role, x.name, x.pin from (values ('teacher', '測試老師', '2001'), ('staff', '測試助理', '3001')) as x(role, name, pin)
+           union all
+           select 'guest', g.name, (4000 + g.o)::text
+           from unnest(array['巴菲特', '郭台銘', '祖克柏', '黃仁勳', '張忠謀', '蘇姿丰', '比爾蓋茲', '孫正義']) with ordinality as g(name, o) loop
+    insert into lab.account (name_key, name, role) values (lab.name_key(m.name), m.name, m.role) on conflict do nothing;
+    if (select a.pw_hash is null from lab.account a where a.name_key = lab.name_key(m.name)) then
+      perform lab.set_password(lab.name_key(m.name), m.pin);
+    end if;
   end loop;
 
   delete from lab.group_info gi where true;

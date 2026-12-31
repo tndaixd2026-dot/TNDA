@@ -23,7 +23,7 @@ export interface DbOptions {
   seed?: RosterEntry[];
   /** 假名單學生的密碼（只在放入 seed 名單時設定） */
   seedPassword?: string;
-  /** 假的業師帳號（密碼 TNDA） */
+  /** 假的業師帳號（密碼 1234） */
   seedMentors?: string[];
   /** 假的各組 slogan：「場次|組別」→ slogan */
   seedSlogans?: Record<string, string>;
@@ -118,7 +118,7 @@ export async function openDb(opts: DbOptions) {
           `insert into lab.account (name_key, name, role) values (lab.name_key($1), lab.norm_name($1), 'mentor') on conflict do nothing`,
           [m],
         );
-        await pg.query(`select lab.set_password(lab.name_key($1), 'TNDA')`, [m]);
+        await pg.query(`select lab.set_password(lab.name_key($1), '1234')`, [m]);
       }
       for (const [k, slogan] of Object.entries(opts.seedSlogans ?? {})) {
         const [course, grp] = k.split('|');

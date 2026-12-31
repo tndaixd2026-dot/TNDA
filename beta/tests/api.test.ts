@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { SCHEMA_SQL } from '../server/db.ts';
 import { BUDGET } from '../shared/rules.ts';
 import type { AdminOverview, MeState, PublicState } from '../shared/types.ts';
-import { W, STUDENT_PW, PW, ROSTER, base, db, reset, call, state, me, reveal, invest, phase, adminResults, sleep, present, presentAt, lotsByName, type Err, useInvestServer } from './kit.ts';
+import { W, STUDENT_PW, PW, ROSTER, account, base, db, reset, call, state, me, reveal, invest, phase, adminResults, sleep, present, presentAt, lotsByName, type Err, useInvestServer } from './kit.ts';
 
 useInvestServer();
 
@@ -342,9 +342,9 @@ describe('報告時段加權', () => {
     expect(byName.丙.delayMs).toBe(16 * MIN);
   });
 
-  it('不分身份都吃時段加權：業師、老師、來賓投的錢也 ×1.4（仍算進總額）', async () => {
-    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '測試業師', role: 'mentor', password: 'TNDA' }], apply: true });
-    const mentor = await call<{ token: string }>('lab_login', { name: '測試業師', password: 'TNDA' });
+  it('不分身份都吃時段加權：業師、老師、助理、來賓投的錢也 ×1.4（仍算進總額）', async () => {
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '測試業師', role: 'mentor', password: '8888' }], apply: true });
+    const mentor = await call<{ token: string }>('lab_login', { name: '測試業師', password: '8888' });
     await phase('wed', 'open');
     await present('wed', '第2組');
     await call('lab_invest', { token: mentor.token, course: 'wed', grp: '第2組', amount: 50 * W });
@@ -495,28 +495,24 @@ describe('帳號與密碼', () => {
     expect((await call<Err>('lab_admin_account_save', { pw: 'x', entries: [], apply: true })).error).toBe('unauthorized');
   });
 
-  it('業師沒給密碼就自動產生一組（只回傳這一次）、來賓是 TNDA；兩場都能投、每場 100 萬；算進各組總額但不倒扣、不參加股神獎', async () => {
+  it('業師沒給密碼就自動產生 4 碼數字；業師、來賓兩場都能投、每場 100 萬；算進各組總額但不倒扣、不參加股神獎', async () => {
     type Saved = { ok: boolean; created: number; updated: number; passwords: { name: string; password: string }[] };
     const add = await call<Saved>('lab_admin_account_save', { pw: PW, entries: [{ name: '王業師', role: 'mentor' }], apply: true });
     expect(add).toMatchObject({ ok: true, created: 1 });
     expect(add.passwords.map((p) => p.name)).toEqual(['王業師']);
     const pass = add.passwords[0].password;
-    expect(pass).toMatch(/^[A-HJKMNP-Z2-9]{6}$/);
-    // 業師能評分，所以共用密碼 TNDA 進不去，也不會變成來賓
-    expect((await call<Err>('lab_login', { name: '王業師', password: 'TNDA' })).error).toBe('bad_password');
+    expect(pass).toMatch(/^[1-9]\d{3}$/);
     // 再存一次同一位業師：密碼不變、也不再回傳
     expect(await call<Saved>('lab_admin_account_save', { pw: PW, entries: [{ name: '王業師', role: 'mentor' }], apply: true })).toMatchObject({
       ok: true, created: 0, updated: 1, passwords: [] });
     // 學生不能被改成業師
     expect((await call<{ ok: boolean }>('lab_admin_account_save', {
       pw: PW, entries: [{ name: '甲', role: 'mentor' }], apply: false })).ok).toBe(false);
-    const mentor = await call<{ token: string; me: MeState }>('lab_login', { name: '王業師', password: pass.toLowerCase() });
+    const mentor = await call<{ token: string; me: MeState }>('lab_login', { name: '王業師', password: ` ${pass} ` });
     expect(mentor.me.role).toBe('mentor');
     expect(Object.keys(mentor.me.courses).sort()).toEqual(['thu', 'wed']);
     expect(mentor.me.courses.wed?.group).toBeNull();
-    // 現場來賓：名單外的人輸入自己的姓名＋TNDA 就自動建立來賓帳號
-    const guest = await call<{ token: string; me: MeState }>('lab_login', { name: '陳來賓', password: 'TNDA' });
-    expect(guest.me.role).toBe('guest');
+    const guest = { token: await account('巴菲特') };
 
     await phase('wed', 'open');
     const inv = (t: string, grp: string, amount: number, course = 'wed') =>
@@ -538,7 +534,7 @@ describe('帳號與密碼', () => {
     // 股神只比學生
     expect(r.investors.map((i) => i.name)).toEqual(['甲']);
     expect(r.stockGods).toEqual(['甲']);
-    expect(r.others?.map((o) => o.name).sort()).toEqual(['王業師', '陳來賓'].sort());
+    expect(r.others?.map((o) => o.name).sort()).toEqual(['巴菲特', '王業師'].sort());
     await reveal('wed');
     // 大螢幕的「N 人投資」：學生 1 人＋業師、來賓 2 人
     expect((await state()).courses.wed.results?.investorCount).toBe(3);
@@ -591,64 +587,64 @@ describe('登入憑證', () => {
     expect(await works(token)).toBe(true);
   });
 
-  it('密碼不對的提示說得出下一步：學生是生日、來賓是 TNDA、業師找助教', async () => {
+  it('密碼不對的提示說得出下一步：學生是生日，其他人看名牌背面', async () => {
     const wrong = async (name: string) => (await call<Err>('lab_login', { name, password: 'nope' })).message;
-    await call('lab_login', { name: '林來賓', password: 'TNDA' });
+    await account('巴菲特');
     await call('lab_admin_account_save', { pw: PW, entries: [{ name: '王業師', role: 'mentor' }], apply: true });
     expect(await wrong('甲')).toBe('密碼不對，請輸入生日四碼，例如 0403');
-    expect(await wrong('林來賓')).toBe('密碼不對，來賓密碼是 TNDA');
-    expect(await wrong('王業師')).toBe('密碼不對，請用助教給你的那組');
+    for (const name of ['巴菲特', '王業師']) expect(await wrong(name)).toBe('密碼不對，請輸入名牌背面的 4 碼數字');
   });
 });
 
-describe('來賓後來進了學生名單', () => {
+describe('先建成別的身分，後來進了學生名單', () => {
   type Roster = { applied: boolean; warnings: string[]; dropped: { name: string; course: string; reason: string }[] };
   const imp = (apply: boolean) =>
     call<Roster>('lab_admin_roster', { pw: PW, apply, entries: [...ROSTER.filter((r) => r.course === 'wed'), { name: '插班生', course: 'wed', group: '第2組' }] });
 
-  it('先用這個名字以來賓登入過的人：登入和密碼都失效；預覽會提醒，助教看得到還沒有密碼', async () => {
-    const g = await call<{ token: string }>('lab_login', { name: '插班生', password: 'TNDA' });
+  it('先建成來賓、登入過的人：登入和密碼都失效；預覽會提醒，助教看得到還沒有密碼', async () => {
+    const g = { token: await account('插班生') };
     await phase('wed', 'open');
     await phase('thu', 'open');
     const inv = (course: string, grp: string) => call<Err>('lab_invest', { token: g.token, course, grp, amount: 10 * W });
     for (const [c, grp] of [['wed', '第1組'], ['wed', '第2組'], ['thu', '第1組']]) expect((await inv(c, grp)).error).toBeUndefined();
 
     const p = await imp(false);
-    expect(p.warnings).toEqual(['「插班生」用來賓身分登入過，匯入後會變成學生，要重新設定密碼']);
+    expect(p.warnings).toEqual(['「插班生」已經有來賓帳號，匯入後會變成學生，要重新設定密碼']);
     // 投給自己組的、沒有修的那一堂的都退回，而且預覽就看得到
     expect(p.dropped.map((d) => [d.name, d.course])).toEqual([['插班生', 'wed'], ['插班生', 'thu']]);
     expect((await call<MeState>('lab_me', { token: g.token })).role).toBe('guest'); // 預覽不會改資料
 
     expect((await imp(true)).applied).toBe(true);
     expect((await call<Err>('lab_me', { token: g.token })).error).toBe('bad_session');
-    for (const password of ['TNDA', STUDENT_PW, '']) expect((await call<Err>('lab_login', { name: '插班生', password })).error).toBe('no_password');
-    const account = async () => (await call<AdminOverview>('lab_admin_overview', { pw: PW })).accounts.find((a) => a.name === '插班生');
-    expect(await account()).toMatchObject({ role: 'student', hasPassword: false });
+    for (const password of ['7777', STUDENT_PW, '']) expect((await call<Err>('lab_login', { name: '插班生', password })).error).toBe('no_password');
+    const inserted = async () => (await call<AdminOverview>('lab_admin_overview', { pw: PW })).accounts.find((a) => a.name === '插班生');
+    expect(await inserted()).toMatchObject({ role: 'student', hasPassword: false, pin: null });
     await call('lab_admin_account_save', { pw: PW, entries: [{ name: '插班生', role: 'student', password: '0403' }], apply: true });
-    expect(await account()).toMatchObject({ hasPassword: true });
+    expect(await inserted()).toMatchObject({ hasPassword: true, pin: null });
     const l = await call<{ me: MeState }>('lab_login', { name: '插班生', password: '0403' });
     expect(l.me.courses.wed?.alloc).toEqual({ 第1組: 10 * W });
     expect((await db.pg.query(`select 1 from lab.alloc where course = 'thu'`)).rows).toEqual([]);
     // 再匯入同一份：已經是學生，密碼不動
     const again = await imp(true);
     expect([again.applied, again.warnings]).toEqual([true, []]);
-    expect(await account()).toMatchObject({ hasPassword: true });
+    expect(await inserted()).toMatchObject({ hasPassword: true, pin: null });
   });
 });
 
 describe('來賓變成業師', () => {
-  it('先用同名來賓登入過的人改成業師：換新密碼、原本的登入失效；給了密碼就用給的', async () => {
-    const g = await call<{ token: string }>('lab_login', { name: '李老師', password: 'TNDA' });
+  it('來賓改成業師：換新密碼、原本的登入失效', async () => {
+    const g = { token: await account('李老師') };
     const r = await call<{ passwords: { name: string; password: string }[] }>('lab_admin_account_save', {
       pw: PW, entries: [{ name: '李老師', role: 'mentor' }], apply: true });
     expect(r.passwords).toHaveLength(1);
     expect((await call<Err>('lab_me', { token: g.token })).error).toBe('bad_session');
-    expect((await call<Err>('lab_login', { name: '李老師', password: 'TNDA' })).error).toBe('bad_password');
+    expect((await call<Err>('lab_login', { name: '李老師', password: '7777' })).error).toBe('bad_password');
     expect((await call<{ me: MeState }>('lab_login', { name: '李老師', password: r.passwords[0].password })).me.role).toBe('mentor');
   });
 
-  it('來賓登入連點兩下：兩個請求都登入成功，先拿到的憑證不會失效', async () => {
-    const [a, b] = await Promise.all([1, 2].map(() => call<{ token: string }>('lab_login', { name: '急來賓', password: 'TNDA' })));
+  it('登入連點兩下：兩個請求都登入成功，先拿到的憑證不會失效', async () => {
+    await account('急來賓');
+    const [a, b] = await Promise.all([1, 2].map(() => call<{ token: string }>('lab_login', { name: '急來賓', password: '7777' })));
     for (const t of [a, b]) expect((await call<MeState>('lab_me', { token: t.token })).name).toBe('急來賓');
   });
 });
@@ -675,70 +671,106 @@ describe('到場紀錄（決定沒投完會不會倒扣）', () => {
   });
 });
 
-describe('現場來賓', () => {
-  it('名單外的人輸入自己的姓名＋TNDA（大小寫不拘）自動建立來賓帳號；密碼不對就查無此人', async () => {
-    const wrong = await call<Err>('lab_login', { name: '林來賓', password: '0101' });
-    expect(wrong.error).toBe('not_in_roster');
-    expect(wrong.message).toContain('來賓密碼 TNDA');
-    expect((await call<Err>('lab_login', { name: '  ', password: 'TNDA' })).error).toBe('not_in_roster');
-    const a = await call<{ token: string; me: MeState }>('lab_login', { name: ' 林來賓 ', password: 'tnda' });
-    expect(a.me.role).toBe('guest');
-    expect(a.me.name).toBe('林來賓');
-    expect(Object.keys(a.me.courses).sort()).toEqual(['thu', 'wed']);
-    // 同一個名字再登入一次：同一個帳號（投資保留）
+describe('名牌帳號', () => {
+  type Saved = { ok: boolean; errors: string[]; created: number; updated: number; passwords: { name: string; password: string }[] };
+  const save = (entries: Record<string, unknown>[], apply = true) => call<Saved>('lab_admin_account_save', { pw: PW, entries, apply });
+  const accounts = async () => (await call<AdminOverview>('lab_admin_overview', { pw: PW })).accounts;
+  const one = async (name: string) => (await accounts()).find((a) => a.name === name);
+  const tryLogin = (name: string, password: string) => call<{ token?: string; me?: MeState } & Err>('lab_login', { name, password });
+
+  it('一次建立很多位：每人一組不重複的 4 碼，後台查得到；老師、助理、來賓都只能投資', async () => {
+    const names = Array.from({ length: 60 }, (_, i) => `暱稱${i + 1}`);
+    const made = await save([{ name: '王教授', role: 'teacher' }, { name: '陳助理', role: 'staff' }, ...names.map((name) => ({ name, role: 'guest' }))]);
+    expect(made).toMatchObject({ ok: true, created: 62 });
+    const pins = made.passwords.map((p) => p.password);
+    expect(new Set(pins).size).toBe(62);
+    for (const p of pins) expect(p).toMatch(/^[1-9]\d{3}$/);
+    const list = await accounts();
+    for (const p of made.passwords) expect(list.find((a) => a.name === p.name)?.pin).toBe(p.password);
+    // 學生的生日不存原文
+    expect(list.filter((a) => a.role === 'student').every((a) => a.pin === null && a.hasPassword)).toBe(true);
+
     await phase('wed', 'open');
-    await call('lab_invest', { token: a.token, course: 'wed', grp: '第1組', amount: 20 * W });
-    const b = await call<{ token: string; me: MeState }>('lab_login', { name: '林來賓', password: 'TnDa' });
-    expect(b.me.courses.wed?.invested).toBe(20 * W);
-    // 學生不會被當成來賓：名單上的人輸入 TNDA 是密碼錯誤
-    expect((await call<Err>('lab_login', { name: '甲', password: 'TNDA' })).error).toBe('bad_password');
-    // 業師用自己的密碼；被改過密碼的業師輸入 TNDA 也不會變成來賓
-    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '王業師', role: 'mentor', password: '9999' }], apply: true });
-    expect((await call<Err>('lab_login', { name: '王業師', password: 'TNDA' })).error).toBe('bad_password');
-    // 管理員頁看得到現場來賓，可以刪除
-    const ov = await call<AdminOverview>('lab_admin_overview', { pw: PW });
-    expect(ov.accounts.find((x) => x.name === '林來賓')?.role).toBe('guest');
+    for (const [name, role] of [['王教授', 'teacher'], ['陳助理', 'staff'], ['暱稱1', 'guest']]) {
+      const l = await tryLogin(name, made.passwords.find((p) => p.name === name)!.password);
+      expect(l.me?.role).toBe(role);
+      expect(Object.keys(l.me!.courses).sort()).toEqual(['thu', 'wed']);
+      const m = await call<MeState & Err>('lab_invest', { token: l.token, course: 'wed', grp: '第1組', amount: 20 * W });
+      expect(m.courses.wed?.invested).toBe(20 * W);
+      expect((await call<Err>('lab_judge', { token: l.token })).error).toBe('forbidden');
+      expect((await call<Err>('lab_peer', { token: l.token })).error).toBe('forbidden');
+    }
+    expect((await state()).courses.wed.groups.find((g) => g.id === '第1組')?.total).toBe(60 * W);
   });
 
-  it('一台裝置限一位來賓：換名字會被擋、同一個名字和別的身分不受影響；刪掉來賓或關掉限制就能換人', async () => {
-    const [d1, d2] = ['a', 'b'].map((c) => c.repeat(32));
-    const login = (name: string, device?: string, password = 'TNDA') =>
-      call<{ token?: string } & Err>('lab_login', { name, password, ...(device ? { device } : {}) });
-    expect((await login('林來賓', d1)).token).toBeTruthy();
-    const no = await login('林來賓二號', d1);
-    expect(no).toMatchObject({ error: 'guest_device', message: '這台裝置已經用「林來賓」登入過，請用同一個名字' });
-    const ov = await call<AdminOverview>('lab_admin_overview', { pw: PW });
-    expect(ov.guestOneDevice).toBe(true);
-    expect(ov.accounts.some((x) => x.name === '林來賓二號')).toBe(false); // 被擋的名字不會留下帳號
-    // 同一個人：同一台再登入、換另一台都可以；換到另一台以後，兩台都算他的
-    expect((await login('林來賓', d1)).token).toBeTruthy();
-    expect((await login('林來賓', d2)).token).toBeTruthy();
-    for (const d of [d1, d2]) expect((await login('路過', d)).error).toBe('guest_device');
-    // 別人已經有的來賓帳號也不能在這台登入
-    expect((await login('陳來賓')).token).toBeTruthy();
-    expect((await login('陳來賓', d1)).error).toBe('guest_device');
-    // 學生借用這台手機登入：不受影響，也不會占用
-    expect((await login('甲', d1, STUDENT_PW)).token).toBeTruthy();
-    expect((await login('林來賓', d1)).token).toBeTruthy();
-    // 亂填的代號當作沒給，不會壞掉
-    expect((await login('亂填', "x' or 1=1")).token).toBeTruthy();
-
-    await call('lab_admin_account_delete', { pw: PW, name: '林來賓' });
-    expect((await login('路過', d1)).token).toBeTruthy();
-    expect((await login('路過二號', d1)).error).toBe('guest_device');
-
-    expect((await call<Err>('lab_admin_guest_rule', { pw: 'x', on_off: false })).error).toBe('unauthorized');
-    expect((await call<AdminOverview>('lab_admin_guest_rule', { pw: PW, on_off: false })).guestOneDevice).toBe(false);
-    expect((await login('路過二號', d1)).token).toBeTruthy();
-    expect((await call<AdminOverview>('lab_admin_guest_rule', { pw: PW, on_off: true })).guestOneDevice).toBe(true);
-    // 重新打開之後，這台最後登入的是「路過二號」
-    expect((await login('路過', d1)).error).toBe('guest_device');
+  it('不能自己註冊、不能換名字：沒有建立過的名字一律查無此人，也不會留下帳號', async () => {
+    const before = (await accounts()).length;
+    for (const [name, password] of [['巴菲特二號', '7777'], ['路人', 'TNDA'], ['  ', '7777'], ['', '']]) {
+      const r = await tryLogin(name, password);
+      expect(r.error).toBe('not_in_roster');
+      expect(r.message).toContain('請照名牌上的名字輸入');
+    }
+    expect((await accounts()).length).toBe(before);
+    // 名單上的學生被移出名單之後也不能登入
+    await call('lab_admin_roster', { pw: PW, apply: true, entries: ROSTER.filter((r) => r.name !== '丙') });
+    expect((await tryLogin('丙', STUDENT_PW)).error).toBe('not_in_roster');
   });
 
-  it('同一台裝置同時用兩個名字登入：只有一個成功', async () => {
-    const r = await Promise.all(['甲客', '乙客', '丙客'].map((name) => call<{ token?: string } & Err>('lab_login', { name, password: 'TNDA', device: 'c'.repeat(32) })));
-    expect(r.filter((x) => x.token)).toHaveLength(1);
-    expect(r.filter((x) => x.error === 'guest_device')).toHaveLength(2);
+  it('密碼可以自己指定；換密碼會登出；同一批重複的名字、學生的名字、錯的身分都擋下，而且一筆都不會存', async () => {
+    const token = await account('郭台銘', 'guest', '2317');
+    expect((await one('郭台銘'))?.pin).toBe('2317');
+    // 同一個名字再登入：同一個帳號，投資還在
+    await phase('wed', 'open');
+    await call('lab_invest', { token, course: 'wed', grp: '第1組', amount: 20 * W });
+    expect((await tryLogin(' 郭台銘 ', '2317')).me?.courses.wed?.invested).toBe(20 * W);
+    // 再存一次、沒說要換：密碼不變
+    expect(await save([{ name: '郭台銘', role: 'guest' }])).toMatchObject({ ok: true, updated: 1, passwords: [] });
+    expect((await call<Err>('lab_me', { token })).error).toBeUndefined();
+    const again = await save([{ name: '郭台銘', role: 'guest', reset: true }]);
+    expect(again.passwords[0].password).not.toBe('2317');
+    expect((await call<Err>('lab_me', { token })).error).toBe('bad_session');
+    expect((await tryLogin('郭台銘', '2317')).error).toBe('bad_password');
+    expect((await tryLogin('郭台銘', again.passwords[0].password)).me?.courses.wed?.invested).toBe(20 * W);
+
+    const bad = await save([{ name: '新來賓', role: 'guest' }, { name: '新來賓', role: 'guest' }, { name: '甲', role: 'guest' }, { name: '乙', role: '店長' }], false);
+    expect(bad.errors).toEqual(['第 2 筆：「新來賓」重複了', '第 3 筆：「甲」是學生，不能改成別的身分', '第 4 筆：身分錯誤']);
+    expect(await one('新來賓')).toBeUndefined();
+    // 刪掉：登入失效、投資退回
+    const t2 = (await tryLogin('郭台銘', again.passwords[0].password)).token;
+    await call('lab_admin_account_delete', { pw: PW, name: '郭台銘' });
+    expect((await call<Err>('lab_me', { token: t2 })).error).toBe('bad_session');
+    expect((await state()).courses.wed.groups.find((g) => g.id === '第1組')?.total).toBe(0);
+  });
+
+  it('一直猜密碼會越鎖越久；助教可以解鎖，密碼和已經登入的手機不受影響', async () => {
+    const token = await account('巴菲特', 'guest', '4021');
+    const minutes = async () => Number((await db.pg.query<{ m: number }>(`select round(extract(epoch from locked_until - now()) / 60)::int as m from lab.account where name = '巴菲特'`)).rows[0].m);
+    const seen: number[] = [];
+    for (let round = 0; round < 4; round++) {
+      for (let i = 0; i < 5; i++) expect((await tryLogin('巴菲特', '0000')).error).toBe('bad_password');
+      seen.push(await minutes());
+      const locked = await tryLogin('巴菲特', '4021');
+      expect(locked.error).toBe('locked');
+      expect(locked.message).toContain(`${seen.at(-1)} 分鐘後再試`);
+      await db.pg.exec(`update lab.account set locked_until = now() - interval '1 second' where name = '巴菲特'`);
+    }
+    expect(seen).toEqual([1, 5, 30, 30]);
+    expect(await one('巴菲特')).toMatchObject({ locked: false, fails: 20, loggedIn: true });
+    for (let i = 0; i < 5; i++) await tryLogin('巴菲特', '0000');
+    expect(await one('巴菲特')).toMatchObject({ locked: true });
+    expect(await save([{ name: '巴菲特', role: 'guest', unlock: true }, { name: '甲', role: 'student', unlock: true }])).toMatchObject({ ok: true, updated: 2, passwords: [] });
+    expect((await save([{ name: '沒有這個人', role: 'guest', unlock: true }])).ok).toBe(false);
+    expect((await call<MeState>('lab_me', { token })).name).toBe('巴菲特');
+    expect((await tryLogin('巴菲特', '4021')).token).toBeTruthy();
+    expect(await one('巴菲特')).toMatchObject({ locked: false, fails: 0 });
+  });
+
+  it('密碼原文只有後台看得到：公開狀態、自己的資料裡都沒有', async () => {
+    const token = await account('巴菲特', 'guest', '4021');
+    for (const [fn, args] of [['lab_state', {}], ['lab_me', { token }], ['lab_history', {}]] as const) {
+      expect(JSON.stringify(await call(fn, args)).replace(/\d{10,}/g, '')).not.toContain('4021');
+    }
+    expect((await call<Err>('lab_admin_overview', { pw: 'x' })).error).toBe('unauthorized');
   });
 });
 
@@ -972,12 +1004,12 @@ describe('全面檢查（2026-12-08）', () => {
     // 乙本來就在名單上：不能改成業師
     expect((await call<{ ok: boolean }>('lab_admin_account_save', { pw: PW, entries: [{ name: '乙', role: 'mentor' }] })).ok).toBe(false);
     // 先建業師、再匯入有他的名單
-    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '庚', role: 'mentor', password: 'TNDA' }], apply: true });
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '庚', role: 'mentor', password: '8888' }], apply: true });
     const r = await call<{ applied: boolean }>('lab_admin_roster', {
       pw: PW, apply: true, entries: [...ROSTER, { name: '庚', course: 'wed', group: '第2組' }] });
     expect(r.applied).toBe(true);
     // 業師的密碼不能用了，要重新設定成生日四碼
-    expect((await call<Err>('lab_login', { name: '庚', password: 'TNDA' })).error).toBe('no_password');
+    expect((await call<Err>('lab_login', { name: '庚', password: '8888' })).error).toBe('no_password');
     await call('lab_admin_account_save', { pw: PW, entries: [{ name: '庚', role: 'student', password: '0403' }], apply: true });
     const l = await call<{ token: string; me: MeState }>('lab_login', { name: '庚', password: '0403' });
     expect(l.me.role).toBe('student');
@@ -988,8 +1020,8 @@ describe('全面檢查（2026-12-08）', () => {
   });
 
   it('重新匯入名單不會清掉業師、來賓的投資', async () => {
-    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '測試業師', role: 'mentor', password: 'TNDA' }], apply: true });
-    const m = await call<{ token: string }>('lab_login', { name: '測試業師', password: 'TNDA' });
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '測試業師', role: 'mentor', password: '8888' }], apply: true });
+    const m = await call<{ token: string }>('lab_login', { name: '測試業師', password: '8888' });
     await phase('wed', 'open');
     await call('lab_invest', { token: m.token, course: 'wed', grp: '第1組', amount: 30 * W });
     const preview = await call<{ dropped: { name: string }[] }>('lab_admin_roster', { pw: PW, entries: ROSTER });

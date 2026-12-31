@@ -1,0 +1,111 @@
+// 助教後台 ⑥ 3D 預演：1/14 現場的 3D 模擬。頁面本身存在資料庫（有學生姓名，不能放進公開的 repo），登入後台才拿得到。
+// 用沙盒 iframe 打開：它碰不到這個網站的登入資料。
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { bundlePage, type PageFiles } from '../../shared/bundle.ts';
+import { taipeiDateTime } from '../../shared/score.ts';
+import { rpc } from '../api.ts';
+import { Card } from '../ui/common.tsx';
+import type { AdminCtx } from './AdminLive.tsx';
+
+interface PageData {
+  updatedAt: number | null;
+  html: string | null;
+}
+const DEMO = import.meta.env.MODE === 'demo';
+/** 一份大約 2 MB：切分頁回來時沿用，沒有新版就不重新下載 */
+let cached: PageData | null = null;
+
+export function RehearsalTab({ ctx }: { ctx: AdminCtx }) {
+  const { pw } = ctx;
+  const [page, setPage] = useState<PageData | null>(cached);
+  const [error, setError] = useState<string | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [round, setRound] = useState(0);
+  const frame = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    if (DEMO) return;
+    let stopped = false;
+    setError(null);
+    rpc<PageData>('lab_admin_page', { pw, page: 'rehearsal', known: cached?.updatedAt ?? null }).then(
+      (r) => {
+        if (stopped) return;
+        // 沒有新版時不會再傳內容：沿用手上的
+        if (r.updatedAt === null || r.html !== null) cached = r;
+        setPage(cached);
+      },
+      (err: unknown) => !stopped && setError((err as Error).message),
+    );
+    return () => {
+      stopped = true;
+    };
+  }, [pw, round]);
+
+  const html = page?.html ?? null;
+  useEffect(() => {
+    if (html === null) return setUrl(null);
+    const next = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [html]);
+
+  async function upload(list: FileList | null) {
+    if (!list || list.length === 0) return;
+    setBusy(true);
+    try {
+      const files: PageFiles = {};
+      for (const f of [...list]) if (/\.(html?|js)$/i.test(f.name)) files[f.name] = await f.text();
+      const next = bundlePage(files);
+      const r = await rpc<{ updatedAt: number }>('lab_admin_page_save', { pw, page: 'rehearsal', html: next });
+      cached = { updatedAt: r.updatedAt, html: next };
+      setPage(cached);
+      ctx.notify('換成新版了');
+    } catch (err) {
+      ctx.notify((err as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (DEMO) {
+    return (
+      <Card>
+        <p class="ads-text">3D 預演只放在正式網址的後台，這個預覽版看不到</p>
+      </Card>
+    );
+  }
+
+  return (
+    <div class="rh">
+      {error && (
+        <div class="rh-note" role="alert">
+          <span>{error}</span>
+          <button type="button" class="btn ads-btn" onClick={() => setRound(round + 1)}>
+            再試一次
+          </button>
+        </div>
+      )}
+      {!error && !page && <div class="loading">載入 3D 預演，大約 2 MB…</div>}
+      {page && html === null && <p class="ads-text">還沒有放上 3D 預演，按下面的「換新版」選檔案</p>}
+      {url && <iframe ref={frame} class="rh-frame" src={url} title="1/14 期末提報 3D 預演" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads" allow="fullscreen; clipboard-write" />}
+      <div class="rh-bar">
+        {url && document.fullscreenEnabled && (
+          <button type="button" class="btn ads-btn ads-ink" onClick={() => void frame.current?.requestFullscreen()}>
+            全螢幕
+          </button>
+        )}
+        {(page || error) && (
+          <label class="btn ads-btn file-btn">
+            {busy ? '上傳中…' : '換新版'}
+            <input type="file" multiple accept=".html,.js" disabled={busy} onChange={(e) => {
+              const el = e.target as HTMLInputElement;
+              void upload(el.files).then(() => (el.value = ''));
+            }} />
+          </label>
+        )}
+        {page?.updatedAt != null && <span class="ads-note">{taipeiDateTime(page.updatedAt)} 更新。換新版時，把資料夾裡的檔案全部選起來</span>}
+      </div>
+    </div>
+  );
+}

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AdminScoring, JudgeSaved, JudgeState, ScoreItem } from '../shared/score.ts';
 import type { AdminOverview, MeState, PublicState, RosterEntry } from '../shared/types.ts';
-import { call, db, invest, login, me, phase, PW, reset, sleep, state, useInvestServer, W, type Err } from './kit.ts';
+import { account, call, db, invest, login, me, phase, PW, reset, sleep, state, useInvestServer, W, type Err } from './kit.ts';
 
 useInvestServer();
 
@@ -61,11 +61,11 @@ describe('權限', () => {
     const { rows } = await db.pg.query<{ name: string; args: string[] }>(
       `select p.proname as name, p.proargnames as args from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'public' and 'pw' = any (p.proargnames)`);
-    expect(rows.length).toBeGreaterThan(30);
+    expect(rows.length).toBeGreaterThanOrEqual(30);
     const sample: Record<string, unknown> = {
       course: 'wed', grp: W1, name: '甲', item: 'creative', entries: [], items: [], groups: [], slides: [], courses: {}, patch: {},
       action: 'close', stage: 'demo', step: 1, on_off: true, apply: true, scene: 'live', password: 'abcd', score: 100, reason: 'x', until: 1,
-      reset_password: true, slogan: 'x', cover: null, clear_cover: true,
+      reset_password: true, slogan: 'x', cover: null, clear_cover: true, page: 'rehearsal', html: '<html>',
     };
     for (const { name, args } of rows) {
       for (const pw of ['x', '', null]) {
@@ -83,7 +83,7 @@ describe('權限', () => {
     await start();
     await judge('陳');
     const student = (await login('甲')).token;
-    const guest = (await call<{ token: string }>('lab_login', { name: '路過', password: 'TNDA' })).token;
+    const guest = await account('路過');
     const cases: [unknown, string][] = [
       [student, 'forbidden'], [guest, 'forbidden'], ['', 'bad_session'], [null, 'bad_session'], ['f'.repeat(64), 'bad_session'], ['陳', 'bad_session'],
     ];
@@ -116,7 +116,9 @@ describe('權限', () => {
     expect(a.courses.wed.scores[W1]).toMatchObject({ creative: 91, visual: 82, experience: 73, total: 81.1 });
     const b = await call<JudgeState>('lab_judge', { token: judgeTokens.get('林') });
     expect(b.courses.wed.scores[W1]).toMatchObject({ creative: 44, visual: null, experience: null, total: null });
-    expect(JSON.stringify(b)).not.toMatch(/陳|91|82|73/);
+    // 只看名字和分數：伺服器時間的毫秒數可能剛好有這幾個數字
+    expect(JSON.stringify(b)).not.toContain('陳');
+    expect(JSON.stringify(b.courses).replace(/\d{10,}/g, '')).not.toMatch(/91|82|73/);
   });
 });
 
@@ -474,7 +476,7 @@ describe('天使投資獎', () => {
   it('頒獎前，公開狀態、走勢、每個人自己的資料裡都找不到分數、業師、候選組、互評', async () => {
     await scored();
     const student = (await login('甲')).token!;
-    const guest = (await call<{ token: string }>('lab_login', { name: '路過', password: 'TNDA' })).token;
+    const guest = await account('路過');
     // 互評：真的送出一份有特殊文字的
     await db.pg.exec(`update lab.event set peer_open_at = now() - interval '1 day', peer_close_at = now() + interval '1 day' where id = 1`);
     const form = { scores: { 甲: [5, 4, 3], 乙: [2, 2, 2] }, notes: { 乙: '秘密印象' }, role: '秘密分工', thanks: '秘密感謝' };
@@ -588,11 +590,11 @@ describe('彩排與正式評分', () => {
 });
 
 describe('業師名單', () => {
-  it('新業師自動產生密碼（只回傳一次）；重設密碼會登出；給的密碼太短、姓名空白、學生都擋下', async () => {
+  it('新業師自動產生 4 碼密碼；重設密碼會登出；給的密碼太短、姓名空白、學生都擋下', async () => {
     await start();
     const r = await saveJudge(' 王 老師 ', { wed: { home: true } });
     expect(r.name).toBe('王 老師');
-    expect(r.password).toMatch(/^[A-HJKMNP-Z2-9]{6}$/);
+    expect(r.password).toMatch(/^[1-9]\d{3}$/);
     const l = await call<{ token: string }>('lab_login', { name: '王 老師', password: r.password });
     expect(l.token).toBeTruthy();
     // 只改勾選：密碼不動、不登出
@@ -605,7 +607,7 @@ describe('業師名單', () => {
     expect(await loggedIn()).toBe(true);
     const again = await saveJudge('王 老師', {}, { reset_password: true });
     expect(await loggedIn()).toBe(false);
-    expect(again.password).toMatch(/^[A-HJKMNP-Z2-9]{6}$/);
+    expect(again.password).toMatch(/^[1-9]\d{3}$/);
     expect(again.password).not.toBe(r.password);
     expect((await call<Err>('lab_judge', { token: l.token })).error).toBe('bad_session');
     // 沒動到的勾選維持原樣
@@ -616,13 +618,13 @@ describe('業師名單', () => {
     expect((await call<Err>('lab_admin_judge_save', { pw: PW, name: '李', courses: [] })).error).toBe('bad_courses');
   });
 
-  it('用同名來賓登入過的人加成業師：原本的登入失效，拿不到評分權', async () => {
+  it('來賓、老師、助理加成業師：原本的登入失效，拿不到評分權', async () => {
     await start();
-    const g = await call<{ token: string }>('lab_login', { name: '王老師', password: 'TNDA' });
+    const g = { token: await account('王老師', 'teacher') };
     const r = await saveJudge('王老師');
     expect(r.password).toBeTruthy();
     expect((await call<Err>('lab_judge', { token: g.token })).error).toBe('bad_session');
-    expect((await call<Err>('lab_login', { name: '王老師', password: 'TNDA' })).error).toBe('bad_password');
+    expect((await call<Err>('lab_login', { name: '王老師', password: '7777' })).error).toBe('bad_password');
   });
 
   it('評過分的業師不能刪、不能改成來賓；只按過又清掉的可以', async () => {

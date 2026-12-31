@@ -295,10 +295,13 @@ const person = (role, name, password) => {
     skew: rnd(400) - 200,
   };
 };
+// 來賓帳號要先建好（正式的也是助教先建）：壓測完會刪掉
+const guests = Array.from({ length: nGuests }, (_, i) => ({ name: `壓測來賓${String(i + 1).padStart(2, '0')}`, role: 'guest', password: String(5000 + i) }));
+if (guests.length) await must('lab_admin_account_save', { pw: ADMIN_PW, entries: guests, apply: true });
 const people = [
   ...allStudents.slice(0, nStudents).map((name) => person('student', name, STUDENT_PW)),
-  ...mentors.map((m) => person('mentor', m.name, `${m.name.slice(-1)}1234`)),
-  ...Array.from({ length: nGuests }, (_, i) => person('guest', `壓測來賓${String(i + 1).padStart(2, '0')}`, 'TNDA')),
+  ...mentors.map((m) => person('mentor', m.name, m.pin)),
+  ...guests.map((g) => person('guest', g.name, g.password)),
 ];
 await chunk(people, 10, async (p) => {
   const r = await login(p.name, p.password, p.ip);

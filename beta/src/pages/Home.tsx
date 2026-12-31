@@ -1,8 +1,8 @@
 // 同一個網址的入口：登入 → 依身分分流。
-//   學生：投資＋互評　業師：評分＋投資　來賓：投資　助教：登入頁的「助教入口」→ admin/
+//   學生：投資＋互評　業師：評分＋投資　老師、助理、來賓：投資　助教：登入頁的「助教入口」→ admin/
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { COURSE_IDS, courseLabel, type MeState, type PublicState } from '../../shared/types.ts';
+import { COURSE_IDS, ROLE_LABEL, courseLabel, type MeState, type PublicState } from '../../shared/types.ts';
 import { rpc, storageGet, storageSet, useLive, useNow, type Live } from '../api.ts';
 import { Logo, PhaseBadge } from '../ui/common.tsx';
 import { peerIdle, usePeer } from '../ui/peer/store.ts';
@@ -84,7 +84,7 @@ function Shell({ token, onLogout }: { token: string; onLogout: (msg?: string) =>
   }
   const props: PageProps = { token, live, now, onLogout };
   if (live.me.role === 'mentor') return <Mentor {...props} />;
-  if (live.me.role === 'guest') {
+  if (live.me.role !== 'student') {
     return (
       <>
         <AppHeader live={live} now={now} onLogout={onLogout} />
@@ -227,7 +227,7 @@ export function AppHeader({
         <div class="app-head-title">
           <strong>
             <span class="app-head-name">{me.name}</span>
-            {me.role !== 'student' && <span class="role-tag">{me.role === 'mentor' ? '業師' : '來賓'}</span>}
+            {me.role !== 'student' && <span class="role-tag">{ROLE_LABEL[me.role]}</span>}
           </strong>
           <span>{quiet ? '這個殼以！' : courseLabel(pub.active)}</span>
         </div>
