@@ -3,7 +3,7 @@
 // 驗證畫面與同步（大螢幕每 1 秒、手機每 2 秒查詢一次）。資料是 supabase/test-seed.sql 的假名單。
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -417,10 +417,11 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     const goto = (label: string) => admin('lab_admin_stage', { action: 'goto', step: labels.indexOf(label) });
     // 第 1 名揭曉前，手機還看不到報酬
     await expect(phone.locator('.result-card').count()).resolves.toBe(0);
-    // 業師拆信封：大螢幕只有封好的信封，沒有得獎組；後台的大按鈕寫著要唸的是哪一組
+    // 業師拆信封：大螢幕只有獎項主視覺，沒有得獎組；後台的大按鈕寫著要唸的是哪一組
     await goto('VSAI（週三）：拆信封，一飛沖天獎');
-    await screen.locator('.rv', { hasText: '一飛沖天獎' }).waitFor({ timeout: 3000 });
-    await expect(screen.locator('.rv').innerText()).resolves.not.toMatch(/第\d組|得獎的是/);
+    await screen.getByAltText('頒獎：一飛沖天獎').waitFor({ timeout: 3000 });
+    await expect.poll(() => screen.locator('.award-art img').evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await expect(screen.evaluate(() => document.body.innerText)).resolves.not.toMatch(/第\d組/);
     const publish = adminPage.locator('.main-action', { hasText: '公布' });
     await publish.waitFor();
     await expect(publish.innerText()).resolves.toMatch(/業師唸完再按：VSAI 第\d組/);
@@ -429,20 +430,12 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     await adminPage.waitForTimeout(2200);
     expect((await publicState()).stage.scene.kind).toBe('envelope');
     await expect(phone.locator('.result-card').count()).resolves.toBe(0);
-    // 有的電腦關掉了動畫：信封一樣要打開
-    const still = await openPage({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' });
-    await still.goto(base + '/screen/?tv');
-    await still.locator('.rv').waitFor();
-    // 按「公布」連按兩下：停在剛拆開的信封，不會跳到下一個獎
+    // 按「公布」連按兩下：停在得獎畫面，不會跳到下一個獎
     await adminPage.keyboard.press('ArrowRight');
     await adminPage.waitForTimeout(300);
     await adminPage.keyboard.press('ArrowRight');
-    // 拆開信封，抽出得獎卡片，停一下再換成得獎組的作品畫面
-    await screen.locator('.rv-open .rv-head', { hasText: '得獎的是VSAI 第2組' }).waitFor({ timeout: 3000 });
-    await still.locator('.rv-open .rv-name').waitFor({ timeout: 3000 });
-    expect((await still.locator('.rv-card').boundingBox())!.width).toBeGreaterThan(500);
-    await still.context().close();
-    expect((await publicState()).stage.scene.kind).toBe('rocket');
+    await expect.poll(async () => (await publicState()).stage.scene.kind).toBe('rocket');
+    // 沒有影片的組、電視：直接是得獎組的作品畫面
     await screen.locator('.stage-first .showcase-slogan').waitFor({ timeout: 10_000 });
     await screen.locator('.stage-first .member').first().waitFor();
     // 揭曉第 1 名的同時，學生手機出現自己的報酬；名次要等股神獎頒完
@@ -450,13 +443,9 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     await phone.getByText('45 萬沒投完').waitFor();
     await phone.getByText('等股神獎頒完公布').waitFor();
     await expect(phone.locator('.result-rank').count()).resolves.toBe(0);
-    // 重新整理不會再拆一次
-    await screen.reload();
-    await screen.locator('.stage-first .member').first().waitFor();
-    await expect(screen.locator('.rv').count()).resolves.toBe(0);
+    expect((await publicState()).stage.scene.kind).toBe('rocket');
     await goto('VSAI（週三）：股神獎');
     await screen.locator('.stage-god').getByText('股神獎', { exact: true }).waitFor({ timeout: 3000 });
-    // 手機比大螢幕晚一點
     await phone.locator('.result-rank', { hasText: '第 1 名 / 1 人' }).waitFor({ timeout: 9000 });
     await phone.getByText('等股神獎頒完公布').waitFor({ state: 'detached' });
 
@@ -1159,6 +1148,147 @@ describe('瀏覽器實測：場控台', () => {
     await led.getByText('視窗還沒打開').waitFor();
     await con.context().close();
   });
+});
+
+describe('瀏覽器實測：得獎影片', () => {
+  it('場控台先選好影片；業師唸完按公布，LED 牆播得獎組的，播完才是得獎畫面，電視直接看得獎畫面', async () => {
+    await scene('award');
+    const { courses } = await publicState();
+    const winners = [courses.wed.groups[1]!.id, courses.wed.groups[2]!.id];
+    await admin('lab_admin_angel', { course: 'wed', groups: winners });
+    const con = await openLaptop();
+    await con.goto(base + '/screen/');
+    const films = con.locator('.console-films');
+    await films.getByText('還缺 12 組').waitFor();
+    const buffer = readFileSync(join(root, 'tests/e2e/fixtures/film.webm'));
+    const file = (name: string, body = buffer) => ({ name, mimeType: 'video/webm', buffer: body });
+    await films.locator('input[type=file]').setInputFiles([file('vsai-2.webm'), file('基本版-VSAI-第三組-預覽.webm'), file('kuayu-1.webm'), file('片頭.webm'), file('vsai-4.mp4', Buffer.from('壞掉的檔案'))]);
+    await films.getByText('還缺 9 組').waitFor();
+    await films.getByText('「片頭.webm」看不出是哪一組').waitFor();
+    await films.getByText('「vsai-4.mp4」這個瀏覽器播不出來').waitFor();
+
+    const open = async (name: string) =>
+      (await Promise.all([con.waitForEvent('popup'), con.locator('.console-card', { hasText: name }).first().getByRole('button', { name: '打開視窗' }).click()]))[0];
+    const led = await open('LED 牆');
+    const tv = await open('電視');
+    await led.locator('.kv-art').waitFor();
+    // 那個視窗還沒點過：先提醒會沒有聲音，點一下就好
+    await films.getByText('LED 牆還沒有聲音').waitFor();
+    await led.mouse.click(300, 300);
+    await films.getByText('LED 牆還沒有聲音').waitFor({ state: 'detached' });
+    // 頒獎前可以試播，也可以馬上停
+    const video = led.locator('.film video.on');
+    await films.getByRole('button', { name: /^試播第2組/ }).click();
+    await video.waitFor();
+    await films.getByRole('button', { name: '停止試播' }).click();
+    await led.locator('.kv-art').waitFor();
+
+    const labels = (await rpcJson('lab_admin_overview', {})).stage.awardLabels as string[];
+    const goto = (label: string) => admin('lab_admin_stage', { action: 'goto', step: labels.indexOf(label) });
+    await admin('lab_admin_stage', { action: 'awards' });
+    await goto('VSAI（週三）：拆信封，TNDA 天使投資獎');
+    await led.getByAltText('頒獎：TNDA 天使投資獎').waitFor();
+    await tv.getByAltText('頒獎：TNDA 天使投資獎').waitFor();
+    await expect(films.getByRole('button', { name: /試播/ }).count()).resolves.toBe(0);
+    const drum = () => led.evaluate(() => !document.querySelector('audio')!.paused);
+    await con.getByRole('button', { name: '放鼓聲' }).click();
+    await con.getByRole('button', { name: '停鼓聲' }).waitFor();
+    await expect.poll(drum).toBe(true);
+
+    // 公布：LED 牆馬上是影片（中間不會先閃過得獎畫面），鼓聲停掉；同分的兩組一支接一支，播完才是得獎畫面
+    await led.evaluate(() => {
+      const w = window as unknown as { order: string[] };
+      w.order = [];
+      new MutationObserver(() => {
+        const now = document.querySelector('.film') ? '影片' : document.querySelector('.stage-first') ? '得獎' : '';
+        if (now && w.order.at(-1) !== now) w.order.push(now);
+      }).observe(document.body, { subtree: true, childList: true });
+    });
+    await goto('VSAI（週三）：TNDA 天使投資獎');
+    await video.waitFor();
+    await tv.locator('.stage-first .showcase-slogan').first().waitFor();
+    await expect.poll(drum).toBe(false);
+    const first = await video.evaluate((v) => (v as HTMLVideoElement).src);
+    await expect.poll(() => video.evaluate((v) => (v as HTMLVideoElement).src).catch(() => first), { timeout: 8000 }).not.toBe(first);
+    await led.locator('.stage-first .showcase-slogan').first().waitFor({ timeout: 8000 });
+    await expect(led.evaluate(() => (window as unknown as { order: string[] }).order)).resolves.toEqual(['影片', '得獎']);
+
+    // 重新整理不會自己再播；要再看一次、不想播完都可以按
+    await led.reload();
+    await led.locator('.stage-first').waitFor();
+    await expect(led.locator('.film').count()).resolves.toBe(0);
+    await con.getByRole('button', { name: '再播一次影片' }).click();
+    await video.waitFor();
+    await con.getByRole('button', { name: '不播了，看得獎畫面' }).click();
+    await led.locator('.stage-first').waitFor();
+
+    // 影片還在播的時候按下一步，要按兩次才會換；換過去又按上一步回來，影片從頭播
+    const adminPage = await con.context().newPage();
+    await loginAdmin(adminPage);
+    await adminPage.getByRole('button', { name: '影片從頭播' }).or(adminPage.getByRole('button', { name: '再播一次影片' })).click();
+    await video.waitFor();
+    await adminPage.getByText('影片播完再按').waitFor();
+    await adminPage.locator('.main-action:enabled', { hasText: '下一步' }).waitFor();
+    // 手滑連按兩下不算
+    await adminPage.keyboard.press('PageDown');
+    await adminPage.keyboard.press('PageDown');
+    await adminPage.getByText('影片還在播，再按一次就會換到下一個獎').waitFor();
+    await adminPage.waitForTimeout(900);
+    expect((await publicState()).stage.scene.kind).toBe('angel');
+    await adminPage.keyboard.press('PageDown');
+    await led.getByAltText('頒獎：一飛沖天獎').waitFor();
+    await goto('VSAI（週三）：TNDA 天使投資獎');
+    await video.waitFor();
+    // 退回去重新公布、整支播完以後，再退回來就不播了
+    await goto('VSAI（週三）：拆信封，TNDA 天使投資獎');
+    await led.getByAltText('頒獎：TNDA 天使投資獎').waitFor();
+    await goto('VSAI（週三）：TNDA 天使投資獎');
+    await video.waitFor();
+    await led.locator('.stage-first').waitFor({ timeout: 15_000 });
+    await goto('VSAI（週三）：拆信封，一飛沖天獎');
+    await led.getByAltText('頒獎：一飛沖天獎').waitFor();
+    await goto('VSAI（週三）：TNDA 天使投資獎');
+    await led.locator('.stage-first').waitFor();
+    await expect(led.locator('.film').count()).resolves.toBe(0);
+    // 按完「放鼓聲」，空白鍵一樣是公布
+    await goto('VSAI（週三）：拆信封，一飛沖天獎');
+    await adminPage.getByRole('button', { name: '放鼓聲' }).click();
+    await adminPage.getByRole('button', { name: '停鼓聲' }).waitFor();
+    await adminPage.waitForTimeout(2100);
+    await adminPage.keyboard.press(' ');
+    await led.locator('.stage-first').waitFor();
+    await expect.poll(async () => (await publicState()).stage.scene.kind).toBe('rocket');
+    await goto('VSAI（週三）：TNDA 天使投資獎');
+    await con.getByRole('button', { name: '再播一次影片' }).click();
+    await video.waitFor();
+    // 多開的 LED 視窗關掉，按鈕還在
+    const extra = await con.context().newPage();
+    await extra.goto(base + '/screen/?led');
+    await extra.locator('.stage-first').waitFor();
+    await extra.close({ runBeforeUnload: false });
+    await con.waitForTimeout(500);
+    await expect(con.getByRole('button', { name: '不播了，看得獎畫面' }).isVisible()).resolves.toBe(true);
+
+    // 場控固定成黑畫面：影片也要停
+    await con.getByText('黑畫面', { exact: true }).first().click();
+    await led.locator('.screen-off').waitFor();
+    await expect(led.locator('.film').count()).resolves.toBe(0);
+    await con.getByText('跟著流程', { exact: true }).first().click();
+    await led.locator('.stage-first').waitFor();
+
+    // 沒有影片的組、個人獎：直接看結果
+    await goto('VSAI（週三）：拆信封，股神獎');
+    await led.getByAltText('頒獎：股神獎').waitFor();
+    await goto('VSAI（週三）：股神獎');
+    await led.locator('.stage-god .god-name').first().waitFor();
+    await expect(led.evaluate(() => !document.querySelectorAll('audio')[1]!.paused)).resolves.toBe(true);
+
+    await admin('lab_admin_stage', { action: 'market' });
+    await films.getByRole('button', { name: '活動結束後，刪掉這台電腦上的影片' }).click();
+    await films.getByRole('button', { name: '確定，全部刪掉' }).click();
+    await films.getByText('還缺 12 組').waitFor();
+    await con.context().close();
+  }, 90_000);
 });
 
 describe('瀏覽器實測：後台帳號', () => {

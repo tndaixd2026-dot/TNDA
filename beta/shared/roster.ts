@@ -199,7 +199,7 @@ const CN_DIGITS: Record<string, number> = {
   零: 0, 〇: 0, 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
 };
 
-function parseChineseNumber(s: string): number | null {
+export function parseChineseNumber(s: string): number | null {
   if (s === '十') return 10;
   const m = /^([一二兩三四五六七八九])?十([一二三四五六七八九])?$/.exec(s);
   if (m) return (m[1] ? CN_DIGITS[m[1]] : 1) * 10 + (m[2] ? CN_DIGITS[m[2]] : 0);

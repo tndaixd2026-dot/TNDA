@@ -3,10 +3,10 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { wan } from '../../shared/format.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
-import { AWARD_LABEL, courseLabel, type AwardScene, type CourseId, type GroupShowcase, type PublicState, type SlideScene } from '../../shared/types.ts';
+import { AWARD_LABEL, courseLabel, type AwardScene, type CourseId, type PublicState, type SlideScene } from '../../shared/types.ts';
 import { rpc } from '../api.ts';
+import { AwardArt, usePreloadAwardArt } from './AwardShow.tsx';
 import { THEME, ThemeTag, groupIndexMap, pad2 } from './common.tsx';
-import { EnvelopeView, useCardDone, usePreloadEnvelope, type CardWinner } from './Envelope.tsx';
 import { GroupShowcaseCard, usePreloadCovers } from './Showcase.tsx';
 import { Sparkle, Wan } from './y2k.tsx';
 
@@ -51,11 +51,7 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
   // 先把這一場的封面抓好
   const pc = 'course' in scene ? pub.courses[scene.course] : undefined;
   usePreloadCovers(pc);
-  usePreloadEnvelope(
-    Object.values(pub.courses)
-      .flatMap((c) => c.groups.map((g) => g.id))
-      .join(''),
-  );
+  usePreloadAwardArt();
   switch (scene.kind) {
     case 'title':
       return (
@@ -88,7 +84,8 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
         </main>
       );
     case 'envelope':
-      return <EnvelopeView key={`${scene.course}:${scene.award}`} course={scene.course} award={scene.award} />;
+      // 業師在台上拆信封：唸出來之前只有獎項主視覺
+      return <AwardArt award={scene.award} />;
     case 'podium':
     case 'rocket':
       if (scene.hidden) return <AwaitReveal course={scene.course} title="一飛沖天獎" />;
@@ -97,8 +94,7 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
       if (scene.hidden) return <AwaitReveal course={scene.course} title="股神獎" />;
       return <GodView scene={scene} />;
     case 'angel':
-      // 停在這一步時才選得獎組別：換 key 重新掛載，信封才會照常打開
-      return <AngelView key={scene.groups.length > 0 ? 'set' : 'wait'} scene={scene} pub={pub} />;
+      return <AngelView scene={scene} pub={pub} />;
     case 'finale':
       return (
         <main class="stage stage-finale">
@@ -136,16 +132,6 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
   }
 }
 
-/** 得獎卡片：第幾組、組名、作品名稱、組員 */
-const groupCard = (g: { group: string } & GroupShowcase): CardWinner => {
-  const { short, nick } = splitGroupLabel(g.group);
-  return { group: short, name: nick || short, quote: !!nick, work: g.work, people: g.memberNames.join('、') };
-};
-const godCard = (w: { name: string; group: string }): CardWinner => {
-  const { short, nick } = splitGroupLabel(w.group);
-  return { group: short, name: w.name, work: nick };
-};
-
 /** 這一場還沒揭曉（頒獎中途有場次封盤或取消封盤）：不露出結果，等管理員按下一步 */
 function AwaitReveal({ course, title }: { course: CourseId; title: string }) {
   return (
@@ -159,8 +145,6 @@ function AwaitReveal({ course, title }: { course: CourseId; title: string }) {
 
 function GodView({ scene }: { scene: Extract<AwardScene, { kind: 'stockgod' }> }) {
   const has = scene.winners.length > 0;
-  const done = useCardDone(scene.course, 'stockgod', has);
-  if (!done) return <EnvelopeView course={scene.course} award="stockgod" winners={scene.winners.map(godCard)} />;
   return (
     <main class="stage stage-god">
       {has && <Burst />}
@@ -186,9 +170,7 @@ function GodView({ scene }: { scene: Extract<AwardScene, { kind: 'stockgod' }> }
 
 function PodiumView({ scene, pub }: { scene: Extract<AwardScene, { kind: 'podium' | 'rocket' }>; pub: PublicState }) {
   const isFirst = scene.kind === 'rocket';
-  const done = useCardDone(scene.course, 'rocket', isFirst && scene.groups.length > 0);
   const idx = groupIndexMap(pub.courses[scene.course]);
-  if (!done) return <EnvelopeView course={scene.course} award="rocket" winners={scene.groups.map(groupCard)} />;
   const many = scene.groups.length > 1;
   return (
     <main class={`stage stage-podium${isFirst ? ' stage-first' : ''}${many ? ' stage-many' : ''}`}>
@@ -217,10 +199,8 @@ function PodiumView({ scene, pub }: { scene: Extract<AwardScene, { kind: 'podium
 
 /** TNDA 天使投資獎：業師評分選出的組。還沒選得獎組別時顯示「業師評分中」 */
 function AngelView({ scene, pub }: { scene: Extract<AwardScene, { kind: 'angel' }>; pub: PublicState }) {
-  const has = scene.groups.length > 0;
-  const done = useCardDone(scene.course, 'angel', has);
   const idx = groupIndexMap(pub.courses[scene.course]);
-  if (!has) {
+  if (scene.groups.length === 0) {
     return (
       <main class="stage stage-angel stage-angel-wait">
         <div class="stage-kicker">{courseLabel(scene.course)}</div>
@@ -229,7 +209,6 @@ function AngelView({ scene, pub }: { scene: Extract<AwardScene, { kind: 'angel' 
       </main>
     );
   }
-  if (!done) return <EnvelopeView course={scene.course} award="angel" winners={scene.groups.map(groupCard)} />;
   const many = scene.groups.length > 1;
   return (
     <main class={`stage stage-podium stage-first stage-angel${many ? ' stage-many' : ''}`}>
