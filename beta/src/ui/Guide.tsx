@@ -4,7 +4,7 @@
 // 第 3 頁的人、組別、金額都是假的（shared/guide.ts），不碰真的投資資料。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { wan } from '../../shared/format.ts';
-import { GUIDE_PAGES, POP_MS, SIM_GROUPS, SIM_SPEED, simAt } from '../../shared/guide.ts';
+import { GUIDE_PAGES, POP_MS, SIM_GROUPS, SIM_SPEED, simAt, type SimFrame } from '../../shared/guide.ts';
 import { BUDGET, multiplierForRank, PRESENT_STAGES } from '../../shared/rules.ts';
 import chick from '../assets/chick.png';
 import { Chart } from './Chart.tsx';
@@ -146,6 +146,11 @@ function Term({ head, rows }: { head: string; rows: [label: string, x: number][]
 
 function Crowd() {
   const f = simAt(useElapsed(50));
+  // 從頭再演時整個換新的，不然金額和名次會從上一遍的最後倒退回來
+  return <CrowdRound key={f.round} f={f} />;
+}
+
+function CrowdRound({ f }: { f: SimFrame }) {
   const board = useRef<HTMLOListElement>(null);
   useFlip(board);
   const ranked = f.pc.groups.map((g, i) => ({ ...g, i })).sort((a, b) => a.rank! - b.rank! || a.i - b.i);

@@ -59,7 +59,7 @@ describe('示範動畫', () => {
     for (let i = 1; i < sum.length; i++) expect(sum[i]).toBeGreaterThanOrEqual(sum[i - 1]);
     expect(new Set(frames.slice(5).map((f) => f.pc.groups.find((g) => g.rank === 1)!.id)).size).toBeGreaterThan(1);
     expect(frames[49].pc.groups.every((g) => g.total! > 0)).toBe(true);
-    expect(simAt(51_000).count).toBe(0);
+    expect(simAt(51_000)).toMatchObject({ round: 1, count: 0 });
   });
   it('泡泡不會疊在隔壁的上面', () => {
     const pops = bets.filter((b) => b.pop);

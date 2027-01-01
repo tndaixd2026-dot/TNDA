@@ -120,6 +120,8 @@ function film() {
 }
 
 export interface SimFrame {
+  /** 演到第幾遍（0 起算） */
+  round: number;
   /** 示範裡的時鐘 */
   now: number;
   /** 第 n 筆是示範時鐘的什麼時候 */
@@ -136,7 +138,8 @@ export interface SimFrame {
 /** 打開這一頁 elapsedMs 之後的樣子；演完從頭再來 */
 export function simAt(elapsedMs: number): SimFrame {
   const { bets, points } = film();
-  const t = (Math.max(0, elapsedMs) * SIM_SPEED) % SIM_MS;
+  const played = Math.max(0, elapsedMs) * SIM_SPEED;
+  const t = played % SIM_MS;
   const after = bets.findIndex((b) => b.at > t);
   const count = after < 0 ? bets.length : after;
   const last = Array.from({ length: SIM_PEOPLE }, () => -1);
@@ -148,6 +151,7 @@ export function simAt(elapsedMs: number): SimFrame {
   const totals = SIM_GROUPS.map((g) => points[count].totals[g]);
   const ranks = competitionRanks(totals);
   return {
+    round: Math.floor(played / SIM_MS),
     now: SIM_START + t,
     at: (n) => SIM_START + bets[n].at,
     points: points.slice(0, count + 1),
