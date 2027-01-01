@@ -6,6 +6,7 @@ import './styles.css';
 import './styles/app.css';
 import './styles/login.css';
 import './styles/peer.css';
+import './styles/placement.css';
 import './styles/mentor.css';
 import './styles/admin-scores.css';
 import './styles/admin-extra.css';

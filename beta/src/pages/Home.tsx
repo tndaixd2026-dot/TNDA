@@ -1,14 +1,16 @@
 // 同一個網址的入口：登入 → 依身分分流。
-//   學生：投資＋互評　業師：評分＋投資　老師、助理、來賓：投資　後台帳號：admin/（Login.tsx）
+//   學生：投資＋道具擺位＋互評　業師：評分＋投資　老師、助理、來賓：投資　後台帳號：admin/（Login.tsx）
 import type { ComponentChildren } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
-import { COURSE_IDS, ROLE_LABEL, courseLabel, type MeState, type PublicState } from '../../shared/types.ts';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { COURSE_IDS, ROLE_LABEL, courseLabel, type CourseId, type MeState, type PublicState } from '../../shared/types.ts';
 import { rpc, storageGet, storageSet, useLive, useNow, type Live } from '../api.ts';
 import { Logo, PhaseBadge } from '../ui/common.tsx';
 import { peerIdle, usePeer } from '../ui/peer/store.ts';
+import { sameGroup, usePlacement } from '../ui/use-placement.ts';
 import { Login } from './Login.tsx';
 import { Mentor } from './Mentor.tsx';
 import { Peer } from './Peer.tsx';
+import { Placement, PlacementEditor, useSay } from './Placement.tsx';
 import { Preview, usePreview } from './Preview.tsx';
 import { investIdle, Market } from './Student.tsx';
 
@@ -102,12 +104,12 @@ function Shell({ token, onLogout }: { token: string; onLogout: (msg?: string) =>
   return <StudentPages {...props} pub={live.pub} me={live.me} />;
 }
 
-type StudentTab = 'invest' | 'peer';
+type StudentTab = 'invest' | 'place' | 'peer';
 
 function tabGet(): StudentTab | null {
   try {
     const v = sessionStorage.getItem(TAB_KEY);
-    return v === 'invest' || v === 'peer' ? v : null;
+    return v === 'invest' || v === 'place' || v === 'peer' ? v : null;
   } catch {
     return null;
   }
@@ -132,10 +134,13 @@ function revealedFor(pub: PublicState, me: MeState): string {
   return COURSE_IDS.filter((c) => me.courses[c] && pub.courses[c].revealed).join();
 }
 
-/** 自己的場次開盤過（開盤中、封盤、揭曉）先看投資；都還沒開盤時，互評開放中就先看互評 */
+/** 自己的場次開盤過（開盤中、封盤、揭曉）先看投資；都還沒開盤時，互評開放中就先看互評，活動前還在收道具擺位就先看道具 */
 function defaultTab(pub: PublicState, me: MeState, now: number): StudentTab {
   if (COURSE_IDS.some((c) => me.courses[c] && pub.courses[c].phase !== 'pending')) return 'invest';
-  return now >= pub.event.peerOpenAt && now < pub.event.peerCloseAt ? 'peer' : 'invest';
+  if (now >= pub.event.peerOpenAt && now < pub.event.peerCloseAt) return 'peer';
+  const start = pub.event.startAt.wed ?? pub.event.startAt.thu;
+  // 活動當天（開始前 12 小時起）大家是來投資的
+  return pub.event.placementOpen && (start === null || now < start - 12 * 3600_000) ? 'place' : 'invest';
 }
 
 function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
@@ -143,6 +148,14 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
   const [tab, setTabState] = useState<StudentTab>(() => tabGet() ?? defaultTab(pub, me, now));
   // 互評的內容和自動存檔放在這裡：切到投資再回來不會掉資料，也會繼續存
   const peer = usePeer(token, live, pub, now, props.onLogout);
+  const place = usePlacement(token, pub, me, props.onLogout);
+  const [placeCourse, setPlaceCourse] = useState<CourseId | null>(null);
+  // 正在填哪一組（sameGroup）；null＝沒有在填
+  const [placing, setPlacing] = useState<string | null>(null);
+  const [say, setSay] = useSay();
+  // 填完回來：游標放到結果那裡，用鍵盤和螢幕報讀的人才接得下去
+  const land = useRef(false);
+  const [why, setWhy] = useState<{ at: string; text: string } | null>(null);
   function onLogout(msg?: string) {
     // 剛打的字馬上開始送，endSession 才等得到
     peer.store.flush();
@@ -155,6 +168,7 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
     if (t === tab) return;
     tabSet(t);
     setTabState(t);
+    setWhy(null);
     window.scrollTo(0, 0);
   }
 
@@ -168,16 +182,64 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
   // 在互評頁時開盤、揭曉：投資分頁變成橘色，不強迫切過去
   const news = tab === 'invest' ? undefined : on ? (dark ? '快封盤了' : '開盤中') : revealed && revealed !== seen ? '結果揭曉' : undefined;
   const todo = peer.changed ? '組員有變' : peer.todo > 1 ? `${peer.todo} 堂沒送` : peer.todo === 1 ? '還沒送' : peer.unsent ? '改了沒送' : undefined;
+  const empty = place.data?.open ? place.data.courses.filter((c) => !c.saved).length : 0;
+  const placeCur = place.data?.courses.find((c) => c.course === placeCourse) ?? place.data?.courses[0];
+  const filling = tab === 'place' && placing !== null && !!placeCur && placing === sameGroup(placeCur);
+  function endPlacing(text: string | null) {
+    land.current = true;
+    setWhy(null);
+    setPlacing(null);
+    setSay(text);
+    window.scrollTo(0, 0);
+  }
+  // 填到一半助教把人換到別組、移出那堂課：這一份是原本那一組的，回到摘要說清楚。at＝說給哪一組看的
+  const moved = placing !== null && !!placeCur && placing !== sameGroup(placeCur);
+  useEffect(() => {
+    if (!moved) return;
+    const from = COURSE_IDS.find((c) => placing!.startsWith(`${c}:`));
+    const text = from && from !== placeCur!.course ? `你已經不在${courseLabel(from)}的名單上，剛剛填的沒有存進去。名單有錯請找助教` : '助教把你換到這一組了。你剛剛填的是原本那一組的，沒有存進去';
+    setWhy({ at: sameGroup(placeCur!), text });
+    setPlacing(null);
+    window.scrollTo(0, 0);
+  }, [moved]);
   return (
     <>
-      <AppHeader live={live} now={now} onLogout={onLogout} quiet={tab === 'peer'}>
-        <TabButton on={tab === 'invest'} onClick={() => setTab('invest')} label="投資" hot={!!news} hint={news} />
-        <TabButton on={tab === 'peer'} onClick={() => setTab('peer')} label="互評" hint={todo} />
-      </AppHeader>
       <span class="app-sr" role="status">
-        {news ? `投資${news}，可以切到投資` : null}
+        {say}
       </span>
-      {tab === 'invest' ? <Market {...props} /> : <Peer {...props} peer={peer} onInvest={on ? () => setTab('invest') : undefined} />}
+      {filling ? (
+        <PlacementEditor me={me.name} cur={placeCur!} place={place} onDone={endPlacing} />
+      ) : (
+        <>
+          <AppHeader live={live} now={now} onLogout={onLogout} quiet={tab !== 'invest'}>
+            <TabButton on={tab === 'invest'} onClick={() => setTab('invest')} label="投資" hot={!!news} hint={news} />
+            <TabButton on={tab === 'place'} onClick={() => setTab('place')} label="道具" hint={empty > 1 ? `${empty} 組沒填` : empty === 1 ? '還沒填' : undefined} />
+            <TabButton on={tab === 'peer'} onClick={() => setTab('peer')} label="互評" hint={todo} />
+          </AppHeader>
+          <span class="app-sr" role="status">
+            {news ? `投資${news}，可以切到投資` : null}
+          </span>
+          {tab === 'invest' && <Market {...props} />}
+          {tab === 'place' && (
+            <Placement
+              me={me.name}
+              place={place}
+              course={placeCourse}
+              onCourse={(c) => {
+                setWhy(null);
+                setPlaceCourse(c);
+              }}
+              onEdit={(c) => {
+                setWhy(null);
+                setPlacing(sameGroup(c));
+              }}
+              land={land}
+              moved={placeCur && why?.at === sameGroup(placeCur) ? why.text : null}
+            />
+          )}
+          {tab === 'peer' && <Peer {...props} peer={peer} onInvest={on ? () => setTab('invest') : undefined} />}
+        </>
+      )}
     </>
   );
 }

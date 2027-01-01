@@ -47,6 +47,7 @@ async function device(opts: { scene?: string; saved?: CoreInit['saved']; restart
         union all select 'score', (select jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text) from lab.score x)
         union all select 'peer_form', (select jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text) from lab.peer_form x)
         union all select 'peer_item', (select jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text) from lab.peer_item x)
+        union all select 'placement', (select jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text) from lab.placement x)
         union all select 'account', (select jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text) from lab.account x)
         union all select 'course', (select jsonb_agg(to_jsonb(x) - 'dark_history_id' order by x.course) from lab.course x)
         union all select 'config', (select jsonb_agg(to_jsonb(x) - 'version') from lab.config x)
@@ -231,6 +232,12 @@ describe('跨裝置同步', { timeout: 90_000 }, () => {
     expect(await b.call('lab_peer_submit', { token: s1b, course: 'wed', form: draft })).not.toHaveProperty('error');
     await until(async () => (await form(a, s1)).submittedAt !== null, 'A 看到送出');
     expect((await form(a, s1)).submitted.role).toBe('負責介面');
+
+    // B：填道具擺位 → A 看得到是誰填的
+    const place = async (d: Device, token: string) => ((await d.call('lab_placement', { token })).courses as J[]).find((x) => x.course === 'thu')!.saved as J | null;
+    await b.call('lab_placement_save', { token: s1b, course: 'thu', form: { code: null, lines: [], place: '台前', own: '', note: '' }, base: 0 });
+    await until(async () => (await place(a, s1))?.place === '台前', 'A 看到擺位');
+    expect((await place(a, s1))!.by).toBe('王小明');
 
     // A：下一組上台、進暗盤、封盤 → B 的盤況一起變，暗盤時看不到金額
     await a.call('lab_admin_present', { pw: PW, course: 'wed', grp: g4 });

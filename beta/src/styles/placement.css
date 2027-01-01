@@ -1,0 +1,504 @@
+/* 道具擺位（Placement.tsx、ui/PlacePlan.tsx）：學生的摘要頁沿用互評的樣子（peer.css），這裡只放多出來的 */
+.plc-small {
+  font-size: 15px;
+  color: var(--ink-700);
+}
+.plc-ask {
+  margin-top: 8px !important;
+  font-size: 18px;
+  font-weight: 700;
+}
+.plc-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+}
+.peer-notice .plc-choices .btn {
+  margin-top: 0;
+}
+.plc-choices .btn-outline,
+.plc-check .btn-outline {
+  gap: 8px;
+}
+
+/* 填到一半、圖沒有打開 */
+.plc-half {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  font-size: 15px;
+  color: var(--ink-700);
+}
+.plc-half .link-btn,
+.plc-wrote .link-btn {
+  min-height: 44px;
+  color: var(--orange-700);
+  padding: 0;
+  font-size: 16px;
+}
+.plc-half .btn {
+  min-height: 44px;
+  font-size: 16px;
+}
+.plc-moved,
+.plc-tip {
+  padding: 10px 12px;
+  background: var(--ink-100);
+  font-size: 16px;
+  font-weight: 700;
+}
+.plc-moved {
+  margin-bottom: 16px !important;
+  outline: none;
+}
+
+/* 填好的內容 */
+.plc-ans {
+  margin: 0;
+}
+.plc-ans > div {
+  padding: 14px 0;
+  border-top: 2px solid var(--tnda-black);
+}
+.plc-ans dt {
+  margin-bottom: 6px;
+  font-size: 15px;
+  color: var(--ink-700);
+}
+.plc-ans dd {
+  margin: 0;
+}
+.plc-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.plc-lines li {
+  display: flex;
+  gap: 12px;
+}
+.plc-lines strong {
+  flex: 0 0 74px;
+}
+.plc-lines span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 填寫：整個畫面 ---------- */
+.plc {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+}
+.plc-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: env(safe-area-inset-top) var(--gutter-r) 0 0;
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+}
+.plc-head p {
+  min-width: 0;
+  margin-left: auto !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+}
+.plc-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 14px 0 var(--gutter-l);
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 16px;
+  font-weight: 700;
+}
+.plc-close .peer-icon {
+  transform: rotate(180deg);
+}
+.plc-close:focus-visible {
+  outline-color: var(--tnda-white);
+  outline-offset: -4px;
+}
+.plc-news {
+  flex: none;
+  padding: 10px var(--gutter-r) 10px var(--gutter-l);
+  background: var(--tnda-orange);
+  font-size: 15px;
+  font-weight: 700;
+}
+.plc-step {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 到第二步時圖還留著，回來不用重新載入 */
+.plc-step.off {
+  position: absolute;
+  top: 48px;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.plc h1 {
+  font-size: 20px;
+  outline: none;
+}
+.plc h1 span {
+  margin-right: 10px;
+  font-family: var(--font-display);
+  font-weight: 400;
+  color: var(--orange-700);
+}
+.plc-step > h1 {
+  flex: none;
+  padding: 10px var(--gutter-r) 10px var(--gutter-l);
+  border-bottom: 2px solid var(--tnda-black);
+  font-size: 17px;
+}
+.plc-plan {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  background: var(--tnda-white);
+}
+.plc-frame {
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  opacity: 0;
+}
+.plc-frame.on {
+  opacity: 1;
+}
+.plc-wait {
+  position: absolute;
+  top: 36%;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+  font-size: 16px;
+}
+/* 換成圖之前寫的文字 */
+.plc-wrote {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 4px var(--gutter-r) 4px var(--gutter-l);
+  border-bottom: 1px solid var(--ink-200);
+  font-size: 15px;
+}
+.plc-wrote p {
+  flex: 1 1 0;
+  min-width: 0;
+  max-height: 44px;
+  overflow: auto;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.plc-wrote .link-btn {
+  flex: none;
+}
+.plc-page {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 20px var(--gutter-r) 32px var(--gutter-l);
+}
+.plc-page > * {
+  flex: none;
+  width: 100%;
+  max-width: 680px;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+.plc-check {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  border: 3px solid var(--tnda-black);
+}
+.plc-check h2,
+.plc-version h2 {
+  font-size: 18px;
+}
+.plc-check .btn {
+  min-height: 44px;
+  font-size: 16px;
+}
+.plc-text {
+  min-height: 0;
+}
+.plc-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px var(--gutter-r) calc(10px + env(safe-area-inset-bottom)) var(--gutter-l);
+  border-top: 3px solid var(--tnda-black);
+}
+.plc-foot p {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.plc-foot .btn {
+  flex: none;
+  gap: 10px;
+  min-width: 128px;
+  min-height: 52px;
+}
+.plc-error {
+  color: var(--orange-700);
+  font-weight: 700;
+}
+.plc-page.wide > * {
+  max-width: 960px;
+}
+.plc-two {
+  display: grid;
+  gap: 16px;
+}
+.plc-version {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 3px solid var(--tnda-black);
+}
+.plc-version .plc-ans {
+  flex: 1 1 auto;
+}
+@media (min-width: 720px) {
+  .plc-two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* 手機橫拿：標題讓給圖 */
+@media (max-height: 500px) {
+  .plc-step > h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    border: 0;
+  }
+  .plc-foot {
+    padding-top: 6px;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom));
+  }
+  .plc-foot .btn {
+    min-height: 44px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .plc-news {
+    padding-top: 4px;
+    padding-bottom: 4px;
+    font-size: 14px;
+  }
+  .plc-wrote {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .plc-wrote p {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* 學生有三個分頁：窄螢幕把提醒放到分頁名稱下面，才不會擠在一起 */
+@media (max-width: 480px) {
+  .app-tabs .app-tab:nth-child(1):nth-last-child(3),
+  .app-tabs .app-tab:nth-child(1):nth-last-child(3) ~ .app-tab {
+    flex-direction: column;
+    gap: 1px;
+    padding: 2px 4px;
+    line-height: 1.25;
+  }
+  .app-tabs .app-tab:nth-child(1):nth-last-child(3) .app-tab-hint,
+  .app-tabs .app-tab:nth-child(1):nth-last-child(3) ~ .app-tab .app-tab-hint {
+    padding: 0 6px;
+  }
+}
+
+/* =====================================================================
+   助教後台「道具擺位」（AdminPlacement.tsx）
+   ===================================================================== */
+.apl p,
+.apl h2,
+.apl h3 {
+  margin: 0;
+}
+.apl-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 32px;
+  margin-bottom: 28px;
+}
+.apl-count {
+  font-size: 20px;
+  font-weight: 700;
+}
+.apl-count strong {
+  font-size: 44px;
+  font-weight: 900;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.apl-state {
+  font-size: 16px;
+}
+.apl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.apl-course {
+  margin-bottom: 32px;
+}
+.apl-course h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 3px solid var(--tnda-black);
+  font-family: var(--font-cjk);
+  font-size: 20px;
+  font-weight: 900;
+}
+.apl-course h2 span {
+  font-size: 15px;
+  font-weight: 500;
+}
+.apl-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.apl-group {
+  display: grid;
+  gap: 12px 32px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--ink-200);
+  font-size: 16px;
+}
+.apl-who h3 {
+  font-family: var(--font-cjk);
+  font-size: 18px;
+  font-weight: 700;
+}
+.apl-who p {
+  font-size: 15px;
+  color: var(--ink-700);
+}
+.apl-group.none .apl-who p {
+  color: var(--orange-700);
+  font-weight: 700;
+}
+.apl-who .link-btn {
+  min-height: 44px;
+  padding: 0;
+  font-size: 16px;
+}
+.apl-content {
+  display: grid;
+  gap: 12px 32px;
+  margin: 0;
+}
+.apl-content dt {
+  margin-bottom: 4px;
+  font-size: 14px;
+  color: var(--ink-700);
+}
+.apl-content dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.apl-content .plc-lines {
+  gap: 4px;
+  white-space: normal;
+}
+.apl-log summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 15px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.apl-log > ol {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 16px;
+  border-left: 3px solid var(--ink-200);
+}
+.apl-log > ol > li {
+  padding: 10px 0;
+}
+.apl-log > ol > li > p {
+  margin-bottom: 6px;
+  font-weight: 700;
+}
+@media (min-width: 900px) {
+  .apl-group {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+  .apl-content {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .apl-log {
+    grid-column: 2;
+  }
+}

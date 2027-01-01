@@ -11,6 +11,7 @@
     "dev": "node scripts/dev.ts",
     "build": "vite build",
     "build:local": "vite build --mode standalone",
+    "build:final": "vite build --mode final",
     "build:demo": "node scripts/build-demo.mjs",
     "start": "node server/main.ts",
     "typecheck": "tsc --noEmit",

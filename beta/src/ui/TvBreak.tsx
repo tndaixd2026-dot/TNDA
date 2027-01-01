@@ -1,8 +1,10 @@
 // 中場休息投到電視（大螢幕網址加 ?tv）：3D 場景在上面自動播放，下面是原有的中場倒數。
 // 場景存在資料庫（後台「3D 預演」換新版時一起更新），用沙盒 iframe 打開；開不起來就留在原本的中場畫面。
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
+import { withGlobals } from '../../shared/bundle.ts';
 import type { Song } from '../../shared/music.ts';
+import type { PlacementCodes } from '../../shared/placement.ts';
 import { longCountdown } from '../../shared/score.ts';
 import { rpc } from '../api.ts';
 import { Logo } from './common.tsx';
@@ -11,6 +13,8 @@ import { SongCard } from './NowPlaying.tsx';
 interface PageData {
   updatedAt: number | null;
   html: string | null;
+  /** 各組填好的道具擺位 */
+  picks?: PlacementCodes;
 }
 
 /** 多久沒有畫出第一格就當作開不起來 */
@@ -25,7 +29,7 @@ export interface BreakInfo {
   first: string;
 }
 
-/** 電視一打開就先把場景抓下來：中場開始時才不用等網路。version 變了就重抓 */
+/** 電視一打開就先把場景抓下來：中場開始時才不用等網路。version 變了就重抓；各組的擺位用當時的那一份 */
 export function useTvPage(version: number | null): string | null {
   const [page, setPage] = useState<PageData | null>(null);
   useEffect(() => {
@@ -45,7 +49,8 @@ export function useTvPage(version: number | null): string | null {
       if (timer) clearTimeout(timer);
     };
   }, [version]);
-  return version === null ? null : (page?.html ?? null);
+  const html = useMemo(() => (page?.html ? withGlobals(page.html, { PICKED: page.picks ?? {} }) : null), [page]);
+  return version === null ? null : html;
 }
 
 export function TvBreak({ html, info, song, connected, ready, onReady }: { html: string; info: BreakInfo; song: Song | null; connected: boolean; ready: boolean; onReady: (ok: boolean) => void }) {

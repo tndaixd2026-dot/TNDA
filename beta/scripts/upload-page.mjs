@@ -1,8 +1,10 @@
 // 把 3D 預演頁的資料夾換到網站後台：
 //   BASE=https://….supabase.co API_KEY=<publishable key> ADMIN_PW=<後台密碼> node scripts/upload-page.mjs <資料夾>
+// 加 FINAL=1 就換正式版的（scripts/final-names.mjs）。
 // 頁面裡有學生姓名，不要複製進這個公開的 repo；登入頁的「現場模擬圖」也是從資料庫拿。也可以在後台「3D 預演」按「換新版」。
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { finalNames } from './final-names.mjs';
 import { bundlePage, bundlePublic, bundleTv, getCdn, withCdn } from '../shared/bundle.ts';
 
 const dir = process.argv[2];
@@ -12,8 +14,9 @@ if (!dir || !base || !ADMIN_PW) {
   process.exit(2);
 }
 const files = Object.fromEntries(readdirSync(dir).filter((n) => /\.(js|html)$/.test(n)).map((n) => [n, readFileSync(join(dir, n), 'utf8')]));
+const FN = process.env.FINAL === '1' ? finalNames('lab_admin_page_save') : 'lab_admin_page_save';
 async function save(page, label, html) {
-  const res = await fetch(`${base.replace(/\/$/, '')}/rest/v1/rpc/lab_admin_page_save`, {
+  const res = await fetch(`${base.replace(/\/$/, '')}/rest/v1/rpc/${FN}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(KEY ? { apikey: KEY, authorization: `Bearer ${KEY}` } : {}) },
     body: JSON.stringify({ pw: ADMIN_PW, page, html }),

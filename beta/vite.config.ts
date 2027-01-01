@@ -1,9 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type { Plugin } from 'vite';
 import { defineConfig, type ViteUserConfig } from 'vitest/config';
+import { finalNames } from './scripts/final-names.mjs';
 import { demoAssets, demoBarCss, demoFiles, pgliteUrls } from './src/demo/vite-plugin.ts';
 
-// 正式版（npm run build）：連 deploy.config.json 裡的 Supabase，放到 GitHub Pages。
+// 測試版（npm run build）：連 deploy.config.json 裡的 Supabase，放到 GitHub Pages。
+// 正式活動用的（npm run build:final，mode = final）：同一份程式，資料表和函式的名字換成另一套（scripts/final-names.mjs），輸出到 dist-final/。
 // 本機版（npm run build:local，mode = standalone）：連同一台主機的 server/main.ts（開發、測試、現場備援）。
 // 示範版（npm run build:demo，mode = demo）：整個資料庫跑在瀏覽器裡，不連任何伺服器，輸出到 dist-demo/（見 src/demo/）。
 // 環境變數 VITE_SUPABASE_URL／VITE_SUPABASE_ANON_KEY 可以覆蓋 deploy.config.json。
@@ -18,12 +21,13 @@ export default defineConfig(({ mode }) => {
   const key = local ? '' : (process.env.VITE_SUPABASE_ANON_KEY ?? deploy.supabaseAnonKey);
   return {
     base: './',
+    plugins: mode === 'final' ? [renameForFinal()] : [],
     define: {
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(url),
       'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(key),
     },
     build: {
-      outDir: 'dist',
+      outDir: mode === 'final' ? 'dist-final' : 'dist',
       // 舊一點的手機也能跑：iOS Safari 14、Android Chrome 87（含 LINE 等 App 內建瀏覽器）
       target: ['es2020', 'safari14', 'chrome87', 'firefox78', 'edge88'],
       sourcemap: false,
@@ -51,6 +55,20 @@ export default defineConfig(({ mode }) => {
     },
   };
 });
+
+/** 正式活動用的：自己寫的程式和樣式裡的 lab 換成 expo */
+function renameForFinal(): Plugin {
+  const own = [resolve(__dirname, 'src'), resolve(__dirname, 'shared')].map((d) => d.replaceAll('\\', '/') + '/');
+  return {
+    name: 'final-names',
+    enforce: 'pre',
+    transform(code, id) {
+      const file = id.split('?')[0]!;
+      if (!/\.(ts|tsx|css)$/.test(file) || !own.some((d) => file.startsWith(d))) return null;
+      return { code: finalNames(code), map: null };
+    },
+  };
+}
 
 /** 示範版。環境變數見 scripts/build-demo.mjs */
 function demoConfig(): ViteUserConfig {

@@ -27,7 +27,7 @@ const joinShort = (list: string[]) => list.map(shortGroup).join('、');
 // ---------- 後台共用的小工具 ----------
 
 /** 換到另一個分頁（Admin.tsx 監聽 lab-admin-tab） */
-export function goAdminTab(tab: 'prep' | 'live' | 'scores' | 'peers' | 'results' | 'rehearsal') {
+export function goAdminTab(tab: 'prep' | 'live' | 'scores' | 'peers' | 'results' | 'placement' | 'rehearsal') {
   storageSet('lab.admin.tab', tab);
   window.dispatchEvent(new CustomEvent('lab-admin-tab', { detail: tab }));
 }

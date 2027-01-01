@@ -1,5 +1,5 @@
 -- =====================================================================
--- 期末提報評分系統：業師評分、學生互評、學期成績匯出
+-- 期末提報評分系統：業師評分、學生互評、道具擺位、學期成績匯出
 --
 -- 接在 schema.sql 後面執行；可以重複執行（會更新函式、保留資料）。
 -- 規則：
@@ -128,6 +128,36 @@ create table if not exists lab.extra_grade (
   primary key (course, name_key)
 );
 
+-- 1/14 當天的道具擺位：一組一份，同組的人都能填、都能改
+create table if not exists lab.placement (
+  course text not null check (course in ('wed', 'thu')),
+  grp text not null,
+  -- 3D 預演頁的擺位代碼（例如 2-0y1p6）；圖打不開、改用文字寫的時候是 null
+  code text,
+  -- 代碼翻成的文字，一樣道具一行
+  lines jsonb not null default '[]'::jsonb,
+  place text not null default '',
+  own text not null default '',
+  note text not null default '',
+  by_key text not null,
+  by_name text not null,
+  updated_at timestamptz not null default now(),
+  primary key (course, grp)
+);
+-- 每存一次留一筆：被組員改掉的內容還找得回來
+create table if not exists lab.placement_log (
+  id bigserial primary key,
+  at timestamptz not null default now(),
+  course text not null,
+  grp text not null,
+  by_key text not null,
+  by_name text not null,
+  form jsonb not null
+);
+create index if not exists placement_log_group on lab.placement_log (course, grp, id);
+-- 還收不收；助教在後台關掉以後，學生只能看
+alter table lab.event add column if not exists placement_open boolean not null default true;
+
 -- 由分數確認出來的得獎組（手動選獎時是 null）
 alter table lab.course add column if not exists angel_confirmed_at timestamptz;
 
@@ -140,6 +170,8 @@ alter table lab.peer_item enable row level security;
 alter table lab.peer_adjust enable row level security;
 alter table lab.material enable row level security;
 alter table lab.extra_grade enable row level security;
+alter table lab.placement enable row level security;
+alter table lab.placement_log enable row level security;
 
 -- ---------- 小工具 ----------
 
@@ -223,6 +255,9 @@ begin
        and not exists (select 1 from lab.score o where o.course = c and o.grp = m.new_grp and o.name_key = s.name_key);
     update lab.score_log s set grp = m.new_grp where s.course = c and s.grp = m.old_grp;
     update lab.material t set grp = m.new_grp where t.course = c and t.grp = m.old_grp;
+    update lab.placement p set grp = m.new_grp where p.course = c and p.grp = m.old_grp
+       and not exists (select 1 from lab.placement o where o.course = c and o.grp = m.new_grp);
+    update lab.placement_log l set grp = m.new_grp where l.course = c and l.grp = m.old_grp;
     update lab.group_info g set grp = m.new_grp where g.course = c and g.grp = m.old_grp
        and not exists (select 1 from lab.group_info o where o.course = c and o.grp = m.new_grp);
     insert into lab.alloc as al (course, name_key, grp, amount)
@@ -289,6 +324,8 @@ begin
   update lab.peer_form f set name_key = k_new where f.name_key = k_old;
   update lab.peer_adjust a set name_key = k_new where a.name_key = k_old;
   update lab.extra_grade g set name_key = k_new where g.name_key = k_old;
+  update lab.placement p set by_key = k_new, by_name = new_name where p.by_key = k_old;
+  update lab.placement_log l set by_key = k_new, by_name = new_name where l.by_key = k_old;
   update lab.peer_item i
      set rater = case when i.rater = k_old then k_new else i.rater end,
          target = case when i.target = k_old then k_new else i.target end
@@ -348,6 +385,16 @@ begin
             where mv.new_grp is not null and exists (select 1 from lab.score s where s.course = c and s.grp = mv.old_grp
                                                        and num_nonnulls(s.creative, s.visual, s.experience) > 0)
             group by mv.new_grp having count(*) > 1) m);
+    -- 填好的道具擺位：跟不到新的組（組名和組員一起改了一半以上、整組拿掉），或兩組併成一組只能留一份
+    res := res || array(
+      select case when m.new_grp is null then format('「%s」填好的道具擺位不會帶到新名單', m.olds[1])
+                  else format('「%s」併成「%s」，道具擺位只留「%s」的', array_to_string(m.olds, '」和「'), m.new_grp, m.olds[1]) end
+      from (select mv.new_grp, array_agg(mv.old_grp order by mv.o) as olds, min(mv.o) as o
+            from lab.group_moves(c, cmp) with ordinality as mv(old_grp, new_grp, o)
+            join lab.placement p on p.course = c and p.grp = mv.old_grp
+            group by mv.new_grp, case when mv.new_grp is null then mv.old_grp end
+            having mv.new_grp is null or count(*) > 1) m
+      order by m.o);
   end loop;
   -- 和業師、老師、助理、來賓同名：匯入後變成學生（見 ensure_student_accounts）
   res := res || array(
@@ -375,6 +422,9 @@ begin
       'orders', jsonb_build_object('wed', to_jsonb(lab.present_order('wed')), 'thu', to_jsonb(lab.present_order('thu'))),
       'peerOpenAt', lab.ms(e.peer_open_at),
       'peerCloseAt', lab.ms(e.peer_close_at),
+      'placementOpen', e.placement_open,
+      -- 最後一次有人存擺位的時間：變了就重新問自己那一組的內容
+      'placementAt', coalesce((select lab.ms(max(p.updated_at)) from lab.placement p), 0),
       'tvScene', e.tv_scene,
       -- 3D 場景的更新時間；關掉或還沒放上去是 null
       'tvPage', case when e.tv_scene then (select lab.ms(sp.updated_at) from lab.site_page sp where sp.id = 'tv') end,
@@ -1055,6 +1105,23 @@ begin
 end
 $$;
 
+-- ---------- 道具擺位：小工具 ----------
+
+-- 3D 預演頁上這一組的代號：週三第 4 組是 vsai-4，週四第 2 組是 cross-2
+create or replace function lab.stage_id(c text, g text) returns text
+language sql immutable set search_path = '' as $$
+  select case c when 'wed' then 'vsai-' when 'thu' then 'cross-' end || lab.group_num(g)
+$$;
+
+-- 各組填的擺位代碼，給 3D 預演頁用。只有代碼，沒有姓名和文字，所以可以公開
+create or replace function lab.placement_codes() returns jsonb
+language sql stable set search_path = '' as $$
+  select coalesce(jsonb_object_agg(lab.stage_id(p.course, p.grp), p.code), '{}'::jsonb)
+  from lab.placement p
+  where p.code is not null and lab.stage_id(p.course, p.grp) is not null
+    and exists (select 1 from lab.roster r where r.course = p.course and r.grp = p.grp)
+$$;
+
 -- ---------- 中場休息的電視畫面 ----------
 
 -- 電視用的 3D 場景（真名已經換成代號）。known＝手上那一份的更新時間，沒有變就不重傳
@@ -1066,7 +1133,8 @@ begin
   if not coalesce((select e.tv_scene from lab.event e where e.id = 1), false) then return jsonb_build_object('updatedAt', null, 'html', null); end if;
   select * into p from lab.site_page sp where sp.id = 'tv';
   if not found then return jsonb_build_object('updatedAt', null, 'html', null); end if;
-  return jsonb_build_object('updatedAt', lab.ms(p.updated_at), 'html', case when known is distinct from lab.ms(p.updated_at)::double precision then p.html end);
+  return jsonb_build_object('updatedAt', lab.ms(p.updated_at), 'html', case when known is distinct from lab.ms(p.updated_at)::double precision then p.html end,
+                            'picks', lab.placement_codes());
 end
 $$;
 
@@ -1074,7 +1142,8 @@ $$;
 create or replace function public.lab_preview_page(known double precision default null) returns jsonb
 language sql stable security definer set search_path = '' as $$
   select coalesce((
-    select jsonb_build_object('updatedAt', lab.ms(sp.updated_at), 'html', case when known is distinct from lab.ms(sp.updated_at)::double precision then sp.html end)
+    select jsonb_build_object('updatedAt', lab.ms(sp.updated_at), 'html', case when known is distinct from lab.ms(sp.updated_at)::double precision then sp.html end,
+                              'picks', lab.placement_codes())
     from lab.site_page sp where sp.id = 'public'), jsonb_build_object('updatedAt', null, 'html', null))
 $$;
 
@@ -1407,6 +1476,152 @@ begin
 end
 $$;
 
+-- ---------- 道具擺位：學生填、助教看 ----------
+
+create or replace function lab.placement_json(p lab.placement) returns jsonb
+language sql stable set search_path = '' as $$
+  select jsonb_build_object('code', p.code, 'lines', p.lines, 'place', p.place, 'own', p.own, 'note', p.note,
+                            'by', p.by_name, 'at', lab.ms(p.updated_at))
+$$;
+
+-- 這位學生的每一組：有沒有人填過、誰填的、填了什麼
+create or replace function lab.placement_state(k text) returns jsonb
+language sql stable set search_path = '' as $$
+  select jsonb_build_object(
+    'open', e.placement_open,
+    'courses', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'course', me.course, 'group', me.grp, 'stage', lab.stage_id(me.course, me.grp),
+        'saved', case when p.grp is not null then lab.placement_json(p) || jsonb_build_object('mine', p.by_key = k) end)
+        order by me.course desc)
+      from lab.roster me left join lab.placement p on p.course = me.course and p.grp = me.grp
+      where me.name_key = k), '[]'::jsonb))
+  from lab.event e where e.id = 1
+$$;
+
+create or replace function public.lab_placement(token text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_key text := lab.session_key(token);
+begin
+  if v_key is null then return lab.err('bad_session', '請重新登入'); end if;
+  if lab.role_of(v_key) <> 'student' then return lab.err('forbidden', '只有學生要填道具擺位'); end if;
+  return lab.placement_state(v_key);
+end
+$$;
+
+-- 存這一組的擺位。form.group＝打開時是哪一組；base＝打開時看到的那一份的時間（還沒有人填過是 0）：
+-- 填的這段時間有組員先存了，就不蓋掉，回傳 conflict 和現在的內容，讓學生決定要留哪一份。
+-- 內容和現在這一份一樣就當作存好了（手機訊號不好時會重送），不多記一筆
+create or replace function public.lab_placement_save(token text, course text, form jsonb, base numeric default null) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_key text := lab.session_key(token);
+  v_course text := course;
+  v_base numeric := coalesce(base, 0);
+  v_grp text;
+  v_name text;
+  v_from text;
+  v_code text;
+  v_lines jsonb;
+  v_place text;
+  v_own text;
+  v_note text;
+  v_at timestamptz;
+  v_now lab.placement;
+begin
+  if v_key is null then return lab.err('bad_session', '請重新登入'); end if;
+  if lab.role_of(v_key) <> 'student' then return lab.err('forbidden', '只有學生要填道具擺位'); end if;
+  if not lab.valid_course(v_course) then return lab.err('bad_course', '場次錯誤'); end if;
+  -- 助教正在匯入名單、改組名：等他改完再看是哪一組
+  perform 1 from lab.course co where co.course = v_course for share;
+  select r.grp, r.name into v_grp, v_name from lab.roster r where r.course = v_course and r.name_key = v_key;
+  if v_grp is null then return lab.err('not_in_course', '你不在這堂課的名單上'); end if;
+  if form is null or jsonb_typeof(form) <> 'object' or length(form::text) > 20000 then return lab.err('bad_form', '內容格式錯誤或太長'); end if;
+  -- 填到一半被換到別組：這一份是照原本那一組的器材擺的。只是改組名（還是同一個組號）就沒關係
+  v_from := form ->> 'group';
+  if v_from <> v_grp and lab.stage_id(v_course, v_from) is distinct from lab.stage_id(v_course, v_grp) then
+    return lab.err('group_moved', format('你現在在「%s」，這一份是原本那一組的，沒有存進去', v_grp));
+  end if;
+  -- 同一組的兩個人同時存：排隊，後到的那個人才看得到前一個人存的
+  perform 1 from lab.event e where e.id = 1 for update;
+  if not coalesce((select e.placement_open from lab.event e where e.id = 1), false) then
+    return lab.err('placement_closed', '道具擺位已經截止，要改請找助教');
+  end if;
+  if jsonb_typeof(form -> 'code') = 'string' and form ->> 'code' ~ '^[0-3](-([0-9a-z]{5}){1,5})?$' then v_code := form ->> 'code'; end if;
+  select coalesce(jsonb_agg(t.x order by t.o), '[]'::jsonb) into v_lines
+  from (select lab.clean_text(e.v #>> '{}', 120) as x, e.o
+        from jsonb_array_elements(case when jsonb_typeof(form -> 'lines') = 'array' then form -> 'lines' else '[]'::jsonb end) with ordinality as e(v, o)
+        where jsonb_typeof(e.v) = 'string' and e.o <= 10) t
+  where v_code is not null and t.x <> '';
+  v_place := case when jsonb_typeof(form -> 'place') = 'string' then lab.clean_text(form ->> 'place', 500) else '' end;
+  v_own := case when jsonb_typeof(form -> 'own') = 'string' then lab.clean_text(form ->> 'own', 500) else '' end;
+  v_note := case when jsonb_typeof(form -> 'note') = 'string' then lab.clean_text(form ->> 'note', 500) else '' end;
+  if v_code is null and v_place = '' then return lab.err('incomplete', '還沒寫道具要放在哪裡'); end if;
+  if v_code is not null then v_place := ''; end if;
+
+  select * into v_now from lab.placement p where p.course = v_course and p.grp = v_grp;
+  if found then
+    if (v_now.code, v_now.lines, v_now.place, v_now.own, v_now.note) is not distinct from (v_code, v_lines, v_place, v_own, v_note) then
+      return lab.placement_state(v_key);
+    end if;
+    if lab.ms(v_now.updated_at) <> v_base then
+      return jsonb_build_object('conflict', true, 'state', lab.placement_state(v_key));
+    end if;
+  end if;
+
+  v_at := clock_timestamp();
+  insert into lab.placement (course, grp, code, lines, place, own, note, by_key, by_name, updated_at)
+  values (v_course, v_grp, v_code, v_lines, v_place, v_own, v_note, v_key, v_name, v_at)
+  on conflict on constraint placement_pkey do update
+    set code = excluded.code, lines = excluded.lines, place = excluded.place, own = excluded.own, note = excluded.note,
+        by_key = excluded.by_key, by_name = excluded.by_name, updated_at = excluded.updated_at;
+  insert into lab.placement_log (at, course, grp, by_key, by_name, form)
+  values (v_at, v_course, v_grp, v_key, v_name,
+          jsonb_build_object('code', v_code, 'lines', v_lines, 'place', v_place, 'own', v_own, 'note', v_note));
+  perform lab.bump();
+  return lab.placement_state(v_key);
+end
+$$;
+
+-- 後台：每一組填了沒、填了什麼、改過幾次（最近 20 次）
+create or replace function lab.admin_placement() returns jsonb
+language sql stable set search_path = '' as $$
+  select jsonb_build_object(
+    'open', e.placement_open,
+    'codes', lab.placement_codes(),
+    'groups', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'course', g.course, 'group', g.grp, 'stage', lab.stage_id(g.course, g.grp),
+        'saved', case when p.grp is not null then lab.placement_json(p) end,
+        'log', coalesce((select jsonb_agg(jsonb_build_object('by', l.by_name, 'at', lab.ms(l.at)) || l.form order by l.id desc)
+                         from (select * from lab.placement_log pl where pl.course = g.course and pl.grp = g.grp order by pl.id desc limit 20) l), '[]'::jsonb))
+        order by g.course desc, g.o)
+      from (select c.course, u.grp, u.o from (values ('wed'), ('thu')) as c(course)
+            cross join lateral unnest(lab.present_order(c.course)) with ordinality as u(grp, o)) g
+      left join lab.placement p on p.course = g.course and p.grp = g.grp), '[]'::jsonb))
+  from lab.event e where e.id = 1
+$$;
+
+create or replace function public.lab_admin_placement(pw text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if not lab.check_admin(pw) then return lab.admin_denied(); end if;
+  return lab.admin_placement();
+end
+$$;
+
+-- 開始收、停止收
+create or replace function public.lab_admin_placement_open(pw text, on_off boolean) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if not lab.check_admin(pw) then return lab.admin_denied(); end if;
+  update lab.event e set placement_open = coalesce(on_off, true) where e.id = 1;
+  perform lab.bump();
+  return lab.admin_placement();
+end
+$$;
+
 -- ---------- 權限 ----------
 
 select lab.ensure_judges();
@@ -1428,7 +1643,8 @@ begin
     'lab_admin_music(text, jsonb)', 'lab_admin_music_report(text, text, jsonb)', 'lab_now_playing()', 'lab_admin_peer(text)', 'lab_admin_peer_raw(text, text)',
     'lab_admin_peer_extend(text, text, text, bigint)', 'lab_admin_peer_adjust(text, text, text, numeric, text)',
     'lab_admin_materials(text)', 'lab_admin_material_save(text, text, text, jsonb)',
-    'lab_admin_grades_save(text, text, jsonb, boolean)', 'lab_admin_export(text)'
+    'lab_admin_grades_save(text, text, jsonb, boolean)', 'lab_admin_export(text)',
+    'lab_placement(text)', 'lab_placement_save(text, text, jsonb, numeric)', 'lab_admin_placement(text)', 'lab_admin_placement_open(text, boolean)'
   ] loop
     execute format('revoke all on function public.%s from public', fn);
     if has_role then
