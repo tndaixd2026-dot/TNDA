@@ -11,7 +11,7 @@ import {
   toPublicResults,
   type InvestCheck,
 } from '../shared/rules.ts';
-import { parseWanInput, wan } from '../shared/format.ts';
+import { parseWanInput, wan, wanShort } from '../shared/format.ts';
 
 const W = 10_000;
 
@@ -340,6 +340,10 @@ describe('報告時段加權', () => {
 });
 
 describe('金額格式（最小單位 1 元）', () => {
+  it('大螢幕的大字：1000 萬以上寫到萬，以下最多一位小數', () => {
+    expect([0, 50_000, 4_352_499, 9_994_999, 9_999_500, 32_457_800].map(wanShort)).toEqual(['0', '5', '435.2', '999.5', '1000', '3246']);
+  });
+
   it('以萬顯示且精確到 1 元', () => {
     expect(wan(350_000)).toBe('35');
     expect(wan(525_000)).toBe('52.5');

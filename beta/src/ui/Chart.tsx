@@ -14,7 +14,9 @@ interface ChartProps {
   offset?: number;
   /** 開盤中：線延伸到現在 */
   live: boolean;
-  /** 投資說明的示範動畫：時鐘比真的快很多，照外面給的 now 走；給最後一排看的，只留粗線和組名 */
+  /** 給最後一排看的：只留粗線和組名，不寫刻度和金額 */
+  big?: boolean;
+  /** 投資說明的示範動畫：時鐘比真的快很多，照外面給的 now 走 */
   sim?: boolean;
   /** 標出暗盤期間 */
   shadeFrom?: number | null;
@@ -60,7 +62,7 @@ function useSize<T extends HTMLElement>() {
   return { ref, size };
 }
 
-export function Chart({ groups, points, now: coarseNow, offset = 0, live, sim = false, shadeFrom, shadeTo, label }: ChartProps) {
+export function Chart({ groups, points, now: coarseNow, offset = 0, live, big = false, sim = false, shadeFrom, shadeTo, label }: ChartProps) {
   const { ref, size } = useSize<HTMLDivElement>();
   const rem = useRem();
   // 線往右移 1 像素需要的時間：開盤 2 小時、圖寬 1500px 時約 5 秒才需要重畫一次
@@ -99,8 +101,11 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, sim = 
   }
 
   const { w, h } = size;
-  const margin = sim
-    ? { top: rem * 3, right: rem * 15, bottom: rem * 2.5, left: rem * 1 }
+  // 大字的組名：「A組」放得下 5.4rem，「第四組」小一點，才不會佔掉走勢的寬度
+  const chars = Math.max(...groups.map((g) => splitGroupLabel(g).short.length));
+  const bigFont = rem * (chars > 2 ? 4.8 : 5.4);
+  const margin = big
+    ? { top: rem * 3, right: rem * 4 + bigFont * chars, bottom: rem * 2.5, left: rem * 1 }
     : { top: rem * 1.2, right: rem * 14, bottom: rem * 2.4, left: rem * 5 };
   const iw = Math.max(10, w - margin.left - margin.right);
   const ih = Math.max(10, h - margin.top - margin.bottom);
@@ -170,8 +175,8 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, sim = 
   });
 
   // 線尾標籤：依高度排序後保持最小間距，必要時往上推；偏離線尾就畫引線
-  const fontPx = rem * (sim ? 5.4 : 1.25);
-  const gap = fontPx * (sim ? 1.05 : 1.3);
+  const fontPx = big ? bigFont : rem * 1.25;
+  const gap = fontPx * (big ? 1.05 : 1.3);
   const labels = [...series].sort((a, b) => a.endY - b.endY).map((s) => ({ ...s, ly: s.endY }));
   for (let k = 1; k < labels.length; k++) labels[k].ly = Math.max(labels[k].ly, labels[k - 1].ly + gap);
   const bottom = margin.top + ih;
@@ -179,7 +184,7 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, sim = 
     labels[labels.length - 1].ly = bottom;
     for (let k = labels.length - 2; k >= 0; k--) labels[k].ly = Math.min(labels[k].ly, labels[k + 1].ly - gap);
   }
-  const labelX = margin.left + iw + rem * (sim ? 3.4 : 1.6);
+  const labelX = margin.left + iw + rem * (big ? 3.4 : 1.6);
 
   return (
     <div class="chart" ref={ref}>
@@ -201,14 +206,14 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, sim = 
           {yTicks.map((v) => (
             <g key={`y${v}`}>
               <line class={v === 0 ? 'chart-baseline' : 'chart-grid'} x1={margin.left} x2={margin.left + iw} y1={y(v)} y2={y(v)} />
-              {!sim && (
+              {!big && (
                 <text class="chart-tick" x={margin.left - rem * 0.6} y={y(v)} text-anchor="end" dominant-baseline="middle">
                   {wan(v)}萬
                 </text>
               )}
             </g>
           ))}
-          {(sim ? [] : xTicks).map((t) => (
+          {(big ? [] : xTicks).map((t) => (
             <text key={`x${t}`} class="chart-tick" x={x(t)} y={margin.top + ih + rem * 1.6} text-anchor="middle">
               {clockTime(t)}
             </text>
@@ -221,7 +226,7 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, sim = 
               pathLength={live ? undefined : 1}
               fill="none"
               stroke={seriesColor(s.i)}
-              stroke-width={rem * (sim ? 0.75 : 0.2)}
+              stroke-width={rem * (big ? 0.75 : 0.2)}
               stroke-linejoin="round"
               stroke-linecap="round"
             />
@@ -235,10 +240,10 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, sim = 
                   fill="none"
                 />
               )}
-              <circle cx={s.endX} cy={s.endY} r={rem * (sim ? 1.1 : 0.38)} fill={seriesColor(s.i)} class="chart-dot" stroke-width={rem * 0.15} />
+              <circle cx={s.endX} cy={s.endY} r={rem * (big ? 1.1 : 0.38)} fill={seriesColor(s.i)} class="chart-dot" stroke-width={rem * 0.15} />
               <text class="chart-label" x={labelX} y={s.ly} dominant-baseline="middle" style={{ fontSize: `${fontPx}px` }}>
                 <tspan class="chart-label-name">{splitGroupLabel(s.g).short}</tspan>
-                {!sim && (
+                {!big && (
                   <tspan class="chart-label-value" dx={rem * 0.5}>
                     {wan(s.endValue)}萬
                   </tspan>

@@ -1,0 +1,150 @@
+/* 給最後一排看的大螢幕：黑底配白色和橘色的粗字（src/ui/BigLive.tsx、Guide.tsx）。
+   字級照電視算，一般的字不小於 5rem */
+.big {
+  gap: 2rem;
+  padding: 2.4rem 2rem;
+  font-family: var(--font-cjk);
+  font-weight: 900;
+  /* 線和色塊比一般的亮，遠看才分得出來 */
+  --series-1: #5aa9ff;
+  --series-2: #ff7a45;
+  --series-3: #2fd08f;
+  --series-4: #ffc21a;
+  --series-5: #ff8ab8;
+  --series-6: #c6f24e;
+  --series-7: #b79bff;
+}
+.big > main {
+  min-height: 0;
+}
+.big-top {
+  display: flex;
+  align-items: center;
+  gap: 3rem;
+  font-size: 6rem;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.big-top h1 {
+  margin: 0;
+  padding: 0.6rem 2rem 1rem;
+  background: var(--tnda-orange);
+  color: var(--tnda-black);
+  font-size: 6rem;
+  font-weight: 900;
+  line-height: 1.1;
+}
+.big-top .screen-offline {
+  margin-left: auto;
+  font-size: 2.4rem;
+}
+.big .swatch {
+  flex: none;
+  width: 4rem;
+  height: 4rem;
+}
+.big-who {
+  display: flex;
+  align-items: center;
+  gap: 1.4rem;
+}
+.big-clock {
+  margin-left: 1.6rem;
+  font-variant-numeric: tabular-nums;
+}
+.big-weight {
+  margin-left: auto;
+  padding: 0.6rem 2rem 1rem;
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+}
+
+/* 走勢和排行 */
+.big-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 54rem;
+  gap: 2rem;
+  height: 100%;
+  min-height: 0;
+}
+.big .chart-label-name {
+  font-family: var(--font-cjk);
+  font-weight: 900;
+}
+.big .chart-empty {
+  color: var(--tnda-white);
+  font-size: 5rem;
+}
+.big .chart-grid {
+  stroke: rgba(255, 255, 255, 0.35);
+  stroke-width: 0.2rem;
+}
+.big .chart-baseline {
+  stroke: var(--tnda-white);
+  stroke-width: 0.4rem;
+}
+.big .chart-leader {
+  stroke: var(--tnda-white);
+  stroke-width: 0.3rem;
+}
+.big-board ol {
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 5.6rem;
+}
+.big-row {
+  display: grid;
+  grid-template-columns: 3.6rem 4rem auto 1fr;
+  align-items: center;
+  gap: 1.2rem;
+  padding: 0 1.2rem;
+  background: var(--tnda-black);
+  line-height: 1;
+  white-space: nowrap;
+}
+.big-row.top {
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+}
+.big-total {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 暗盤：只剩封盤倒數 */
+.big-dark {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5rem;
+  font-size: 6.4rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.big-dark p {
+  margin: 0;
+}
+.big-left {
+  color: var(--tnda-orange);
+  font-size: 30rem;
+  line-height: 0.95;
+  font-variant-numeric: tabular-nums;
+}
+.big-left.dark-final {
+  color: var(--tnda-white);
+}
+.big-left .tick {
+  display: inline-block;
+  animation: tick 420ms var(--ease-out);
+}
+
+/* 4:3 的螢幕窄一點 */
+@media (max-aspect-ratio: 3/2) {
+  .big-top {
+    gap: 2rem;
+  }
+}

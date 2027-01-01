@@ -1,17 +1,5 @@
 /* 開盤前的投資說明：大螢幕 3 頁（src/ui/Guide.tsx）。單位都用 rem，跟著螢幕大小；LED 牆 2:1 和電視 16:9 用同一份。
-   給最後一排看的：黑底配白色和橘色的粗字，重點 8rem 以上，其他字都不小於 5rem */
-.guide {
-  gap: 2rem;
-  padding: 2.4rem 2rem;
-  font-family: var(--font-cjk);
-  font-weight: 900;
-  /* 線和色塊比投資即時亮一點，遠看才分得出來 */
-  --series-1: #5aa9ff;
-  --series-2: #ff7a45;
-  --series-3: #2fd08f;
-  --series-4: #ffc21a;
-  --series-5: #ff8ab8;
-}
+   底色、字級、標題和排行在 big.css。重點 8rem 以上，其他字都不小於 5rem */
 .guide ol {
   margin: 0;
   padding: 0;
@@ -20,30 +8,8 @@
 .guide i {
   font-style: normal;
 }
-.guide-top {
-  display: flex;
-  align-items: center;
-  gap: 3rem;
-}
-.guide-top h1,
 .guide-demo {
-  margin: 0;
-  padding: 0.6rem 2rem 1rem;
-  background: var(--tnda-orange);
-  color: var(--tnda-black);
-  font-size: 6rem;
-  font-weight: 900;
-  line-height: 1.1;
-  white-space: nowrap;
-}
-.guide-demo {
-  background: none;
-  color: var(--tnda-white);
   font-size: 5rem;
-}
-.guide-top .screen-offline {
-  margin-left: auto;
-  font-size: 2.4rem;
 }
 
 /* 第 1 頁：左邊三個步驟，右邊示範按 ＋ */
@@ -222,56 +188,10 @@
 /* 第 3 頁：走勢和排行，下面 48 個人在投 */
 .guide-crowd {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 52rem;
   grid-template-rows: minmax(0, 1fr) auto;
-  gap: 0 2rem;
   min-height: 0;
 }
-.guide .chart-label-name {
-  font-family: var(--font-cjk);
-  font-weight: 900;
-}
-.guide :is(.chart-grid, .chart-baseline) {
-  stroke: rgba(255, 255, 255, 0.35);
-  stroke-width: 0.2rem;
-}
-.guide .chart-baseline {
-  stroke: var(--tnda-white);
-  stroke-width: 0.4rem;
-}
-.guide .chart-leader {
-  stroke: var(--tnda-white);
-  stroke-width: 0.3rem;
-}
-.guide-board {
-  display: grid;
-  grid-auto-rows: minmax(0, 1fr);
-}
-.guide-board li {
-  display: grid;
-  grid-template-columns: 4rem 4rem auto 1fr;
-  align-items: center;
-  gap: 1.4rem;
-  padding: 0 1.2rem;
-  background: var(--tnda-black);
-  font-size: 6rem;
-  line-height: 1;
-  white-space: nowrap;
-}
-.guide-board li.top {
-  background: var(--tnda-white);
-  color: var(--tnda-black);
-}
-.guide-board .swatch {
-  width: 4rem;
-  height: 4rem;
-}
-.guide-total {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
 .guide-people {
-  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
   gap: 0.4rem 0;

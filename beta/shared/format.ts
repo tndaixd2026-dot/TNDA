@@ -40,6 +40,12 @@ export function wanText(amount: number): string {
   return `${wan(amount)} 萬`;
 }
 
+/** 大字版用的「萬」：1000 萬以上寫到萬，以下最多一位小數。時段加權會有小數，寫完整的話字放不大 */
+export function wanShort(amount: number): string {
+  const unit = Math.abs(amount) < 1000 * WAN ? WAN / 10 : WAN;
+  return wan(Math.round(amount / unit) * unit);
+}
+
 export function signedWan(amount: number): string {
   if (amount > 0) return `+${wan(amount)}`;
   return wan(amount);
