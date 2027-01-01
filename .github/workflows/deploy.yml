@@ -1,7 +1,8 @@
 # 測試並部署網站到 GitHub Pages。
 # 第一次使用前，請到 repo 的 Settings → Pages，把 Source 設為「GitHub Actions」。
 # 同一個 Pages 網站也放期末提報「PitchMarket」（invest/），網址是 …/invest/。
-# beta/ 是整合評分、互評的測試版（…/beta/，資料都是假的）；它的步驟失敗時只會少掉測試版，不會擋住正式網站。
+# beta/ 是整合評分、互評的網站，同一份程式建兩個：測試版（…/beta/，資料都是假的）和 1/14 正式用的（…/final/）。
+# 它沒有通過時整次部署都停下來，網站留在上一版；少放一個資料夾上去的話，正式活動的網址會打不開。
 name: 部署網站
 
 on:
@@ -51,20 +52,16 @@ jobs:
         working-directory: invest
         run: npx vite build --outDir ../dist/invest --emptyOutDir
       - name: 測試版：安裝、型別檢查、測試、建置到 dist/beta
-        id: beta
         timeout-minutes: 10
-        continue-on-error: true
         working-directory: beta
         run: |
           npm ci
           npm run typecheck
           npm test
           npx vite build --outDir ../dist/beta --emptyOutDir
-      - name: 測試版沒有過就不要放上去
-        if: steps.beta.outcome != 'success'
-        run: |
-          rm -rf dist/beta
-          echo '::warning::測試版（beta/）沒有通過，這次部署不包含它'
+      - name: 正式活動用的：建置到 dist/final
+        working-directory: beta
+        run: npx vite build --mode final --outDir ../dist/final --emptyOutDir
       - uses: actions/upload-pages-artifact@v4
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         with:

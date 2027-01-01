@@ -1,8 +1,10 @@
-# 期末提報「這個殼以！」整合網站：測試版
+# 期末提報「這個殼以！」整合網站：測試版和正式版
 
 把投資（PitchMarket）、學生互評、道具擺位、業師評分、助教後台、現場大螢幕放在同一個網站，登入後依身分進到對的畫面。
 
-這是**獨立的測試版**：從 [`invest/`](../invest/) 複製出來另外改，資料表放在自己的 `lab` schema、函式都叫 `lab_*`、瀏覽器儲存的鍵都用 `lab.` 開頭，不會碰到正式投資網的資料。**名單、組名、業師、評語全部是假的**，真的名單、生日、成績不能放進這個 repo（它是公開的）。
+這份程式建兩個網站：**測試版**（`…/beta/`，假資料，可以切換情境）和 1/14 **正式用的**（`…/final/`，見「[正式版](#正式版)」）。
+
+從 [`invest/`](../invest/) 複製出來另外改，資料表放在自己的 `lab` schema、函式都叫 `lab_*`、瀏覽器儲存的鍵都用 `lab.` 開頭，不會碰到正式投資網的資料。**名單、組名、業師、評語全部是假的**，真的名單、生日、成績不能放進這個 repo（它是公開的）。
 
 | 路徑 | 給誰用 |
 |---|---|
@@ -53,11 +55,22 @@ npm run build:demo                    # 預覽版：一個 index.html，不用�
 
 ## 部署
 
-推到預設分支時，`.github/workflows/deploy.yml` 會把它建到 `…/beta/`。測試版的步驟沒有過，只會少掉測試版，不會擋住正式網站。
+推到預設分支時，`.github/workflows/deploy.yml` 會把它建到 `…/beta/` 和 `…/final/`。這裡的步驟沒有過，整次部署就停下來，網站都留在上一版。
+資料庫的函式不會自動更新：改了 `supabase/*.sql`，要先套到資料庫（`lab` 和 `expo` 都要），再合併。
 後台有兩種進法，都用 SQL 設定，**名字和密碼不要寫進 repo**：
 
-- 後台帳號（`select lab.set_admin_account('名字', '密碼')`）：在登入頁登入就進後台，12 小時後要重新登入。連錯 3 次鎖 5 分鐘、6 次 30 分鐘、之後每 3 次 12 小時；已經登入的不受影響。換一個名字執行不會取代舊的；要撤掉某一個：`delete from lab.account where name = '名字' and role = 'admin'`，登入中的也馬上失效
+- 後台帳號（`select lab.set_admin_account('名字', '密碼')`，正式版把 `lab` 換成 `expo`）：在登入頁登入就進後台，12 小時後要重新登入。連錯 3 次鎖 5 分鐘、6 次 30 分鐘、之後每 3 次 12 小時；已經登入的不受影響。換一個名字執行不會取代舊的；要撤掉某一個：`delete from lab.account where name = '名字' and role = 'admin'`，登入中的也馬上失效
 - 備用密碼（`select lab.set_admin_password('…')`）：帳號被鎖住時，在 `./admin/` 用它進來解鎖。要 12 個字以上、猜不到的（短的會跟著 IP 一起被鎖，也擋不住一直猜的人）
+
+## 正式版
+
+`npm run build:final` 用同一份程式建正式版，只把名字裡的 `lab` 換成 `expo`（`scripts/final-names.mjs`）：資料表 `expo.*`、函式 `expo_*`、瀏覽器儲存的鍵 `expo.`，和測試版完全分開。所以程式裡用到這些名字的地方一律直接寫 `lab`，不要自己拼字串。
+
+- 建資料庫：`supabase/final-from-beta.sql` 照測試版的資料庫做一份空的（或用 `node scripts/final-sql.mjs` 印出完整的 SQL），再執行 `supabase/final-copy.sql`，從投資網複製學生名單和密碼雜湊、從測試版複製後台帳號。兩個來源都只讀
+- 之後改了資料庫函式：`node scripts/final-sql.mjs` 印出來的可以重複執行，不會動到已經填的資料
+- 沒有測試帳號、情境按鈕和 `test-seed.sql`
+- 3D 預演頁要另外放：`upload-page.mjs` 前面加 `FINAL=1`，或在正式版的後台按「換新版」
+- Spotify 應用程式的 Redirect URI 要加上正式版後台的網址
 
 ## 道具擺位
 
