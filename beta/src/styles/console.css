@@ -54,6 +54,55 @@ html.no-cursor * {
   cursor: none;
 }
 
+/* ---------- 頒獎：獎項主視覺、得獎影片 ---------- */
+.award-art,
+.film {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  /* 獎項主視覺的底色：比例不是 2:1 的螢幕，上下留白也看不出邊界 */
+  background: #120b13;
+}
+.film {
+  z-index: 20;
+}
+.award-art img,
+.film video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.award-art img {
+  image-rendering: pixelated;
+}
+/* 影片真的開始動才換上來，前面不會黑一下 */
+.film video {
+  position: relative;
+  z-index: 11;
+  visibility: hidden;
+}
+.film video.on {
+  visibility: visible;
+  background: #000;
+}
+
+/* 後台和場控台共用：鼓聲、重播、不播了 */
+.led-cues {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.led-mute {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 6px solid var(--tnda-orange);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
 /* ---------- 場控台 ---------- */
 .console {
   min-height: 100vh;
@@ -233,6 +282,101 @@ html.no-cursor * {
   outline: 3px solid var(--tnda-white);
   outline-offset: 2px;
 }
+.console-go:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.led-cues .console-go {
+  flex: 1 1 auto;
+  min-height: 52px;
+}
+.console-films {
+  grid-column: 1 / -1;
+}
+.console-note {
+  margin: 0;
+  max-width: 46em;
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--ink-200);
+}
+.films {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 32px;
+}
+.films h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 900;
+}
+.films ul,
+.films-bad {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.films li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  border-bottom: var(--border-thin) solid var(--ink-700);
+  font-size: 16px;
+}
+.films li.none .films-len {
+  color: var(--orange-400);
+  font-weight: 700;
+}
+.films-who {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.films-who small {
+  display: block;
+  font-size: 14px;
+  color: var(--ink-300);
+}
+.films-len {
+  font-variant-numeric: tabular-nums;
+}
+.films button,
+.films-clear button {
+  min-height: 44px;
+  padding: 4px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--tnda-white);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.films button:focus-visible,
+.films-clear button:focus-visible {
+  outline: 3px solid var(--tnda-white);
+  outline-offset: 2px;
+}
+.films-bad li {
+  padding: 8px 12px;
+  border-left: 6px solid var(--tnda-orange);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.films-bad li + li {
+  margin-top: 8px;
+}
+.films-clear {
+  margin: -8px 0 0;
+  font-size: 16px;
+  color: var(--ink-300);
+}
+.films-clear button {
+  padding: 4px 0;
+  margin-left: 12px;
+}
 .console-foot {
   width: 100%;
   max-width: 1280px;
@@ -259,6 +403,12 @@ html.no-cursor * {
   }
   .console-card {
     padding: 16px;
+  }
+  .films {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .films-clear button {
+    margin: 0 16px 0 0;
   }
   .console-phase {
     order: 5;

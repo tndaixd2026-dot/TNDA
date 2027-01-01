@@ -1,13 +1,17 @@
 // 場控台（/screen/）：同一台電腦接 LED 牆和電視，在這裡打開兩個視窗、選各自要放什麼。
 // 不用登入：只決定這台電腦上的視窗放哪一種公開畫面，不會動到盤況、評分或頒獎。
+import type { ComponentChildren } from 'preact';
 import { useEffect } from 'preact/hooks';
 import { clockTime } from '../../shared/format.ts';
 import { contentOf, CONTENT_NAME, SCREEN_NAME, SCREENS, SHOW_NAME, SHOWS, type ScreenId } from '../../shared/screens.ts';
 import { courseLabel } from '../../shared/types.ts';
 import { useLive, useNow, type Live } from '../api.ts';
 import { ConnectionDot, Logo, PhaseBadge, useToast } from '../ui/common.tsx';
+import { useLed } from '../ui/led.ts';
+import { LedCues } from '../ui/LedCues.tsx';
 import { openScreens, useOpenScreens, useShow } from '../ui/screens.ts';
 import { breakInfo } from './Screen.tsx';
+import { FilmsCard } from './ScreenFilms.tsx';
 
 /** 示範版在沙盒裡，不能另外開視窗：直接在這一頁換過去 */
 const DEMO = import.meta.env.MODE === 'demo';
@@ -24,6 +28,7 @@ export function ScreenConsole({ onPick }: { onPick: (id: ScreenId) => void }) {
   const now = useNow(live.offset, 1000);
   const open = useOpenScreens();
   const toast = useToast();
+  const [led, ask] = useLed();
   useEffect(() => {
     document.title = '場控台｜這個殼以！';
   }, []);
@@ -66,14 +71,18 @@ export function ScreenConsole({ onPick }: { onPick: (id: ScreenId) => void }) {
       </header>
       <main class="console-main">
         {SCREENS.map((id) => (
-          <ScreenCard key={id} id={id} live={live} now={now} open={open?.[id] ?? null} onOpen={() => void show(id)} />
+          <ScreenCard key={id} id={id} live={live} now={now} open={open?.[id] ?? null} onOpen={() => void show(id)}>
+            {id === 'led' && live.pub && <LedCues stage={live.pub.stage} led={led} ask={ask} btn="console-go quiet" />}
+          </ScreenCard>
         ))}
+        {!DEMO && live.pub && <FilmsCard pub={live.pub} led={led} ask={ask} />}
       </main>
       {!DEMO && (
         <footer class="console-foot">
           <p>第一次用：打開視窗，拖到那個螢幕，再按視窗裡的「全螢幕」。這一頁留在自己的螢幕上</p>
+          <p>用 Chrome 或 Edge，這台電腦的螢幕休眠和螢幕保護程式要先關掉</p>
           <p>
-            螢幕接在別台電腦：在那台打開 <a href="?led">LED 牆</a> 或 <a href="?tv">電視</a>
+            螢幕接在別台電腦：在那台打開 <a href="?led">LED 牆</a> 或 <a href="?tv">電視</a>，得獎影片也要在那台選
           </p>
         </footer>
       )}
@@ -82,7 +91,7 @@ export function ScreenConsole({ onPick }: { onPick: (id: ScreenId) => void }) {
   );
 }
 
-function ScreenCard({ id, live, now, open, onOpen }: { id: ScreenId; live: Live; now: number; open: boolean | null; onOpen: () => void }) {
+function ScreenCard({ id, live, now, open, onOpen, children }: { id: ScreenId; live: Live; now: number; open: boolean | null; onOpen: () => void; children?: ComponentChildren }) {
   const [show, setShow] = useShow(id, live.pub?.stage.mode ?? null);
   const content = live.pub && contentOf(id, show, live.pub.stage.mode, breakInfo(live.pub, live.pub.active, now) !== null);
   const title = `screen-${id}`;
@@ -96,6 +105,7 @@ function ScreenCard({ id, live, now, open, onOpen }: { id: ScreenId; live: Live;
         <span>現在放</span>
         <strong>{content ? CONTENT_NAME[content] : '連線中…'}</strong>
       </p>
+      {children}
       <fieldset class="console-pick">
         <legend>{show === 'auto' ? AUTO_NOTE[id] : '固定放這個，頒獎或總結開始時會換回跟著流程'}</legend>
         {SHOWS.map((s) => (

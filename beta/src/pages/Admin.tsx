@@ -4,7 +4,7 @@ import type { AdminMaterials } from '../../shared/score.ts';
 import { COURSE_IDS, type AdminOverview } from '../../shared/types.ts';
 import { BadgesCard } from './AdminBadges.tsx';
 import { AccountsCard, GroupsCard, SlidesCard } from './AdminEvent.tsx';
-import { LiveTab, useWakeLock, type AdminCtx } from './AdminLive.tsx';
+import { LiveTab, type AdminCtx } from './AdminLive.tsx';
 import { Checklist, OfficialCard, OrderCard, ResetCard, RosterCard } from './AdminPrep.tsx';
 import { EventCard, ExportCard, MaterialsCard, TestBar } from './AdminExtra.tsx';
 import { PeersTab } from './AdminPeers.tsx';
@@ -16,6 +16,7 @@ import { ADMIN_DENIED, ApiError, adminGet, adminSet, rpc, storageGet, storageSet
 import { ConnectionDot, Logo, useToast } from '../ui/common.tsx';
 import { useConfirm } from '../ui/confirm.tsx';
 import { useMusic } from '../ui/use-music.ts';
+import { useWakeLock } from '../ui/wake.ts';
 
 /** 後台帳號登入後拿到的憑證是 64 個十六進位字；不是的話就是備用密碼 */
 const isToken = (pw: string) => /^[0-9a-f]{64}$/.test(pw);

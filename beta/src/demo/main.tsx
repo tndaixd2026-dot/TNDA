@@ -14,7 +14,6 @@ import '../styles/admin-scores.css';
 import '../styles/admin-extra.css';
 import '../styles/placement.css';
 import '../styles/console.css';
-import '../styles/envelope.css';
 import './demo.css';
 import { storageGet } from '../api.ts';
 import { useToast } from '../ui/common.tsx';

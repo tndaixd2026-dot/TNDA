@@ -6,11 +6,6 @@ export function reducedMotion(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-/** 頒獎時大螢幕拆信封的動畫（styles/envelope.css）：1.35 秒就看得清楚是哪一組 */
-export const OPEN_MS = 1900;
-/** 從按下「公布」到卡片換成得獎組的作品畫面 */
-export const CARD_MS = OPEN_MS + 6000;
-
 const easeOut = (k: number) => 1 - (1 - k) ** 3;
 
 /**

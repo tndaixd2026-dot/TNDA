@@ -9,7 +9,8 @@ import { COURSE_IDS, COURSE_SHORT, courseLabel, type AdminOverview, type CourseI
 import { scoreText, type AdminScoreCourse, type AdminScoring } from '../../shared/score.ts';
 import { PhaseBadge, pad2, seriesColor } from '../ui/common.tsx';
 import { ArmButton, type ConfirmOptions } from '../ui/confirm.tsx';
-import { OPEN_MS } from '../ui/motion.ts';
+import { useLed } from '../ui/led.ts';
+import { LedCues } from '../ui/LedCues.tsx';
 import { presentingNow, type PresentingNow } from '../ui/Presenting.tsx';
 import type { Music } from '../ui/use-music.ts';
 import { EnvelopePanel, envelopesLeft } from './AdminEnvelopes.tsx';
@@ -61,8 +62,13 @@ interface MainAction {
 
 /** 走到拆信封那一步以後，多久才收「公布」：業師還沒唸完，馬上再按一下是手滑 */
 const SEALED_MS = 2000;
-/** 公布以後，多久才收「下一步」：「公布」連按兩下，不會把剛拆開的信封跳過去 */
-const SHOWN_MS = OPEN_MS + 1500;
+/** 公布以後，多久才收「下一步」：「公布」連按兩下，不會把剛開始播的影片跳過去 */
+const SHOWN_MS = 3000;
+/** 一支得獎影片多長（55 秒）。看不到 LED 牆那邊的狀況時，用時間猜還在不在播 */
+const FILM_MS = 58_000;
+/** 影片還在播時按「下一步」，要在這段時間內再按一次；隔不到 BOUNCE_MS 的是手滑連按，不算 */
+const TWICE_MS = 4000;
+const BOUNCE_MS = 700;
 
 export function LiveTab({ ctx }: { ctx: AdminCtx }) {
   const { ov, pub, now, busy, act, ask } = ctx;
@@ -92,19 +98,41 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
   latest.current = { step: st.step, total: st.total, busy };
   const sealed = st.mode === 'awards' && st.scene.kind === 'envelope' ? st.scene : null;
   // 剛走到這一步，先不收往前的（按鈕也會變灰）。已經公布過、按「上一步」回來的信封不用等
-  const arrived = useRef({ key: '', until: 0 });
+  const arrived = useRef({ key: '', until: 0, film: 0 });
+  const [led, askLed] = useLed();
   const here = `${st.mode}:${st.step}`;
   if (arrived.current.key !== here) {
     const pc = sealed && pub.courses[sealed.course];
     const open = pc && (sealed.award === 'angel' ? pc.angel !== null : sealed.award === 'rocket' ? pc.revealed : pc.godRevealed);
     const shown = st.mode === 'awards' && (st.scene.kind === 'angel' || st.scene.kind === 'rocket' || st.scene.kind === 'stockgod');
-    arrived.current = { key: here, until: Date.now() + (sealed ? (open ? 0 : SEALED_MS) : shown ? SHOWN_MS : 0) };
+    // 影片只有從「公布」走過來才會播
+    const films = arrived.current.key === `${st.mode}:${st.step - 1}` && (st.scene?.kind === 'angel' || st.scene?.kind === 'rocket') ? st.scene.groups.length : 0;
+    arrived.current = {
+      key: here,
+      until: Date.now() + (sealed ? (open ? 0 : SEALED_MS) : shown ? SHOWN_MS : 0),
+      film: films ? Date.now() + FILM_MS * films : 0,
+    };
   }
   const held = Date.now() < arrived.current.until;
+  // LED 牆的視窗在這個瀏覽器、也走到這一步、放了這一組的影片，才聽它的；不然（在別台電腦、還沒跟上、只是開來看的）用時間猜
+  const filming = led?.step === st.step && led.again ? led.film !== null : Date.now() < arrived.current.film;
+  const filmingNow = useRef(filming);
+  filmingNow.current = filming;
+  const pressed = useRef(0);
   async function go(step: number) {
     const cur = latest.current;
     if (sending.current || cur.busy || step < 0 || step >= cur.total || step === cur.step) return;
     if (step > cur.step && Date.now() < arrived.current.until) return;
+    if (step > cur.step && filmingNow.current) {
+      const gap = Date.now() - pressed.current;
+      if (gap < BOUNCE_MS) return;
+      if (gap > TWICE_MS) {
+        pressed.current = Date.now();
+        ctx.notify('影片還在播，再按一次就會換到下一個獎');
+        return;
+      }
+    }
+    pressed.current = 0;
     sending.current = true;
     try {
       await act('lab_admin_stage', { action: 'goto', step });
@@ -185,7 +213,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
   } else if (st.mode === 'awards') {
     main =
       st.step < st.total - 1
-        ? { key: 'awards', label: '下一步 →', hint: st.awardLabels[st.step + 1], tier: 1, run: () => void go(st.step + 1) }
+        ? { key: 'awards', label: '下一步 →', hint: `${filming ? '影片播完再按：' : ''}${st.awardLabels[st.step + 1]}`, tier: 1, run: () => void go(st.step + 1) }
         : summaryAction();
   } else if (st.mode === 'summary') {
     main =
@@ -282,6 +310,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
             <span class="muted">簡報筆、鍵盤 ← → 也可以</span>
           </div>
         )}
+        <LedCues stage={st} led={led} ask={askLed} btn="btn btn-lg btn-outline" />
         {st.mode === 'market' && allClosed && <AngelPicker ctx={ctx} poll={poll} courses={courses} />}
         {(st.mode === 'market' || st.mode === 'awards') && <EnvelopePanel ctx={ctx} courses={courses} />}
         {st.mode === 'market' && courses.includes(A) && (pcA.phase === 'pending' || pcA.phase === 'open' || pcA.phase === 'dark') && (
@@ -949,44 +978,4 @@ function Timeline({
       {pub.courses[A].phase !== 'closed' && <p class="tl-foot">點組別可以換組或重新計時</p>}
     </aside>
   );
-}
-
-/** 當天頁面保持螢幕常亮（Screen Wake Lock）；切到別的分頁回來會重新要求 */
-export function useWakeLock(enabled: boolean): 'on' | 'off' | 'wait' | 'unsupported' {
-  const supported = typeof navigator !== 'undefined' && 'wakeLock' in navigator;
-  // null＝還沒要到結果：先不要嚇人
-  const [on, setOn] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (!enabled || !supported) return;
-    let lock: WakeLockSentinel | null = null;
-    let stopped = false;
-    async function request() {
-      if (stopped || document.visibilityState !== 'visible' || (lock && !lock.released)) return;
-      try {
-        lock = await navigator.wakeLock.request('screen');
-        if (stopped) {
-          void lock.release();
-          return;
-        }
-        setOn(true);
-        lock.addEventListener('release', () => setOn(false));
-      } catch {
-        setOn(false);
-      }
-    }
-    void request();
-    const onVis = () => void request();
-    document.addEventListener('visibilitychange', onVis);
-    // 有些瀏覽器要使用者先操作過頁面才給：點一下就再要一次
-    window.addEventListener('pointerdown', onVis);
-    return () => {
-      stopped = true;
-      document.removeEventListener('visibilitychange', onVis);
-      window.removeEventListener('pointerdown', onVis);
-      void lock?.release();
-      setOn(null);
-    };
-  }, [enabled, supported]);
-  if (!supported) return 'unsupported';
-  return on === null ? 'wait' : on ? 'on' : 'off';
 }

@@ -19,6 +19,7 @@ import {
   type PublicState,
 } from '../../shared/types.ts';
 import { useLive, useNow } from '../api.ts';
+import { LedShow } from '../ui/AwardShow.tsx';
 import { Chart } from '../ui/Chart.tsx';
 import { Eyebrow, GroupName, Logo, PhaseBadge, QrCode, Swatch, THEME, ThemeTag, groupIndexMap, pad2 } from '../ui/common.tsx';
 import { useFlip } from '../ui/motion.ts';
@@ -30,6 +31,7 @@ import { KeyVisual } from '../ui/KeyVisual.tsx';
 import { SongCard, useNowPlaying } from '../ui/NowPlaying.tsx';
 import { useOpenMark, useShow } from '../ui/screens.ts';
 import { TvBreak, useTvPage, type BreakInfo } from '../ui/TvBreak.tsx';
+import { useWakeLock } from '../ui/wake.ts';
 import { Count, Sparkle, Ticker, Wan, WinBar } from '../ui/y2k.tsx';
 import { ScreenConsole } from './ScreenConsole.tsx';
 
@@ -75,6 +77,7 @@ function Display({ id }: { id: ScreenId }) {
   const [show] = useShow(id, live.pub?.stage.mode ?? null);
   useOpenMark(id);
   useScreenMode();
+  useWakeLock(true);
 
   const rest = live.pub ? breakInfo(live.pub, course, now) : null;
   const content = live.pub ? contentOf(id, show, live.pub.stage.mode, rest !== null) : null;
@@ -100,7 +103,13 @@ function Display({ id }: { id: ScreenId }) {
   return (
     <>
       {html !== null && resting && scene !== false && <TvBreak key="tv" html={html} info={info} song={song} connected={live.connected} ready={scene === true} onReady={setScene} />}
-      {!(resting && scene === true) && body}
+      {id === 'led' ? (
+        <LedShow stage={live.pub?.stage ?? null} on={content === 'awards'}>
+          {body}
+        </LedShow>
+      ) : (
+        !(resting && scene === true) && body
+      )}
       <FullButton id={id} />
     </>
   );
