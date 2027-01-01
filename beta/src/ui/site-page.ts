@@ -1,6 +1,6 @@
 // 登入頁「現場模擬圖」和學生填道具擺位共用的 3D 頁面：存在資料庫（有真名，不能放進公開的 repo），打開時才讀。
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { withGlobals } from '../../shared/bundle.ts';
+import { withGlobals, withStyle } from '../../shared/bundle.ts';
 import type { PlacementCodes } from '../../shared/placement.ts';
 import { rpc } from '../api.ts';
 
@@ -26,10 +26,10 @@ export function useBlobUrl(html: string | null): string | null {
 }
 
 /**
- * on：要不要讀。globals：頁面打開前先放好的設定。
+ * on：要不要讀。globals：頁面打開前先放好的設定。css：另外加的樣式。
  * empty：讀到了，但還沒有人放上去
  */
-export function useSitePage(on: boolean, globals: (picks: PlacementCodes) => Record<string, unknown>): { url: string | null; error: string | null; empty: boolean; retry: () => void } {
+export function useSitePage(on: boolean, globals: (picks: PlacementCodes) => Record<string, unknown>, css = ''): { url: string | null; error: string | null; empty: boolean; retry: () => void } {
   const [page, setPage] = useState<PageData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [round, setRound] = useState(0);
@@ -58,6 +58,6 @@ export function useSitePage(on: boolean, globals: (picks: PlacementCodes) => Rec
       if (again) clearTimeout(again);
     };
   }, [on, round]);
-  const html = useMemo(() => (page?.html ? withGlobals(page.html, globals(page.picks ?? {})) : null), [page]);
+  const html = useMemo(() => (page?.html ? withStyle(withGlobals(page.html, globals(page.picks ?? {})), css) : null), [page]);
   return { url: useBlobUrl(html), error, empty: page !== null && page.html === null, retry: () => setRound((n) => n + 1) };
 }

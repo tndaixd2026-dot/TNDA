@@ -117,18 +117,21 @@ describe('正式版的資料庫', () => {
     expect(await one(`select jsonb_agg(g.slogan) as r from expo.group_info g`)).toEqual(['飛起來']);
   });
 
-  it('再執行一次：加新的人，已經填的、改過的組別和密碼留著', async () => {
+  it('資料庫更新（整份 SQL 再執行一次）：已經填的、改過的組別和密碼、刪掉的投影片都不變；名單只能複製一次，不會把刪掉的人帶回來', async () => {
     const { token } = await one<{ token: string }>(`select public.expo_login('測試甲', '0926') as r`);
     await pg.query(`select public.expo_placement_save($1, 'wed', '{"code":null,"lines":[],"place":"放中間","own":"","note":""}'::jsonb, 0)`, [token]);
     await pg.exec(`
       select expo.set_password('測試甲', '1111'); select expo.set_password('abby', '2222');
       update expo.roster set grp = '第三組：換過來' where name_key = 'abby';
-      insert into invest.roster (course, name_key, name, grp) values ('thu', '測試乙', '測試乙', '第二組：積木');`);
+      insert into invest.roster (course, name_key, name, grp) values ('thu', '測試乙', '測試乙', '第二組：積木');
+      delete from expo.slide where true;`);
+    const before = await dump('expo');
     await pg.exec(finalNames(SCHEMA_SQL));
-    await pg.exec(COPY);
+    expect(await dump('expo')).toEqual(before);
+    await expect(pg.exec(COPY)).rejects.toThrow('已經有名單了');
     expect(await one(`select public.expo_login('測試甲', '1111') as r`)).toMatchObject({ token: expect.any(String) });
     expect(await one(`select public.expo_login('Abby', '2222') as r`)).toMatchObject({ token: expect.any(String) });
     expect(await one(`select count(*)::int as r from expo.placement`)).toBe(1);
-    expect(await one(`select jsonb_agg(r.name || r.grp order by r.name, r.course) as r from expo.roster r`)).toEqual(['Abby第三組：換過來', '測試乙第二組：積木', '測試甲第二組：積木', '測試甲第一組：風箏']);
+    expect(await one(`select jsonb_agg(r.name || r.grp order by r.name, r.course) as r from expo.roster r`)).toEqual(['Abby第三組：換過來', '測試甲第二組：積木', '測試甲第一組：風箏']);
   });
 });

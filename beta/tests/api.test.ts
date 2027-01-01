@@ -708,7 +708,7 @@ describe('名牌帳號', () => {
     for (const [name, password] of [['巴菲特二號', '7777'], ['路人', 'TNDA'], ['  ', '7777'], ['', '']]) {
       const r = await tryLogin(name, password);
       expect(r.error).toBe('not_in_roster');
-      expect(r.message).toContain('請照名牌上的名字輸入');
+      expect(r.message).toContain('學生請打本名，其他人照名牌上的名字');
     }
     expect((await accounts()).length).toBe(before);
     // 名單上的學生被移出名單之後也不能登入
@@ -744,17 +744,15 @@ describe('名牌帳號', () => {
 
   it('一直猜密碼會越鎖越久；助教可以解鎖，密碼和已經登入的手機不受影響', async () => {
     const token = await account('巴菲特', 'guest', '4021');
-    const minutes = async () => Number((await db.pg.query<{ m: number }>(`select round(extract(epoch from locked_until - now()) / 60)::int as m from lab.account where name = '巴菲特'`)).rows[0].m);
-    const seen: number[] = [];
+    const seen: string[] = [];
     for (let round = 0; round < 4; round++) {
       for (let i = 0; i < 5; i++) expect((await tryLogin('巴菲特', '0000')).error).toBe('bad_password');
-      seen.push(await minutes());
       const locked = await tryLogin('巴菲特', '4021');
       expect(locked.error).toBe('locked');
-      expect(locked.message).toContain(`${seen.at(-1)} 分鐘後再試`);
-      await db.pg.exec(`update lab.account set locked_until = now() - interval '1 second' where name = '巴菲特'`);
+      seen.push(locked.message!.match(/錯太多次，(.+)後再試/)![1]!);
+      await db.pg.exec(`update lab.account set tries = (select jsonb_object_agg(e.key, e.value || jsonb_build_object('until', now() - interval '1 second')) from jsonb_each(tries) e) where name = '巴菲特'`);
     }
-    expect(seen).toEqual([1, 5, 30, 30]);
+    expect(seen).toEqual(['1 分鐘', '30 分鐘', '12 小時', '12 小時']);
     expect(await one('巴菲特')).toMatchObject({ locked: false, fails: 20, loggedIn: true });
     for (let i = 0; i < 5; i++) await tryLogin('巴菲特', '0000');
     expect(await one('巴菲特')).toMatchObject({ locked: true });
@@ -763,6 +761,33 @@ describe('名牌帳號', () => {
     expect((await call<MeState>('lab_me', { token })).name).toBe('巴菲特');
     expect((await tryLogin('巴菲特', '4021')).token).toBeTruthy();
     expect(await one('巴菲特')).toMatchObject({ locked: false, fails: 0 });
+  });
+
+  it('有人拿全班的名字亂猜密碼：只鎖住他自己那邊，同學從別的網路照樣登入；換很多來源猜同一個人，總共 50 次才整個鎖住', async () => {
+    const from = async (ip: string, name: string, password: string) =>
+      (await (await fetch(`${base}/rest/v1/rpc/lab_login`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify({ name, password }),
+      })).json()) as Err & { token?: string };
+    const names = [...new Set(ROSTER.map((r) => r.name))];
+    for (const n of names) for (let i = 0; i < 5; i++) expect((await from('6.6.6.6', n, '9999')).error).toBe('bad_password');
+    // 他那邊全部鎖住，自己亂填來源也沒有用
+    for (const n of names) expect((await from('7.7.7.7, 6.6.6.6', n, STUDENT_PW)).error).toBe('locked');
+    // 後台看得到鎖住的人；本人從別的網路登入不受影響，登入成功也不會幫亂猜的人解鎖
+    expect((await accounts()).filter((a) => a.role === 'student').every((a) => a.locked)).toBe(true);
+    for (const n of names) expect(await from('7.7.7.7', n, STUDENT_PW)).toMatchObject({ token: expect.any(String) });
+    expect((await from('6.6.6.6', names[0]!, STUDENT_PW)).error).toBe('locked');
+    // 後台一次解鎖全部
+    expect(await save(names.map((name) => ({ name, role: 'student', unlock: true })))).toMatchObject({ ok: true, updated: names.length });
+    expect((await from('6.6.6.6', names[0]!, STUDENT_PW)).token).toBeTruthy();
+    // 換 13 個來源、每個 4 次，都沒碰到「同一個來源 5 次」：第 50 次整個帳號鎖住，從哪裡都要等
+    let wrong = 0;
+    for (let k = 0; k < 13 && wrong < 50; k++) for (let i = 0; i < 4 && wrong < 50; i++, wrong++) expect((await from(`10.0.0.${k}`, names[1]!, '9999')).error).toBe('bad_password');
+    const all = await from('7.7.7.7', names[1]!, STUDENT_PW);
+    expect(all).toMatchObject({ error: 'locked' });
+    expect(all.message).toContain('12 小時後再試');
+    // 重設密碼也會解鎖
+    await save([{ name: names[1]!, role: 'student', password: STUDENT_PW }]);
+    expect((await from('7.7.7.7', names[1]!, STUDENT_PW)).token).toBeTruthy();
   });
 
   it('密碼原文只有後台看得到：公開狀態、自己的資料裡都沒有', async () => {

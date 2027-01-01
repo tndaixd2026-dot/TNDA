@@ -44,6 +44,13 @@ export function withGlobals(html: string, globals: Record<string, unknown>): str
   return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (h) => h + flag) : flag + html;
 }
 
+/** 另外加一段樣式（排在頁面自己的前面，要蓋過去就寫 !important） */
+export function withStyle(html: string, css: string): string {
+  if (!css) return html;
+  const tag = `<style>${css}</style>`;
+  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (h) => h + tag) : tag + html;
+}
+
 /** data.js 裡的真名：學生、業師、工作人員。格式變了讀不出來就丟錯，免得名字跟著上電視 */
 function realNames(data: string): Map<string, string> {
   const block = (name: string) => {

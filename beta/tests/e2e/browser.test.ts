@@ -305,7 +305,7 @@ describe('登入頁的現場模擬圖', () => {
     await phone.getByRole('link', { name: /3D 現場/ }).click();
     await phone.getByText('模擬圖還沒放上來').waitFor();
     // 真的頁面不在 repo 裡：用一個把網址印出來的小網頁代替
-    const html = `<!DOCTYPE html><html><head></head><body><p id="at"></p><script>document.getElementById('at').textContent=(location.hash||'3d')+' '+self.origin</script></body></html>`;
+    const html = `<!DOCTYPE html><html><head></head><body><p id="at"></p><div class="send"><button>複製給助教</button></div><script>document.getElementById('at').textContent=(location.hash||'3d')+' '+self.origin</script></body></html>`;
     await admin('lab_admin_page_save', { page: 'public', html });
     await phone.reload();
     await phone.frameLocator('.pv-frame').getByText('3d null').waitFor();
@@ -313,6 +313,10 @@ describe('登入頁的現場模擬圖', () => {
     await phone.getByLabel('密碼', { exact: true }).waitFor();
     await phone.getByRole('link', { name: /2D 道具圖/ }).click();
     await phone.frameLocator('.pv-frame').getByText('#props null').waitFor();
+    // 舊的交件按鈕不能出現：按了不會存
+    const send = phone.frameLocator('.pv-frame').locator('.send');
+    await expect(send.getByText('複製給助教').isVisible()).resolves.toBe(false);
+    await expect(send.evaluate((e) => getComputedStyle(e, '::after').content)).resolves.toContain('這裡只是試擺，不會存');
     await phone.goBack();
     await phone.getByLabel('密碼', { exact: true }).waitFor();
     await admin('lab_admin_page_save', { page: 'public', html: null });
@@ -960,6 +964,30 @@ describe('瀏覽器實測：後台帳號', () => {
     await page.getByRole('button', { name: `解鎖：${ADMIN_NAME}` }).click();
     await page.getByText(`「${ADMIN_NAME}」可以登入了`).waitFor();
     await loginAdmin(await (await browser.newContext()).newPage());
+    await page.context().close();
+  });
+
+  it('好幾位學生被鎖住：一個按鈕全部解鎖；匯入名單只貼幾個人時，先說會少了誰', async () => {
+    await scene('peer');
+    for (const name of ['王小明', '許家豪']) for (let i = 0; i < 5; i++) await rpcJson('lab_login', { pw: undefined, name, password: '9999' });
+    const page = await openLaptop();
+    await login(page, ADMIN_NAME, ADMIN_PIN);
+    await page.getByRole('button', { name: /事前準備/ }).click();
+    await page.getByRole('button', { name: '全部解鎖（2 個）' }).click();
+    await page.getByText('2 個帳號都解鎖了').waitFor();
+    await expect(page.getByRole('button', { name: /全部解鎖/ }).count()).resolves.toBe(0);
+    await expect(rpcJson('lab_login', { pw: undefined, name: '王小明', password: '0101' }).then((r) => typeof r.token)).resolves.toBe('string');
+
+    await page.getByLabel('貼上名單').fill('王小明,週三,第2組：光的翻譯機\n許家豪,週三,第1組：會呼吸的牆');
+    await page.getByRole('button', { name: '預覽' }).click();
+    const warn = page.locator('.roster-warn', { hasText: 'VSAI（週三）的新名單少了' });
+    await warn.waitFor();
+    await expect(warn.innerText()).resolves.toMatch(/少了 18 人\s+.*黃雅婷/);
+    await expect(warn.innerText()).resolves.not.toContain('王小明');
+    await page.getByText(/現在 \d+ 人，匯入後 2 人/).waitFor();
+    await page.getByRole('button', { name: '確認匯入' }).click();
+    await page.getByText(/整堂課的名單會換成這一份，VSAI（週三）少了 \d+ 人，他們會從這堂課拿掉/).waitFor();
+    await page.getByRole('button', { name: '取消', exact: true }).click();
     await page.context().close();
   });
 

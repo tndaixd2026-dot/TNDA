@@ -25,9 +25,12 @@ export function usePreview(): PreviewMode | null {
   return mode;
 }
 
+/** 頁面裡「各組擺位」最下面原本是「複製給助教」（舊的交件方式，按了不會存）：換成一句話，免得以為這樣就交了 */
+const TRY_ONLY = `.send>*{display:none!important}.send::after{content:"這裡只是試擺，不會存。要填請回首頁登入，選「道具」";display:block;padding:.6rem .75rem;border:2px solid #000;font-weight:700;line-height:1.5}`;
+
 export function Preview({ mode }: { mode: PreviewMode }) {
   // 各組填好的擺位一起帶進去：3D 和 2D 都照他們填的擺
-  const { url, error, empty, retry } = useSitePage(true, (picks) => ({ PICKED: picks }));
+  const { url, error, empty, retry } = useSitePage(true, (picks) => ({ PICKED: picks }), TRY_ONLY);
   const title = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
