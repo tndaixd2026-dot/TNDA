@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { SCHEMA_SQL } from '../server/db.ts';
 import { BUDGET } from '../shared/rules.ts';
-import type { AdminOverview, MeState, PublicState } from '../shared/types.ts';
-import { W, STUDENT_PW, PW, ROSTER, account, base, db, reset, call, state, me, reveal, invest, phase, adminResults, sleep, present, presentAt, lotsByName, type Err, useInvestServer } from './kit.ts';
+import { cardLines } from '../shared/envelope.ts';
+import { envelopeState, type AdminOverview, type KeeperView, type MeState, type PublicState } from '../shared/types.ts';
+import { W, STUDENT_PW, PW, ROSTER, account, base, db, reset, call, login, state, me, reveal, invest, phase, adminResults, sleep, present, presentAt, lotsByName, type Err, useInvestServer } from './kit.ts';
 
 useInvestServer();
 
@@ -843,14 +844,17 @@ describe('頒獎與業師總結（大螢幕舞台）', () => {
     const st = await stageAct('awards');
     const labels = st.stage.awardLabels;
     const i = labels.indexOf('VSAI（週三）：TNDA 天使投資獎');
-    // 每場只頒第 1 名：開場 → 天使投資獎 → 一飛沖天獎 → 股神獎
-    expect(labels.slice(i - 1, i + 3)).toEqual([
+    // 每場只頒第 1 名：開場 → 天使投資獎 → 一飛沖天獎 → 股神獎，每個獎都先拆信封
+    expect(labels.slice(i - 2, i + 5)).toEqual([
       'VSAI（週三）：開場',
+      'VSAI（週三）：拆信封，TNDA 天使投資獎',
       'VSAI（週三）：TNDA 天使投資獎',
+      'VSAI（週三）：拆信封，一飛沖天獎',
       'VSAI（週三）：一飛沖天獎',
+      'VSAI（週三）：拆信封，股神獎',
       'VSAI（週三）：股神獎',
     ]);
-    // 走到該場開場：天使投資獎還沒公開
+    // 走到拆信封：天使投資獎還沒公開
     await stageAct('goto', i - 1);
     expect((await state()).courses.wed.angel).toBeNull();
     // 走到天使投資獎：大螢幕顯示得獎組別的作品資訊，公開狀態也有了
@@ -906,12 +910,18 @@ describe('頒獎與業師總結（大螢幕舞台）', () => {
     expect(labels[labels.length - 1]).toBe('頒獎結束');
     // 第 1 名之前（開場、週三天使投資獎）都還沒公開
     const firstWed = labels.indexOf('VSAI（週三）：一飛沖天獎');
-    for (let i = 0; i < firstWed - 1; i++) await stageAct('next');
+    for (let i = 0; i < firstWed - 2; i++) await stageAct('next');
     let s = await state();
     expect(s.stage.mode).toBe('awards');
     expect(s.courses.wed.revealed).toBe(false);
     expect(s.courses.wed.results).toBeNull();
     expect(s.stage.scene?.kind).toBe('angel');
+    // 業師拆一飛沖天獎的信封：還沒公開
+    await stageAct('next');
+    s = await state();
+    expect(s.stage.scene).toEqual({ kind: 'envelope', course: 'wed', award: 'rocket', label: 'VSAI（週三）：拆信封，一飛沖天獎' });
+    expect(s.courses.wed).toMatchObject({ revealed: false, godRevealed: false, results: null });
+    expect((await me('甲')).courses.wed).toMatchObject({ result: null, awaiting: true });
 
     await stageAct('next');
     s = await state();
@@ -920,16 +930,44 @@ describe('頒獎與業師總結（大螢幕舞台）', () => {
     expect((s.stage.scene as { groups: { memberNames: string[] }[] }).groups[0].memberNames.length).toBeGreaterThan(0);
     expect(s.courses.wed.revealed).toBe(true);
     expect(s.courses.thu.revealed).toBe(false);
-    expect((await me('甲')).courses.wed?.result?.rank).toBeGreaterThan(0);
+    // 股神獎還沒頒：自己的報酬看得到，股神是誰、自己第幾名都還查不到
+    const god = (await call<{ stockGods: string[] }>('lab_admin_results', { pw: PW, course: 'wed' })).stockGods;
+    expect(god.length).toBeGreaterThan(0);
+    const secret = async () => {
+      const p = await state();
+      expect(p.courses.wed).toMatchObject({ revealed: true, godRevealed: false });
+      expect(p.courses.wed.results?.stockGods).toEqual([]);
+      expect(p.courses.wed.results?.investorCount).toBe(2);
+      for (const n of ['甲', '乙']) {
+        const r = (await me(n)).courses.wed!.result!;
+        expect(r.payout).toBeGreaterThan(0);
+        expect([r.rank, r.of]).toEqual([null, null]);
+      }
+    };
+    await secret();
     expect((await me('甲')).courses.thu?.result).toBeNull();
+    await stageAct('next');
+    expect((await state()).stage.scene).toEqual({ kind: 'envelope', course: 'wed', award: 'stockgod', label: 'VSAI（週三）：拆信封，股神獎' });
+    await secret();
+    // 頒獎頒到一半切回盤況畫面也一樣
+    await stageAct('market');
+    await secret();
+    await stageAct('awards');
+    await stageAct('goto', firstWed + 2);
+    s = await state();
+    expect(s.stage.scene).toMatchObject({ kind: 'stockgod', winners: god.map((name) => ({ name })) });
+    expect(s.courses.wed.godRevealed).toBe(true);
+    expect(s.courses.wed.results?.stockGods.map((g) => g.name)).toEqual(god);
+    expect((await me(god[0])).courses.wed?.result).toMatchObject({ rank: 1, of: 2 });
+    expect(s.courses.thu).toMatchObject({ revealed: false, godRevealed: false });
 
     // 往回走不會收回已公開的結果；跳到最後也會公開週四
     await stageAct('prev');
-    expect((await state()).courses.wed.revealed).toBe(true);
+    expect((await state()).courses.wed.godRevealed).toBe(true);
     await stageAct('goto', 999);
     s = await state();
     expect(s.stage.scene?.kind).toBe('finale');
-    expect(s.courses.thu.revealed).toBe(true);
+    expect(s.courses.thu).toMatchObject({ revealed: true, godRevealed: true });
 
     // 業師總結：預設三頁，數字回顧帶入兩場資料
     const sum = await stageAct('summary');
@@ -954,10 +992,11 @@ describe('頒獎與業師總結（大螢幕舞台）', () => {
     await phase('wed', 'close');
     // 沒頒獎就直接散場：結果一樣會公開
     await stageAct('end');
-    expect((await state()).courses.wed.revealed).toBe(true);
+    expect((await state()).courses.wed).toMatchObject({ revealed: true, godRevealed: true });
     await stageAct('market');
     await phase('wed', 'reopen');
-    expect((await state()).courses.wed.revealed).toBe(false);
+    expect((await state()).courses.wed).toMatchObject({ revealed: false, godRevealed: false });
+    expect((await call<AdminOverview>('lab_admin_overview', { pw: PW })).courses.wed).toMatchObject({ revealed: false, godRevealed: false, envelopes: [] });
 
     const cover = 'data:image/jpeg;base64,' + 'A'.repeat(100);
     const g = await call<AdminOverview & Err>('lab_admin_group', { pw: PW, course: 'wed', grp: '第2組', slogan: ' 讓光說話 ', cover });
@@ -990,6 +1029,140 @@ describe('頒獎與業師總結（大螢幕舞台）', () => {
   });
 });
 
+describe('得獎信封', () => {
+  const angel = (course: string, groups: string[]) => call<AdminOverview & Err>('lab_admin_angel', { pw: PW, course, groups });
+  const pack = (course: string, award: string, winners?: unknown) => call<AdminOverview & Err>('lab_admin_envelope', { pw: PW, course, award, winners });
+  const envs = async () => (await call<AdminOverview>('lab_admin_overview', { pw: PW })).courses.wed.envelopes;
+
+  it('封盤後後台馬上看得到三個信封要放誰；放好以後得獎組變了看得出來', async () => {
+    await phase('wed', 'open');
+    await invest('甲', '第2組', 50 * W);
+    expect(await envs()).toEqual([]);
+    expect((await pack('wed', 'rocket', ['第2組'])).error).toBe('bad_phase');
+    await phase('wed', 'close');
+    expect(await envs()).toEqual([
+      { award: 'angel', winners: [], packed: null },
+      { award: 'rocket', winners: ['第2組'], packed: null },
+      { award: 'stockgod', winners: ['甲'], from: ['第1組'], packed: null },
+    ]);
+    // 寫法和印出來的卡片一樣
+    expect((await envs()).flatMap((e) => cardLines('wed', e))).toEqual(['VSAI 第2組', 'VSAI 第1組 甲']);
+    expect((await envs()).map(envelopeState)).toEqual(['none', 'todo', 'todo']);
+    // 畫面上看到的和現在的不一樣、還沒有得獎組：不收
+    expect((await pack('wed', 'rocket', ['第1組'])).error).toBe('winners_changed');
+    expect((await pack('wed', 'angel', [])).error).toBe('no_winner');
+    expect((await pack('wed', 'best', ['第1組'])).error).toBe('bad_award');
+    expect((await pack('mon', 'rocket', ['第2組'])).error).toBe('bad_course');
+
+    await angel('wed', ['第3組', '第1組']);
+    expect((await envs())[0].winners).toEqual(['第1組', '第3組']);
+    await pack('wed', 'angel', ['第1組', '第3組']);
+    await pack('wed', 'rocket', ['第2組']);
+    const r = await pack('wed', 'stockgod', ['甲']);
+    expect(r.courses.wed.envelopes.map(envelopeState)).toEqual(['done', 'done', 'done']);
+    // 公開的資料裡沒有信封
+    expect(JSON.stringify(await state())).not.toMatch(/envelope|packed/);
+
+    await angel('wed', ['第3組']);
+    expect((await envs())[0]).toEqual({ award: 'angel', winners: ['第3組'], packed: ['第1組', '第3組'] });
+    expect((await envs()).map(envelopeState)).toEqual(['changed', 'done', 'done']);
+    await angel('wed', []);
+    expect(envelopeState((await envs())[0])).toBe('changed');
+    expect(envelopeState((await pack('wed', 'angel')).courses.wed.envelopes[0])).toBe('none');
+
+    // 取消封盤再封盤，得獎組換了：信封裡還是舊的卡片，要看得出來
+    await phase('wed', 'reopen');
+    await invest('甲', '第2組', 0);
+    await invest('乙', '第3組', 80 * W);
+    await phase('wed', 'close');
+    expect((await envs()).map(envelopeState)).toEqual(['none', 'changed', 'changed']);
+    await call('lab_admin_reset', { pw: PW, course: 'wed' });
+    await phase('wed', 'open');
+    await phase('wed', 'close');
+    expect((await envs()).every((e) => e.packed === null)).toBe(true);
+  });
+
+  it('沒有人投資：沒有股神，不用拆那個信封', async () => {
+    await phase('wed', 'open');
+    await phase('wed', 'close');
+    const { awardLabels } = (await call<AdminOverview>('lab_admin_stage', { pw: PW, action: 'awards' })).stage;
+    expect(awardLabels).toContain('VSAI（週三）：股神獎');
+    expect(awardLabels).not.toContain('VSAI（週三）：拆信封，股神獎');
+  });
+
+  it('負責放卡片的助理：封盤後用自己的帳號看得到要放誰；其他人看不到', async () => {
+    const keeper = (name: string, on: boolean) => call<AdminOverview & Err>('lab_admin_keeper', { pw: PW, name, keeper: on });
+    const view = (token: string) => call<Extract<KeeperView, { keeper: true }> & Err>('lab_keeper', { token });
+    const put = (token: string, winners?: unknown) => call<KeeperView & Err>('lab_keeper_envelope', { token, course: 'wed', award: 'rocket', winners });
+    const old = await account('助理甲', 'staff');
+    const b = await account('助理乙', 'staff');
+    const again = async (name: string) => {
+      const { accounts } = await call<AdminOverview>('lab_admin_overview', { pw: PW });
+      return (await call<{ token: string }>('lab_login', { name, password: accounts.find((x) => x.name === name)!.pin })).token;
+    };
+    const teacher = await account('王老師', 'teacher');
+    const student = (await login('乙')).token!;
+    // 只能開給助理
+    for (const name of ['王老師', '乙', '沒有這個人']) expect((await keeper(name, true)).error).toBe('not_found');
+    expect((await call<Err>('lab_admin_keeper', { pw: 'wrong', name: '助理甲', keeper: true })).error).toBe('unauthorized');
+    const v0 = (await state()).version;
+    expect((await keeper('助理甲', true)).accounts.filter((x) => x.keeper).map((x) => x.name)).toEqual(['助理甲']);
+    expect((await state()).version).toBeGreaterThan(v0);
+
+    // 名牌背面印著密碼，別人也登得進來：打開以前登入的都失效，之後只有第一支打開的手機看得到
+    expect((await view(old)).error).toBe('bad_session');
+    const a = await again('助理甲');
+    const other = await again('助理甲');
+
+    // 封盤前沒有得獎組
+    expect(await view(a)).toEqual({ keeper: true, envelopes: { wed: [], thu: [] } });
+    await phase('wed', 'open');
+    await invest('甲', '第2組', 50 * W);
+    expect(await view(a)).toEqual({ keeper: true, envelopes: { wed: [], thu: [] } });
+    expect((await put(a, ['第2組'])).error).toBe('bad_phase');
+    await phase('wed', 'close');
+    expect((await view(a)) as unknown).toMatchObject({ envelopes: { wed: [{ winners: [] }, { winners: ['第2組'] }, { winners: ['甲'], from: ['第1組'] }], thu: [] } });
+    expect(await view(other)).toEqual({ keeper: true, envelopes: null });
+    expect((await put(other, ['第2組'])).error).toBe('forbidden');
+    // 沒有負責的助理、老師、學生：什麼都拿不到，也不能改
+    for (const t of [b, teacher, student]) {
+      expect(await view(t)).toEqual({ keeper: false });
+      expect((await put(t, ['第2組'])).error).toBe('forbidden');
+    }
+    expect((await view('x'.repeat(64))).error).toBe('bad_session');
+    expect((await put('x'.repeat(64), ['第2組'])).error).toBe('bad_session');
+    expect(JSON.stringify(await call('lab_me', { token: a }))).not.toMatch(/keeper|envelope|packed/);
+
+    // 放好了：後台馬上看得到，後台改的助理也看得到
+    expect((await put(a, ['第1組'])).error).toBe('winners_changed');
+    const v1 = (await state()).version;
+    expect((await put(a, ['第2組'])) as unknown).toMatchObject({ envelopes: { wed: [{}, { packed: ['第2組'] }, {}] } });
+    expect((await state()).version).toBeGreaterThan(v1);
+    expect((await envs()).map(envelopeState)).toEqual(['none', 'done', 'todo']);
+    await pack('wed', 'rocket');
+    expect((await view(a)) as unknown).toMatchObject({ envelopes: { wed: [{}, { packed: null }, {}] } });
+
+    // 那支手機登出，換下一支打開的
+    await call('lab_logout', { token: a });
+    expect((await view(other)).envelopes?.wed).toHaveLength(3);
+    // 收回、改成別的身分：馬上看不到
+    await keeper('助理甲', false);
+    expect(await view(other)).toEqual({ keeper: false });
+    await keeper('助理乙', true);
+    const b2 = await again('助理乙');
+    expect((await view(b2)).envelopes?.wed).toHaveLength(3);
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '助理乙', role: 'guest' }], apply: true });
+    expect(await view(await again('助理乙'))).toEqual({ keeper: false });
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '助理乙', role: 'staff' }], apply: true });
+    expect(await view(await again('助理乙'))).toEqual({ keeper: false });
+    // 從業師名單改成業師，再改回助理也一樣
+    await keeper('助理乙', true);
+    await call('lab_admin_judge_save', { pw: PW, name: '助理乙', courses: {} });
+    await call('lab_admin_account_save', { pw: PW, entries: [{ name: '助理乙', role: 'staff' }], apply: true });
+    expect(await view(await again('助理乙'))).toEqual({ keeper: false });
+  });
+});
+
 describe('全面檢查（2026-12-08）', () => {
   const stageAct = (action: string, step?: number) =>
     call<AdminOverview & Err>('lab_admin_stage', { pw: PW, action, step });
@@ -1007,18 +1180,20 @@ describe('全面檢查（2026-12-08）', () => {
     await stageAct('goto', ov.stage.awardLabels.indexOf('VSAI（週三）：股神獎'));
     expect((await state()).courses.wed.revealed).toBe(true);
     expect((await state()).courses.thu.revealed).toBe(false);
-    // 週三取消封盤：週四的步驟往前移，現在這一步變成週四的某一步
+    // 已經停在週四的信封時，週三取消封盤：步驟少了一場，大螢幕回到盤況。這時確認週四的天使投資獎，也不會公開週四
+    await stageAct('goto', ov.stage.awardLabels.indexOf('跨域（週四）：拆信封，一飛沖天獎'));
     await phase('wed', 'reopen');
-    const s = await state();
-    expect(s.courses.thu.revealed).toBe(false);
-    const scene = s.stage.scene as { kind: string; course?: string; hidden?: boolean; groups?: unknown[]; winners?: unknown[] };
-    expect(scene.course).toBe('thu');
-    if (scene.kind === 'rocket' || scene.kind === 'stockgod') {
-      expect(scene.hidden).toBe(true);
-      expect(scene.groups ?? []).toEqual([]);
-      expect(scene.winners ?? []).toEqual([]);
-    }
+    await call('lab_admin_angel', { pw: PW, course: 'thu', groups: ['第2組'] });
+    let s = await state();
+    expect(s.stage.mode).toBe('market');
+    expect([s.courses.thu.revealed, s.courses.thu.angel]).toEqual([false, null]);
+    // 週三再封盤：要重新走過信封才公開
+    await phase('wed', 'close');
+    await call('lab_admin_angel', { pw: PW, course: 'wed', groups: ['第2組'] });
+    s = await state();
+    expect([s.courses.wed.revealed, s.courses.wed.godRevealed, s.courses.wed.angel]).toEqual([false, false, null]);
     // 走到週四每一步都檢查：還沒揭曉前任何一步都沒有得獎組或股神
+    await stageAct('awards');
     const labels = (await stageAct('goto', 0)).stage.awardLabels;
     for (let i = 0; i < labels.length; i++) {
       const raw = JSON.stringify((await call<PublicState>('lab_state', {})).stage.scene);
@@ -1026,6 +1201,33 @@ describe('全面檢查（2026-12-08）', () => {
       await stageAct('goto', i + 1);
     }
     expect((await state()).courses.thu.revealed).toBe(true);
+  });
+
+  it('頒獎、總結、散場時才封盤：那一場不會沒拆信封就公開', async () => {
+    await phase('wed', 'open');
+    await phase('thu', 'open');
+    await invest('乙', '第1組', 50 * W);
+    await invest('丁', '第2組', 60 * W, 'thu');
+    await phase('thu', 'close');
+    // 週四頒到一半，週三才封盤：週三的步驟插在前面，回到盤況
+    const ov = await stageAct('awards');
+    await stageAct('goto', ov.stage.awardLabels.indexOf('跨域（週四）：拆信封，股神獎'));
+    await phase('wed', 'close');
+    expect((await state()).stage.mode).toBe('market');
+    // 週三頒到一半，週四才封盤：週四的步驟接在後面，頒獎照舊
+    await phase('thu', 'reopen');
+    await stageAct('awards');
+    await stageAct('goto', 2);
+    await phase('thu', 'close');
+    let s = await state();
+    expect([s.stage.mode, s.stage.step, s.courses.wed.revealed, s.courses.thu.revealed]).toEqual(['awards', 2, false, false]);
+    // 散場以後取消封盤再封盤：選天使投資獎不會公開任何東西
+    await stageAct('end');
+    await phase('wed', 'reopen');
+    await phase('wed', 'close');
+    await call('lab_admin_angel', { pw: PW, course: 'wed', groups: ['第2組'] });
+    s = await state();
+    expect([s.stage.mode, s.courses.wed.revealed, s.courses.wed.angel, s.courses.thu.godRevealed]).toEqual(['market', false, null, true]);
   });
 
   it('業師帳號後來出現在學生名單上 → 改成學生：不能投自己組、沒投完要倒扣', async () => {

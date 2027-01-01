@@ -82,6 +82,8 @@ begin
       perform lab.set_password(lab.name_key(m.name), m.pin);
     end if;
   end loop;
+  -- 測試助理負責放得獎卡片：登入後多一頁「得獎信封」
+  update lab.account a set keeper = true, keeper_session = null where a.name_key = lab.name_key('測試助理');
 
   delete from lab.group_info gi where true;
   insert into lab.group_info (course, grp, slogan)
@@ -238,7 +240,8 @@ begin
   update lab.course
      set phase = 'pending', opened_at = null, dark_at = null, dark_ends_at = null, closed_at = null, dark_history_id = null,
          closed_from = null, dark_left_ms = null, results = null, revealed = false, presenting = null, presenting_at = null,
-         presented = '{}'::jsonb, angel = '[]'::jsonb, angel_revealed = false, angel_confirmed_at = null
+         presented = '{}'::jsonb, angel = '[]'::jsonb, angel_revealed = false, angel_confirmed_at = null,
+         god_revealed = false, envelopes = '{}'::jsonb
    where true;
   perform lab.test_seed();
   perform lab.test_placement();
@@ -318,12 +321,14 @@ begin
     update lab.config set active = 'thu' where id = 1;
   end if;
 
-  -- 測試版的互評期間跟著今天走：兩天前開放、五天後截止，隨時都能試
+  -- 測試版的互評期間跟著今天走：兩天前開放、五天後截止，隨時都能試。道具擺位四天後的中午截止
   update lab.event
      set peer_open_at = date_trunc('day', now() at time zone 'Asia/Taipei') at time zone 'Asia/Taipei' - interval '2 days',
          peer_close_at = date_trunc('day', now() at time zone 'Asia/Taipei') at time zone 'Asia/Taipei' + interval '6 days',
          -- 互評期間還在彩排；其他情境都是活動當天，正式評分已經開始
-         break_at = null, end_at = null, placement_open = true, official_at = case when scene <> 'peer' then wed_start - interval '10 minutes' end, test_mode = true
+         break_at = null, end_at = null, placement_open = true,
+         placement_close_at = date_trunc('day', now() at time zone 'Asia/Taipei') at time zone 'Asia/Taipei' + interval '4 days 12 hours',
+         official_at = case when scene <> 'peer' then wed_start - interval '10 minutes' end, test_mode = true
    where id = 1;
   perform lab.bump();
 end

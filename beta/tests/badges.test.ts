@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { badgesCsv, freeGuestNames, GUEST_NAMES, parseBadges } from '../shared/badges.ts';
 import type { AdminAccount, Role } from '../shared/types.ts';
 
-const acc = (name: string, role: Role, pin: string | null = null): AdminAccount => ({ name, role, pin, hasPassword: true, locked: false, fails: 0, loggedIn: false });
+const acc = (name: string, role: Role, pin: string | null = null): AdminAccount => ({ name, role, pin, hasPassword: true, locked: false, fails: 0, loggedIn: false, keeper: false });
 
 describe('名牌帳號', () => {
   it('每行一個名字，可以自己指定 4 碼；重複、不是 4 碼數字會說是哪一行', () => {

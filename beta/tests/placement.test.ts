@@ -201,6 +201,36 @@ describe('助教', () => {
     expect((await save('甲', 'wed', { ...FORM, note: '' }, first.at)).error).toBeUndefined();
   });
 
+  it('到了截止時間自動停止收件；助教可以延長，過了再重新開放就不再自動截止', async () => {
+    await reset({ roster: ROSTER });
+    const first = course(await save('甲', 'wed', FORM), 'wed').saved!;
+    const close = (until: unknown, pw = PW) => call<AdminPlacement & Err>('lab_admin_placement_close', { pw, until });
+    const past = () => db.pg.exec(`update lab.event set placement_close_at = now() - interval '1 second' where id = 1`);
+    expect((await state()).event.placementCloseAt).toBeNull();
+    const at = Date.now() + 3600_000;
+    expect((await close(at, 'x')).error).toBe('unauthorized');
+    expect(await close(at)).toMatchObject({ open: true, closeAt: at });
+    expect(await load('乙')).toMatchObject({ open: true, closeAt: at });
+    expect((await state()).event).toMatchObject({ placementOpen: true, placementCloseAt: at });
+
+    await past();
+    expect((await state()).event.placementOpen).toBe(false);
+    expect((await load('乙')).open).toBe(false);
+    expect((await admin()).open).toBe(false);
+    expect((await save('甲', 'wed', { ...FORM, note: '晚了' }, first.at)).error).toBe('placement_closed');
+    for (const bad of [null, 0, Date.now() - 1000, 5_000_000_000_000]) expect((await close(bad)).error).toBe('bad_time');
+    expect((await admin()).open).toBe(false);
+    // 延長：關掉的也一起打開
+    await call('lab_admin_placement_open', { pw: PW, on_off: false });
+    expect(await close(at)).toMatchObject({ open: true, closeAt: at });
+    expect((await save('甲', 'wed', { ...FORM, note: '延長了' }, first.at)).error).toBeUndefined();
+    // 還沒到截止時間就關掉再打開：截止時間留著
+    await call('lab_admin_placement_open', { pw: PW, on_off: false });
+    expect(await call<AdminPlacement>('lab_admin_placement_open', { pw: PW, on_off: true })).toMatchObject({ open: true, closeAt: at });
+    await past();
+    expect(await call<AdminPlacement>('lab_admin_placement_open', { pw: PW, on_off: true })).toMatchObject({ open: true, closeAt: null });
+  });
+
   it('改組名、改學生姓名：擺位跟著走', async () => {
     await reset({ roster: ROSTER });
     await save('甲', 'wed', FORM);

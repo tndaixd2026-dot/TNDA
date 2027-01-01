@@ -3,10 +3,10 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { wan } from '../../shared/format.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
-import { courseLabel, type AwardScene, type CourseId, type PublicState, type SlideScene } from '../../shared/types.ts';
+import { AWARD_LABEL, courseLabel, type AwardScene, type CourseId, type GroupShowcase, type PublicState, type SlideScene } from '../../shared/types.ts';
 import { rpc } from '../api.ts';
 import { THEME, ThemeTag, groupIndexMap, pad2 } from './common.tsx';
-import { reducedMotion } from './motion.ts';
+import { EnvelopeView, useCardDone, usePreloadEnvelope, type CardWinner } from './Envelope.tsx';
 import { GroupShowcaseCard, usePreloadCovers } from './Showcase.tsx';
 import { Sparkle, Wan } from './y2k.tsx';
 
@@ -47,39 +47,15 @@ function Burst({ count = 18 }: { count?: number }) {
   );
 }
 
-/** 第一名揭曉前的倒數（3、2、1） */
-function useDrumroll(ms = 2700): boolean {
-  const [done, setDone] = useState(() => reducedMotion());
-  useEffect(() => {
-    if (done) return;
-    const id = setTimeout(() => setDone(true), ms);
-    return () => clearTimeout(id);
-  }, []);
-  return done;
-}
-
-function Drumroll({ course, kicker = '第 1 名 · 一飛沖天獎' }: { course: CourseId; kicker?: string }) {
-  const [n, setN] = useState(3);
-  useEffect(() => {
-    const id = setInterval(() => setN((x) => Math.max(1, x - 1)), 900);
-    return () => clearInterval(id);
-  }, []);
-  return (
-    <div class="drumroll">
-      <h1 class="drumroll-kicker">
-        {courseLabel(course)} · {kicker}
-      </h1>
-      <div class="drumroll-num" key={n}>
-        {n}
-      </div>
-    </div>
-  );
-}
-
 export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState }) {
   // 先把這一場的封面抓好
   const pc = 'course' in scene ? pub.courses[scene.course] : undefined;
   usePreloadCovers(pc);
+  usePreloadEnvelope(
+    Object.values(pub.courses)
+      .flatMap((c) => c.groups.map((g) => g.id))
+      .join(''),
+  );
   switch (scene.kind) {
     case 'title':
       return (
@@ -111,35 +87,17 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
           <p class="stage-lead">先頒天使投資獎 →</p>
         </main>
       );
+    case 'envelope':
+      return <EnvelopeView key={`${scene.course}:${scene.award}`} course={scene.course} award={scene.award} />;
     case 'podium':
     case 'rocket':
       if (scene.hidden) return <AwaitReveal course={scene.course} title="一飛沖天獎" />;
       return <PodiumView scene={scene} pub={pub} />;
     case 'stockgod':
       if (scene.hidden) return <AwaitReveal course={scene.course} title="股神獎" />;
-      return (
-        <main class="stage stage-god">
-          <Burst />
-          <div class="stage-kicker">{courseLabel(scene.course)}</div>
-          <h1 class="stage-award-title">股神獎</h1>
-          <div class="god-list">
-            {scene.winners.length === 0 && <p class="stage-lead">無人投資</p>}
-            {scene.winners.slice(0, 6).map((w) => (
-              <div class="god" key={w.name}>
-                <span class="god-name">{w.name}</span>
-                <span class="god-group">{splitGroupLabel(w.group).short}</span>
-                <span class="god-payout">
-                  報酬 <Wan value={w.payout} ms={1800} from={0} /> 萬
-                </span>
-              </div>
-            ))}
-            {scene.winners.length > 6 && <p class="stage-lead">…等 {scene.winners.length} 人並列</p>}
-          </div>
-          <p class="stage-note">共 {scene.investors} 人投資 · 同分時，投得快的人得獎</p>
-        </main>
-      );
+      return <GodView scene={scene} />;
     case 'angel':
-      // 停在這一步時才選得獎組別：換 key 重新掛載，3、2、1 倒數才會照常播放
+      // 停在這一步時才選得獎組別：換 key 重新掛載，信封才會照常打開
       return <AngelView key={scene.groups.length > 0 ? 'set' : 'wait'} scene={scene} pub={pub} />;
     case 'finale':
       return (
@@ -178,6 +136,16 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
   }
 }
 
+/** 得獎卡片：第幾組、組名、作品名稱、組員 */
+const groupCard = (g: { group: string } & GroupShowcase): CardWinner => {
+  const { short, nick } = splitGroupLabel(g.group);
+  return { group: short, name: nick || short, quote: !!nick, work: g.work, people: g.memberNames.join('、') };
+};
+const godCard = (w: { name: string; group: string }): CardWinner => {
+  const { short, nick } = splitGroupLabel(w.group);
+  return { group: short, name: w.name, work: nick };
+};
+
 /** 這一場還沒揭曉（頒獎中途有場次封盤或取消封盤）：不露出結果，等管理員按下一步 */
 function AwaitReveal({ course, title }: { course: CourseId; title: string }) {
   return (
@@ -189,17 +157,38 @@ function AwaitReveal({ course, title }: { course: CourseId; title: string }) {
   );
 }
 
+function GodView({ scene }: { scene: Extract<AwardScene, { kind: 'stockgod' }> }) {
+  const has = scene.winners.length > 0;
+  const done = useCardDone(scene.course, 'stockgod', has);
+  if (!done) return <EnvelopeView course={scene.course} award="stockgod" winners={scene.winners.map(godCard)} />;
+  return (
+    <main class="stage stage-god">
+      {has && <Burst />}
+      <div class="stage-kicker">{courseLabel(scene.course)}</div>
+      <h1 class="stage-award-title">{AWARD_LABEL.stockgod}</h1>
+      <div class="god-list">
+        {!has && <p class="stage-lead">無人投資</p>}
+        {scene.winners.slice(0, 6).map((w) => (
+          <div class="god" key={w.name}>
+            <span class="god-name">{w.name}</span>
+            <span class="god-group">{splitGroupLabel(w.group).short}</span>
+            <span class="god-payout">
+              報酬 <Wan value={w.payout} ms={1800} from={0} /> 萬
+            </span>
+          </div>
+        ))}
+        {scene.winners.length > 6 && <p class="stage-lead">…等 {scene.winners.length} 人並列</p>}
+      </div>
+      <p class="stage-note">共 {scene.investors} 人投資 · 同分時，投得快的人得獎</p>
+    </main>
+  );
+}
+
 function PodiumView({ scene, pub }: { scene: Extract<AwardScene, { kind: 'podium' | 'rocket' }>; pub: PublicState }) {
   const isFirst = scene.kind === 'rocket';
-  const revealed = useDrumroll(isFirst ? 2700 : 0);
+  const done = useCardDone(scene.course, 'rocket', isFirst && scene.groups.length > 0);
   const idx = groupIndexMap(pub.courses[scene.course]);
-  if (isFirst && !revealed) {
-    return (
-      <main class="stage stage-drum">
-        <Drumroll course={scene.course} />
-      </main>
-    );
-  }
+  if (!done) return <EnvelopeView course={scene.course} award="rocket" winners={scene.groups.map(groupCard)} />;
   const many = scene.groups.length > 1;
   return (
     <main class={`stage stage-podium${isFirst ? ' stage-first' : ''}${many ? ' stage-many' : ''}`}>
@@ -226,10 +215,10 @@ function PodiumView({ scene, pub }: { scene: Extract<AwardScene, { kind: 'podium
   );
 }
 
-/** TNDA 天使投資獎：業師評分選出的組。3、2、1 倒數後揭曉；還沒選得獎組別時顯示「業師評分中」 */
+/** TNDA 天使投資獎：業師評分選出的組。還沒選得獎組別時顯示「業師評分中」 */
 function AngelView({ scene, pub }: { scene: Extract<AwardScene, { kind: 'angel' }>; pub: PublicState }) {
   const has = scene.groups.length > 0;
-  const revealed = useDrumroll(has ? 2700 : 0);
+  const done = useCardDone(scene.course, 'angel', has);
   const idx = groupIndexMap(pub.courses[scene.course]);
   if (!has) {
     return (
@@ -240,13 +229,7 @@ function AngelView({ scene, pub }: { scene: Extract<AwardScene, { kind: 'angel' 
       </main>
     );
   }
-  if (!revealed) {
-    return (
-      <main class="stage stage-drum stage-angel">
-        <Drumroll course={scene.course} kicker="TNDA 天使投資獎 · 業師評分" />
-      </main>
-    );
-  }
+  if (!done) return <EnvelopeView course={scene.course} award="angel" winners={scene.groups.map(groupCard)} />;
   const many = scene.groups.length > 1;
   return (
     <main class={`stage stage-podium stage-first stage-angel${many ? ' stage-many' : ''}`}>

@@ -103,7 +103,7 @@ export interface Live {
 
 /** 盤況有沒有「階段性」變化（換場、開盤、暗盤、封盤、取消封盤、重置） */
 function phaseKey(s: PublicState): string {
-  const c = (x: PublicState['courses']['wed']) => `${x.phase}:${x.openedAt ?? ''}:${x.darkEndsAt ?? ''}:${x.closedAt ?? ''}:${x.revealed}`;
+  const c = (x: PublicState['courses']['wed']) => `${x.phase}:${x.openedAt ?? ''}:${x.darkEndsAt ?? ''}:${x.closedAt ?? ''}:${x.revealed}:${x.godRevealed}`;
   return `${s.active}|${c(s.courses.wed)}|${c(s.courses.thu)}`;
 }
 

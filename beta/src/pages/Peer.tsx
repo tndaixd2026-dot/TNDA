@@ -7,6 +7,7 @@ import { longCountdown, peerPersonDone, PEER_ITEMS, PEER_ROLE_Q, PEER_THANKS_Q, 
 import { courseLabel, type CourseId } from '../../shared/types.ts';
 import { useConfirm } from '../ui/confirm.tsx';
 import { reducedMotion } from '../ui/motion.ts';
+import { deadlineText } from '../ui/deadline.ts';
 import { PeerAnswers, ScaleQuestion, TextQuestion } from '../ui/peer/fields.tsx';
 import { PeerIcon } from '../ui/peer/icons.tsx';
 import { isBlank, missingAfterChange, missingCount, sameForm, type PeerApi, type PeerSlot, type PeerStore, type SaveStatus } from '../ui/peer/store.ts';
@@ -14,11 +15,6 @@ import type { PageProps } from './Home.tsx';
 
 /** 最後兩題那一頁（其他頁用組員姓名） */
 const LAST = '#last';
-
-/** 截止時間剛好是午夜時，寫成前一天 23:59，比較不會看錯日期 */
-function deadlineText(t: number): string {
-  return taipeiDateTime((t + 8 * 3600_000) % 86_400_000 === 0 ? t - 60_000 : t);
-}
 
 export function Peer({ now, peer, onInvest }: PageProps & { peer: PeerApi; /** 投資開盤中才有 */ onInvest?: () => void }) {
   const { store } = peer;

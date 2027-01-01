@@ -66,6 +66,16 @@ export function BadgesCard({ ctx }: { ctx: AdminCtx }) {
     if (ok && (await save([{ name: a.name, role: r, reset: true }], `${a.name}的密碼換好了`))) setShow(true);
   }
 
+  async function keeper(a: AdminAccount) {
+    if (!a.keeper) {
+      const ok = await ctx.ask({ title: `${a.name}負責得獎信封？`, body: '登入後會多一頁「得獎信封」，封盤後就看得到得獎組，才來得及在頒獎前把卡片放好。其他後台資料看不到。現在登入的手機要重新登入一次，之後第一支打開的手機才看得到', ok: '好，負責信封' });
+      if (!ok) return;
+    }
+    setBusy(true);
+    await ctx.act('lab_admin_keeper', { name: a.name, keeper: !a.keeper }, a.keeper ? `${a.name}看不到得獎信封了` : `${a.name}登入後會看到得獎信封`);
+    setBusy(false);
+  }
+
   async function remove(a: AdminAccount) {
     const ok = await ctx.ask({ title: `刪除${a.name}？`, body: '他的投資會一起刪除，手機會回到登入畫面', ok: '刪除', tone: 'danger' });
     if (!ok) return;
@@ -111,12 +121,18 @@ export function BadgesCard({ ctx }: { ctx: AdminCtx }) {
                     <div class="bdg-who">
                       <strong>{a.name}</strong>
                       <State a={a} />
+                      {a.keeper && <span class="bdg-keeper">負責得獎信封</span>}
                     </div>
                     <code class="bdg-pin">{!a.pin ? '沒有' : show ? a.pin : <Hidden />}</code>
                     <div class="bdg-acts">
                       {(a.locked || a.fails >= 5) && (
                         <button type="button" class="ads-link" disabled={busy} aria-label={`解鎖：${a.name}`} onClick={() => void save([{ name: a.name, role: r, unlock: true }], `${a.name}可以登入了`)}>
                           解鎖
+                        </button>
+                      )}
+                      {r === 'staff' && (
+                        <button type="button" class="ads-link" disabled={busy} aria-label={`${a.keeper ? '不負責得獎信封' : '負責得獎信封'}：${a.name}`} onClick={() => void keeper(a)}>
+                          {a.keeper ? '不負責信封' : '負責信封'}
                         </button>
                       )}
                       <button type="button" class="ads-link" disabled={busy} aria-label={`換密碼：${a.name}`} onClick={() => void reset(a, r)}>

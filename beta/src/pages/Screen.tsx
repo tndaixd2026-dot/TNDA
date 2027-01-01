@@ -579,7 +579,7 @@ export function ResultsView({ pc, points, now }: { pc: PublicCourse; points: His
               </div>
             ))}
             {gods.length > 6 && <div class="award-sub">…等 {gods.length} 人並列</div>}
-            {gods.length === 0 && <div class="award-sub">無人投資</div>}
+            {gods.length === 0 && <div class="award-sub">{pc.godRevealed ? '無人投資' : '頒獎時公布'}</div>}
           </div>
           <div class="award-note">共 {results.investorCount} 人投資</div>
         </div>

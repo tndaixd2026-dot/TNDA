@@ -144,6 +144,15 @@
   outline-color: var(--tnda-white);
   outline-offset: -4px;
 }
+.plc-due {
+  font-size: 17px;
+  font-weight: 800;
+}
+.plc-due b {
+  display: inline-block;
+  margin-left: 10px;
+  font-variant-numeric: tabular-nums;
+}
 .plc-news {
   flex: none;
   padding: 10px var(--gutter-r) 10px var(--gutter-l);

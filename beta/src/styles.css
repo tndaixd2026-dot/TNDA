@@ -262,7 +262,8 @@ small {
   transform: translate(2px, 2px);
   box-shadow: none;
 }
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled='true'] {
   opacity: 0.4;
 }
 .btn-accent,
@@ -2580,6 +2581,10 @@ html.screen-mode body {
 .stage-many .podium-cards {
   grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
 }
+/* 兩組並列時封面很寬：2:1 的 LED 牆才放得下面的金額和組員 */
+.stage-many .cover {
+  max-height: 40vh;
+}
 .stage-first .podium-award {
   color: var(--tnda-orange);
 }
@@ -2587,27 +2592,6 @@ html.screen-mode body {
   box-shadow: 0.8rem 0.8rem 0 var(--tnda-orange);
   animation: pop-in 900ms var(--ease-spring) both;
 }
-.stage-drum {
-  align-items: center;
-  justify-content: center;
-}
-.drumroll {
-  text-align: center;
-}
-.drumroll-kicker {
-  margin: 0;
-  font-family: var(--font-cjk);
-  font-weight: 900;
-  font-size: 3.4rem;
-}
-.drumroll-num {
-  font-family: var(--font-display);
-  font-size: 22rem;
-  line-height: 1;
-  color: var(--tnda-orange);
-  animation: pop-in 700ms var(--ease-spring) both;
-}
-
 /* 灑星星 */
 .burst {
   position: absolute;
@@ -4395,6 +4379,118 @@ html.screen-mode body {
 }
 .angel-live-btn.on {
   background: var(--tnda-orange);
+}
+
+/* 得獎信封（AdminEnvelopes.tsx） */
+.envp {
+  border: var(--border-thin) solid var(--tnda-black);
+  padding: 0 16px;
+}
+.envp[open] {
+  padding-bottom: 14px;
+}
+.envp summary {
+  min-height: 52px;
+  padding: 10px 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+  font-size: 16px;
+  cursor: pointer;
+}
+.envp summary::after {
+  content: '打開';
+  margin-left: auto;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.envp[open] summary::after {
+  content: '收起來';
+}
+.envp-count {
+  font-variant-numeric: tabular-nums;
+}
+.envp-warn {
+  font-weight: 800;
+  color: var(--orange-700);
+}
+.envp-course h3 {
+  margin: 14px 0 0;
+  font-size: 16px;
+  font-weight: 800;
+}
+.envp-course ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.envp-row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: center;
+  min-height: 60px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--ink-300);
+  font-size: 16px;
+}
+.envp-who {
+  display: grid;
+  gap: 2px;
+}
+.envp-who strong {
+  font-size: 19px;
+  font-weight: 900;
+}
+.envp-none .envp-who strong {
+  font-size: 16px;
+  font-weight: 700;
+}
+.envp-row .ads-btn {
+  min-width: 112px;
+}
+@media (max-width: 620px) {
+  .envp-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .envp-award {
+    grid-column: 1 / -1;
+  }
+}
+
+/* 負責放卡片的助理（Keeper.tsx）：手機上的得獎信封 */
+.kpr {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 20px var(--gutter-r) calc(40px + env(safe-area-inset-bottom)) var(--gutter-l);
+  font-size: 16px;
+}
+.kpr h1 {
+  margin: 0 0 4px;
+  font-size: 24px;
+  font-weight: 900;
+}
+.kpr p {
+  margin: 0;
+}
+.kpr .envp-course h3 {
+  margin-top: 28px;
+  padding-bottom: 8px;
+  border-bottom: var(--border-thin) solid var(--tnda-black);
+  font-size: 18px;
+}
+.kpr .envp-row {
+  padding: 12px 0;
+}
+.kpr .envp-row .ads-btn {
+  min-height: 48px;
+}
+.kpr .kpr-wait {
+  padding: 14px 0;
 }
 
 /* 備用操作 */

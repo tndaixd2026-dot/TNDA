@@ -2,11 +2,12 @@
 // 有人填過時先給看是誰、什麼時候、填了什麼，再問要不要修改；真的要改才打開擺位圖。
 import type { ComponentChildren, RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { lacksWork, onlyOwnOnPlan, openingForm, ownOnPlan, PLACEMENT_MAX, placeLines, placementForm, samePlacement, WORK_MAX, type PlacementCourse, type PlacementForm, type PlacementSaved } from '../../shared/placement.ts';
+import { lacksWork, onlyOwnOnPlan, openingForm, ownOnPlan, PLACEMENT_MAX, placementOpenAt, placeLines, placementForm, samePlacement, WORK_MAX, type PlacementCourse, type PlacementForm, type PlacementSaved } from '../../shared/placement.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
-import { taipeiDateTime } from '../../shared/score.ts';
+import { longCountdown, taipeiDateTime } from '../../shared/score.ts';
 import { courseLabel, type CourseId } from '../../shared/types.ts';
 import { ApiError } from '../api.ts';
+import { DAY_MS, deadlineDay } from '../ui/deadline.ts';
 import { PlacePlan } from '../ui/PlacePlan.tsx';
 import { PeerIcon, type PeerIconName } from '../ui/peer/icons.tsx';
 import { baseOf, readDraft, writeDraft, type PlacementApi } from '../ui/use-placement.ts';
@@ -14,6 +15,7 @@ import { HAS_PREVIEW } from './Preview.tsx';
 
 interface PlacementProps {
   me: string;
+  now: number;
   place: PlacementApi;
   course: CourseId | null;
   onCourse: (c: CourseId) => void;
@@ -24,7 +26,7 @@ interface PlacementProps {
   moved: string | null;
 }
 
-export function Placement({ me, place, course, onCourse, onEdit, land, moved }: PlacementProps) {
+export function Placement({ me, now, place, course, onCourse, onEdit, land, moved }: PlacementProps) {
   const { data } = place;
   const cur = data?.courses.find((c) => c.course === course) ?? data?.courses[0];
   if (!data || !cur) {
@@ -73,12 +75,24 @@ export function Placement({ me, place, course, onCourse, onEdit, land, moved }: 
           {short} {nick}
         </p>
         <p class="peer-when">你們的作品名稱，還有上台時電視、鏡頭和自己帶的道具要放在哪裡</p>
+        {data.closeAt !== null && (data.open || now >= data.closeAt) && <Deadline closeAt={data.closeAt} now={now} />}
       </Head>
       <div class="peer-body">
         {moved && <Moved text={moved} />}
-        <Body key={cur.course} me={me} cur={cur} open={data.open} onEdit={() => onEdit(cur)} land={land} />
+        <Body key={cur.course} me={me} cur={cur} open={placementOpenAt(data, now)} onEdit={() => onEdit(cur)} land={land} />
       </div>
     </main>
+  );
+}
+
+/** 什麼時候截止。剩不到一天時加上倒數 */
+function Deadline({ closeAt, now }: { closeAt: number; now: number }) {
+  const left = closeAt - now;
+  return (
+    <p class={`plc-due${left > 0 && left < 3600_000 ? ' peer-soon' : ''}`}>
+      {left > 0 ? `${deadlineDay(closeAt)} 截止` : `已在 ${deadlineDay(closeAt)} 截止`}
+      {left > 0 && left < DAY_MS && <b>剩 {longCountdown(left)}</b>}
+    </p>
   );
 }
 
@@ -304,7 +318,7 @@ export function PlaceList({ form }: { form: PlacementForm }) {
 type Step = 'plan' | 'text' | 'clash';
 
 /** 填寫中：整個畫面都給它，不顯示分頁列。① 在圖上擺 ② 作品名稱、自己帶的道具、補充，儲存 */
-export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: PlacementCourse; place: PlacementApi; /** say：關掉以後要說的話 */ onDone: (say: string | null) => void }) {
+export function PlacementEditor({ me, now, cur, place, onDone }: { me: string; now: number; cur: PlacementCourse; place: PlacementApi; /** say：關掉以後要說的話 */ onDone: (say: string | null) => void }) {
   // 打開時看到的那一份。之後組員存了新的，儲存時資料庫會擋下來，讓人選要留哪一份
   const [opened] = useState(cur);
   const [draft] = useState(() => readDraft(me, cur));
@@ -334,7 +348,12 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
 
   const { short, nick } = splitGroupLabel(cur.group);
   const writing = form.code === null;
-  const closed = place.data?.open === false;
+  const closed = place.data !== null && !placementOpenAt(place.data, now);
+  const closeAt = place.data?.closeAt ?? null;
+  // 剛剛說「已經截止」，助教又延長了：那句話要收掉
+  useEffect(() => {
+    if (!closed) setError(null);
+  }, [closed]);
 
   useLayoutEffect(() => {
     page.current?.scrollTo(0, 0);
@@ -431,6 +450,8 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
           <p class="plc-news">已經截止，現在改的存不進去，要改請找助教</p>
         ) : newer ? (
           <p class="plc-news">{newer.mine ? '你在另一台裝置' : newer.by}存了新的一份，你儲存的時候會再問要留哪一份</p>
+        ) : closeAt !== null && closeAt - now < 3600_000 ? (
+          <p class="plc-news">{deadlineDay(closeAt)} 截止，記得在那之前按儲存</p>
         ) : null}
       </div>
       {planOn && (

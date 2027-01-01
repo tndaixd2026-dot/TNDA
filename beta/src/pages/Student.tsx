@@ -21,7 +21,7 @@ import {
 } from '../../shared/types.ts';
 import { ApiError, rpc, storageGet, storageSet, type Live } from '../api.ts';
 import { GroupName, groupIndexMap, pad2, useToast } from '../ui/common.tsx';
-import { reducedMotion } from '../ui/motion.ts';
+import { OPEN_MS, reducedMotion } from '../ui/motion.ts';
 import { PayoutTable } from '../ui/Payout.tsx';
 import { PeerIcon } from '../ui/peer/icons.tsx';
 import { nextGroup, presentingNow, StageClock, weightNow, type PresentingNow } from '../ui/Presenting.tsx';
@@ -53,7 +53,8 @@ export function Market({ token, live, now, onLogout }: { token: string; live: Li
   const lastGood = useRef<MeState | null>(null);
 
   // 已經揭曉、自己的報酬也拿到了的場次（剛頒完的那一場在上面）
-  const onScreen = useLateReveal(pub);
+  const onScreen = useLateReveal(pub, 'revealed');
+  const godOn = useLateReveal(pub, 'godRevealed');
   const shown = pub && me ? COURSE_IDS.filter((c) => me.courses[c] && !me.courses[c]!.awaiting && pub.courses[c].revealed && onScreen(c)).reverse() : [];
   useRevealScroll(pub && me ? shown : null);
 
@@ -119,7 +120,7 @@ export function Market({ token, live, now, onLogout }: { token: string; live: Li
   // 封盤了、還沒揭曉：只列自己投了什麼
   const waiting = trading ? [] : COURSE_IDS.filter((c) => me.courses[c] && pub.courses[c].phase === 'closed' && !shown.includes(c));
   const allShown = COURSE_IDS.every((c) => !me.courses[c] || shown.includes(c));
-  const results = shown.map((c) => <MyResult key={c} pc={pub.courses[c]} mine={me.courses[c]!} name={me.name} student={student} both={COURSE_IDS.every((x) => me.courses[x])} />);
+  const results = shown.map((c) => <MyResult key={c} pc={pub.courses[c]} mine={me.courses[c]!} name={me.name} student={student} both={COURSE_IDS.every((x) => me.courses[x])} ranked={godOn(c)} />);
 
   return (
     <main class="student">
@@ -245,21 +246,21 @@ function sayResult(c: CourseId, mine: MyCourse): string {
   return `${COURSE_SHORT[c]}結果出來了${mine.result ? `，你的報酬 ${wan2(mine.result.payout)} 萬` : ''}`;
 }
 
-/** 大螢幕揭曉前要倒數 3、2、1（約 3 秒）：正在看手機的人晚幾秒才出結果，不要搶先 */
-const REVEAL_LAG_MS = 4000;
+/** 大螢幕要先打開信封（OPEN_MS）才看得到得獎組：正在看手機的人晚一點才出結果，不要搶先 */
+const REVEAL_LAG_MS = OPEN_MS + 1000;
 
-/** 大螢幕已經公布了嗎。一打開就揭曉過的不用等；畫面每秒會重畫，時間到就出現 */
-function useLateReveal(pub: PublicState | null): (c: CourseId) => boolean {
+/** 大螢幕已經公布了嗎（revealed 一飛沖天獎、godRevealed 股神獎）。一打開就揭曉過的不用等；畫面每秒會重畫，時間到就出現 */
+function useLateReveal(pub: PublicState | null, what: 'revealed' | 'godRevealed'): (c: CourseId) => boolean {
   const seen = useRef<Partial<Record<CourseId, number>> | null>(null);
   if (pub) {
     const first = seen.current === null;
     const at = (seen.current ??= {});
     for (const c of COURSE_IDS) {
-      if (!pub.courses[c].revealed) delete at[c];
+      if (!pub.courses[c][what]) delete at[c];
       else at[c] ??= first ? 0 : Date.now();
     }
   }
-  return (c) => Date.now() - (seen.current?.[c] ?? 0) >= REVEAL_LAG_MS;
+  return (c) => !!pub?.courses[c][what] && Date.now() - (seen.current?.[c] ?? 0) >= REVEAL_LAG_MS;
 }
 
 /** 揭曉的那一刻：直接捲到剛出來的報酬 */
@@ -816,7 +817,8 @@ function wan2(amount: number): string {
 }
 
 /** 我的報酬＋最終排名（我投的金額寫在每一組下面） */
-function MyResult({ pc, mine, name, student, both }: { pc: PublicCourse; mine: MyCourse; name: string; student: boolean; both: boolean }) {
+/** ranked：大螢幕也拆開股神獎的信封了，才出個人名次 */
+function MyResult({ pc, mine, name, student, both, ranked }: { pc: PublicCourse; mine: MyCourse; name: string; student: boolean; both: boolean; ranked: boolean }) {
   const results = pc.results;
   if (!results) return null;
   const idx = groupIndexMap(pc);
@@ -833,7 +835,8 @@ function MyResult({ pc, mine, name, student, both }: { pc: PublicCourse; mine: M
               <Wan value={payout} ms={1400} from={0} />
               <small> 萬</small>
             </p>
-            {mine.result.rank !== null && (
+            {student && !ranked && <p>你的名次，等股神獎頒完公布</p>}
+            {ranked && mine.result.rank !== null && (
               <p class="result-rank">
                 第 {mine.result.rank} 名 / {mine.result.of} 人{isGod && <span class="award-tag">股神獎</span>}
               </p>

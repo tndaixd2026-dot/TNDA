@@ -282,7 +282,7 @@ export function ScoresTab({ ctx }: { ctx: AdminCtx }) {
   const early = !anyPresented(pub);
   const start = sc && <StartCard ctx={ctx} poll={poll} sc={sc} />;
   // 兩場都封盤、得獎組都確認了：帶助教回去頒獎
-  const ready = courses.length > 0 && ctx.ov.stage.mode === 'market' && courses.every((c) => sc?.courses[c].phase === 'closed' && sc.courses[c].angel.length > 0) && courses.some((c) => !ctx.ov.courses[c].revealed);
+  const ready = courses.length > 0 && ctx.ov.stage.mode === 'market' && courses.every((c) => sc?.courses[c].phase === 'closed' && sc.courses[c].angel.length > 0) && courses.some((c) => !ctx.ov.courses[c].godRevealed);
   return (
     <div class="ads">
       <PollNote poll={poll} />

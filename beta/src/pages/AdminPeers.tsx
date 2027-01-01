@@ -5,25 +5,13 @@ import { PEER_ITEMS, PEER_ROLE_Q, PEER_THANKS_Q, scoreText, taipeiDateTime, type
 import { COURSE_IDS, courseLabel, type CourseId } from '../../shared/types.ts';
 import { rpc } from '../api.ts';
 import { Card, GroupName } from '../ui/common.tsx';
+import { DAY_MS, deadlineText, fromLocalInput, MAX_TIME, shownTime, toLocalInput } from '../ui/deadline.ts';
 import type { AdminCtx, Notify } from './AdminLive.tsx';
 import { CopyIcon, PollNote, openUrlText, shortGroup, useCopy, usePoll } from './AdminScores.tsx';
 
-const DAY_MS = 86_400_000;
-/** 延長的上限（2099 年）：避免年份打錯 */
-const MAX_TIME = 4_102_444_800_000;
 type Mode = 'raw' | 'extend' | 'adjust';
 type RawCache = Partial<Record<CourseId, PeerRawForm[]>>;
 
-/** 截止時間剛好是半夜 12 點時，寫成前一天的 23:59，不會看錯天 */
-const shown = (t: number) => ((t + 8 * 3_600_000) % DAY_MS === 0 ? t - 60_000 : t);
-const deadlineText = (t: number) => taipeiDateTime(shown(t));
-/** 毫秒 ⇄ datetime-local 的文字（一律當成台灣時間） */
-function toLocalInput(t: number): string {
-  return new Date(t + 8 * 3_600_000).toISOString().slice(0, 16);
-}
-function fromLocalInput(s: string): number {
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s) ? Date.parse(`${s.slice(0, 16)}:00+08:00`) : NaN;
-}
 const deadlineOf = (peer: AdminPeer, s: AdminPeerStudent) => Math.max(peer.closeAt, s.extendUntil ?? 0);
 const isExtended = (peer: AdminPeer, s: AdminPeerStudent) => s.extendUntil !== null && s.extendUntil > peer.closeAt;
 
@@ -376,7 +364,7 @@ function Val({ k, cls, children }: { k: string; cls?: string; children: Componen
 function ExtendForm({ peer, who, cur, latest, extended = false, busy, onSave }: { peer: AdminPeer; who: string; cur: number; latest?: number; extended?: boolean; busy: boolean; onSave: (until: number | null, done: string) => void }) {
   // 已經過了截止時間：從現在開始算一天
   const plusDay = Math.max(cur, Math.ceil(peer.now / 60_000) * 60_000) + DAY_MS;
-  const [value, setValue] = useState(() => toLocalInput(shown(plusDay)));
+  const [value, setValue] = useState(() => toLocalInput(shownTime(plusDay)));
   const [error, setError] = useState<string | null>(null);
   const many = latest !== undefined;
   const done = (t: number) => `${who}可以填到 ${deadlineText(t)}`;
