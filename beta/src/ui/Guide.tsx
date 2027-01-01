@@ -1,33 +1,25 @@
 // 開盤前的投資說明：大螢幕 3 頁，LED 牆和電視放同一頁。換頁由後台或場控台按，不會自己換。
+// 給最後一排看的：黑底、粗字，一頁只講一件事，細節由主持的人口頭講。
+// 字級照電視算（1.38 公尺寬、最後一排約 9.4 公尺遠）：重點 8rem 以上，其他字都不小於 5rem。
 // 第 3 頁的人、組別、金額都是假的（shared/guide.ts），不碰真的投資資料。
-import { useEffect, useState } from 'preact/hooks';
-import { clockTime, wan } from '../../shared/format.ts';
-import { GUIDE_PAGES, POP_MS, SIM_GROUPS, SIM_SPEED, simAt } from '../../shared/guide.ts';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { wan } from '../../shared/format.ts';
+import { GUIDE_PAGES, POP_MS, SIM_GROUPS, SIM_SPEED, simAt, type SimFrame } from '../../shared/guide.ts';
 import { BUDGET, multiplierForRank, PRESENT_STAGES } from '../../shared/rules.ts';
 import chick from '../assets/chick.png';
-import { Logo, pad2, seriesColor, THEME } from './common.tsx';
-import { LiveView } from './LiveView.tsx';
+import { Chart } from './Chart.tsx';
+import { seriesColor } from './common.tsx';
+import { useFlip } from './motion.ts';
+import { Wan } from './y2k.tsx';
 
-export function Guide({ page, now, connected }: { page: number; now: number; connected: boolean }) {
+export function Guide({ page, connected }: { page: number; connected: boolean }) {
   const Page = [HowTo, HowPaid, Crowd][page];
   return (
     <div class={`screen guide guide-${page + 1}`}>
-      <header class="screen-header">
-        <div class="screen-title">
-          <Logo tone={page === 2 ? 'white' : 'black'} size={56} />
-          <span class="screen-title-text">
-            <span class="screen-kicker">期末提報「{THEME}」 · PitchMarket</span>
-            <span class="screen-course">投資說明</span>
-          </span>
-        </div>
+      <header class="guide-top">
+        <h1>{GUIDE_PAGES[page]}</h1>
         {page === 2 && <span class="guide-demo">示範，人和金額都是假的</span>}
-        <div class="screen-stats">
-          <span class="stage-progress">
-            {pad2(page + 1)} / {pad2(GUIDE_PAGES.length)}
-          </span>
-          <span class="screen-clock">{clockTime(now)}</span>
-          {!connected && <span class="screen-offline">重新連線中…</span>}
-        </div>
+        {!connected && <span class="screen-offline">重新連線中…</span>}
       </header>
       <Page key={page} />
     </div>
@@ -47,79 +39,67 @@ function useElapsed(stepMs: number): number {
 
 // ---------- 第 1 頁：怎麼投 ----------
 
-const STEPS: { title: string; note: string }[] = [
-  { title: '掃名牌背面左邊的 QR code', note: '帳號和密碼也印在那裡' },
-  { title: '選一組，按 ＋ 投錢', note: '每人 100 萬，只能投別組，可以 all in' },
-  { title: '封盤前都可以改', note: '最後 5 分鐘是暗盤，看不到各組金額' },
-  { title: '100 萬要投完', note: '沒投完的錢，從你們組扣' },
-];
-
 function HowTo() {
   return (
     <main class="guide-how">
-      <div class="guide-how-text">
-        <h1>
-          用 100 萬
-          <br />
-          投你看好的組
-        </h1>
-        <ol>
-          {STEPS.map((s, i) => (
-            <li key={s.title}>
-              <span class="guide-num">{pad2(i + 1)}</span>
-              <strong>{s.title}</strong>
-              <span>{s.note}</span>
-            </li>
-          ))}
-        </ol>
-      </div>
-      <Phone />
+      <ol>
+        <li>
+          <b>1</b>
+          <span>掃名牌背面左邊</span>
+          <QrMark />
+        </li>
+        <li>
+          <b>2</b>
+          <span>選一組，按</span>
+          <i class="guide-plus">＋</i>
+        </li>
+        <li>
+          <b>3</b>
+          <span>100 萬要投完</span>
+        </li>
+      </ol>
+      <Taps />
     </main>
   );
 }
 
-/** 手機上照順序按的鍵：第幾組、加還是減 */
-const TAPS: [group: number, by: 1 | -1][] = [[0, 1], [0, 1], [0, 1], [1, 1], [1, 1], [0, -1], [2, 1], [2, 1]];
-const TAP_MS = 1100;
-/** 按完停一下再從頭來 */
-const TAP_REST = 3;
-
-function Phone() {
-  const beat = Math.floor(useElapsed(100) / TAP_MS) % (TAPS.length + TAP_REST);
-  const done = TAPS.slice(0, beat);
-  const hit = done[done.length - 1];
-  const got = [0, 1, 2].map((g) => done.reduce((sum, [to, by]) => sum + (to === g ? by * 100_000 : 0), 0));
-  const left = BUDGET - got.reduce((a, b) => a + b, 0);
+/** QR code 的圖示（假的，掃不出東西） */
+function QrMark() {
+  const eye = (x: number, y: number) => <path d={`M${x} ${y}h7v7h-7zM${x + 1} ${y + 1}v5h5v-5zM${x + 2} ${y + 2}h3v3h-3z`} />;
   return (
-    <div class="guide-phone" aria-hidden="true">
-      <div class="gp-wallet">
-        <img src={chick} alt="" />
-        <span class="gp-name">你的名字</span>
-        <span class="gp-label">可用餘額</span>
-        <span class="gp-left">
-          {wan(left)}
-          <small>萬</small>
-        </span>
+    <svg class="guide-qr" viewBox="-1.5 -1.5 20 20" role="img" aria-label="QR code">
+      <rect x="-1.5" y="-1.5" width="20" height="20" class="paper" />
+      <g fill-rule="evenodd">
+        {eye(0, 0)}
+        {eye(10, 0)}
+        {eye(0, 10)}
+        <path d="M8 1h1v2h-1zM8 5h1v3h-1zM1 8h3v1h-3zM5 8h2v1h-2zM10 8h2v2h-2zM14 8h3v1h-3zM8 10h2v2h-2zM12 11h3v2h-3zM16 11h1v3h-1zM9 13h2v1h-2zM8 15h3v2h-3zM12 14h2v3h-2zM15 15h2v2h-2z" />
+      </g>
+    </svg>
+  );
+}
+
+/** 示範按 ＋：先投 A 組，再投 B 組，投到剩 0 */
+const TAP = 100_000;
+const TAPS = BUDGET / TAP;
+const TAP_MS = 800;
+/** 投完停一下再從頭來 */
+const TAP_REST = 4;
+
+function Taps() {
+  const n = Math.min(Math.floor(useElapsed(100) / TAP_MS) % (TAPS + TAP_REST), TAPS);
+  const half = TAPS / 2;
+  const g = n > half ? 1 : 0;
+  return (
+    <div class="guide-tap" aria-hidden="true">
+      <div class="gt-left">
+        剩 <b>{wan(BUDGET - n * TAP)}</b> 萬
       </div>
-      <div class="gp-step">
-        <span>每按一次</span>
-        <i>1 萬</i>
-        <i>5 萬</i>
-        <i class="on">10 萬</i>
+      <div class="gt-group">{SIM_GROUPS[g]}</div>
+      <div class="gt-amount">
+        <b>{wan((n - g * half) * TAP)}</b> 萬
       </div>
-      {got.map((amount, g) => (
-        <div class="gp-group" key={g}>
-          <span class="gp-group-name">
-            <span class="swatch" style={{ background: seriesColor(g) }} />
-            {SIM_GROUPS[g]}
-          </span>
-          <span class={`gp-btn${amount ? '' : ' off'}`}>−{hit && hit[0] === g && hit[1] < 0 && <i key={beat} class="gp-tap" />}</span>
-          <span class="gp-amount">
-            我投 <b>{wan(amount)}</b> 萬
-          </span>
-          <span class="gp-btn plus">＋{hit && hit[0] === g && hit[1] > 0 && <i key={beat} class="gp-tap" />}</span>
-        </div>
-      ))}
+      <div class="gt-plus">＋{n > 0 && <i key={n} />}</div>
     </div>
   );
 }
@@ -134,56 +114,30 @@ function HowPaid() {
   const first = multiplierForRank(1);
   return (
     <main class="guide-paid">
-      <h1>簡報時就投，投中前三名，賺最多</h1>
-      <div class="guide-sum">
-        <Term head="你投的錢" note="最多 100 萬" value={wan(EG)} unit="萬" />
+      <div class="guide-terms">
+        <Term head={`${PRESENT_STAGES[0].label}時就投`} rows={PRESENT_STAGES.map((s) => [s.label, s.weight])} />
         <b class="guide-op">×</b>
-        <Term
-          head="時段加權"
-          note="那一組上台時投它"
-          value={String(pitch)}
-          rows={[...PRESENT_STAGES.map((s) => ({ label: s.label, sub: `${s.ms / 60_000} 分鐘`, x: s.weight })), { label: '其他時間', x: 1 }]}
-        />
-        <b class="guide-op">×</b>
-        <Term head="名次倍率" note="封盤後，那一組第幾名" value={String(first)} rows={[1, 2, 3, 4].map((r) => ({ label: r < 4 ? `第 ${r} 名` : '第 4 名起', x: multiplierForRank(r) }))} />
-        <b class="guide-op">＝</b>
-        <Term head="你的報酬" note="簡報時投了第 1 名" value={wan(Math.round(EG * pitch * first))} unit="萬" win />
+        <Term head="投中前三名" rows={[1, 2, 3].map((r) => [`第 ${r} 名`, multiplierForRank(r)])} />
       </div>
-      <ul class="guide-prizes">
-        <li>
-          <strong>股神獎</strong>報酬最多的人
-        </li>
-        <li>
-          <strong>一飛沖天獎</strong>拿到最多錢的組
-        </li>
-      </ul>
+      <p class="guide-eg">
+        {wan(EG)} 萬 <i>×</i> <b>{pitch}</b> <i>×</i> <b>{first}</b> <i>＝</i> <strong>{wan(Math.round(EG * pitch * first))} 萬</strong>
+      </p>
     </main>
   );
 }
 
-function Term({ head, note, value, unit, rows, win }: { head: string; note?: string; value: string; unit?: string; rows?: { label: string; sub?: string; x: number }[]; win?: boolean }) {
+function Term({ head, rows }: { head: string; rows: [label: string, x: number][] }) {
   return (
-    <section class={`guide-term${rows ? ' has-rows' : ''}${win ? ' win' : ''}`}>
+    <section class="guide-term">
       <h2>{head}</h2>
-      {note && <p>{note}</p>}
-      {rows ? (
-        <ol>
-          {rows.map((r, i) => (
-            <li key={r.label} class={i === 0 ? 'on' : undefined}>
-              <span>
-                {r.label}
-                {r.sub && <small>{r.sub}</small>}
-              </span>
-              <b>×{r.x}</b>
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <div class="guide-big">
-          {value}
-          <small>{unit}</small>
-        </div>
-      )}
+      <ol>
+        {rows.map(([label, x]) => (
+          <li key={label}>
+            <span>{label}</span>
+            <b>×{x}</b>
+          </li>
+        ))}
+      </ol>
     </section>
   );
 }
@@ -192,25 +146,44 @@ function Term({ head, note, value, unit, rows, win }: { head: string; note?: str
 
 function Crowd() {
   const f = simAt(useElapsed(50));
+  // 從頭再演時整個換新的，不然金額和名次會從上一遍的最後倒退回來
+  return <CrowdRound key={f.round} f={f} />;
+}
+
+function CrowdRound({ f }: { f: SimFrame }) {
+  const board = useRef<HTMLOListElement>(null);
+  useFlip(board);
+  const ranked = f.pc.groups.map((g, i) => ({ ...g, i })).sort((a, b) => a.rank! - b.rank! || a.i - b.i);
   return (
-    <div class="guide-crowd">
-      <LiveView pc={f.pc} points={f.points} now={f.now} sim />
+    <main class="guide-crowd">
+      <Chart groups={SIM_GROUPS} points={f.points} now={f.now} live sim label="示範：各組金額的走勢" />
+      <ol class="guide-board" ref={board}>
+        {ranked.map((g) => (
+          <li key={g.id} data-key={g.id} class={g.rank === 1 ? 'top' : undefined}>
+            <b>{g.rank}</b>
+            <span class="swatch" style={{ background: seriesColor(g.i) }} />
+            <span>{g.id}</span>
+            <span class="guide-total">
+              <Wan value={g.total!} ms={350} step={10_000} />萬
+            </span>
+          </li>
+        ))}
+      </ol>
       <div class="guide-people" aria-hidden="true">
         {f.last.map((n, person) => {
           const bet = n >= 0 && f.now - f.at(n) < POP_MS * SIM_SPEED ? f.bets[n] : null;
           return (
-            <span key={person}>
+            <span key={person} style={bet ? { '--bet': seriesColor(bet.group) } : undefined}>
               <img src={chick} alt="" class={bet ? 'hop' : undefined} />
               {bet?.pop && (
                 <i key={n}>
-                  <span class="swatch" style={{ background: seriesColor(bet.group) }} />
-                  {SIM_GROUPS[bet.group]} ＋{wan(bet.amount)} 萬
+                  {SIM_GROUPS[bet.group][0]}+{wan(bet.amount)}
                 </i>
               )}
             </span>
           );
         })}
       </div>
-    </div>
+    </main>
   );
 }

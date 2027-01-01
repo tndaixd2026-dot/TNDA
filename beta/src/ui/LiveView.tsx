@@ -1,4 +1,4 @@
-// 開盤中的大螢幕：左邊走勢圖、右邊排行。投資即時和投資說明的示範動畫共用。
+// 開盤中的大螢幕：左邊走勢圖、右邊排行。
 import { useRef } from 'preact/hooks';
 import { wan } from '../../shared/format.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
@@ -20,8 +20,7 @@ function totalsAt(points: HistoryPoint[], t: number): Record<string, number> | n
   return found?.totals ?? null;
 }
 
-/** sim：投資說明的示範動畫，時鐘照 now 走（比真的快很多） */
-export function LiveView({ pc, points, now, offset = 0, sim = false }: { pc: PublicCourse; points: HistoryPoint[]; now: number; offset?: number; sim?: boolean }) {
+export function LiveView({ pc, points, now, offset = 0 }: { pc: PublicCourse; points: HistoryPoint[]; now: number; offset?: number }) {
   const idx = groupIndexMap(pc);
   const boardRef = useRef<HTMLOListElement>(null);
   useFlip(boardRef);
@@ -34,7 +33,7 @@ export function LiveView({ pc, points, now, offset = 0, sim = false }: { pc: Pub
       <section class="screen-chart-panel">
         <WinBar title="MARKET_CHART.EXE" />
         <PresentingBar pc={pc} now={now} size="screen" />
-        <Chart groups={ids} points={points} now={now} offset={offset} live sim={sim} label="各組獲得金額的即時走勢" />
+        <Chart groups={ids} points={points} now={now} offset={offset} live label="各組獲得金額的即時走勢" />
       </section>
       <aside class="screen-board">
         <WinBar title="RANKING.EXE" tone="orange" />
@@ -62,7 +61,7 @@ export function LiveView({ pc, points, now, offset = 0, sim = false }: { pc: Pub
                 </span>
                 {/* 時段加權會出現小數（如 71.70464 萬），位數多時字縮小，不壓到組名 */}
                 <span class={`board-total${long ? ' board-total-long' : ''}`}>
-                  <Wan value={g.total ?? 0} ms={350} step={sim ? 10_000 : undefined} />
+                  <Wan value={g.total ?? 0} ms={350} />
                   <small>萬</small>
                 </span>
                 <span class="board-mult">×{multiplierForRank(g.rank ?? 99)}</span>

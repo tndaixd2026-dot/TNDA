@@ -44,7 +44,8 @@ export const SIM_SPEED = 20;
 const SIM_MS = PRESENT_WINDOW_MS + 60_000;
 /** 示範裡的時鐘從 13:05 開始 */
 const SIM_START = Date.UTC(2027, 0, 14, 5, 5);
-export const SIM_GROUPS = ['A組', 'B組', 'C組', 'D組', 'E組', 'F組', 'G組'];
+/** 5 組：和先上場的 VSAI 一樣多，字才能放大到最後一排看得到 */
+export const SIM_GROUPS = ['A組', 'B組', 'C組', 'D組', 'E組'];
 /** 在台上的那一組 */
 const ON_STAGE = 3;
 
@@ -55,7 +56,7 @@ export interface SimBet {
   /** 投給第幾組 */
   group: number;
   amount: number;
-  /** 要不要跳出「D組 ＋20 萬」：隔壁的泡泡還在時就不跳，才不會疊在一起 */
+  /** 要不要跳出「D +20」：隔壁的泡泡還在時就不跳，才不會疊在一起（兩排的泡泡在同一個高度） */
   pop: boolean;
 }
 
@@ -79,27 +80,27 @@ function makeBets(): SimBet[] {
   const r = rng(114);
   const pick = <T>(list: readonly T[]) => list[Math.floor(r() * list.length)];
   // 各組受歡迎的程度會變：有的一開始領先，有的後來追上，排行才會動
-  const early = [5, 3, 1.5, 1, 4, 2.5, 2];
-  const late = [2, 3.5, 6, 2, 2, 5, 2.5];
+  const early = [4.5, 3, 1.2, 0.3, 2];
+  const late = [0.2, 5, 12, 0.3, 1];
   const bets: SimBet[] = [];
   for (let person = 0; person < SIM_PEOPLE; person++) {
     const own = person % SIM_GROUPS.length;
     let left = BUDGET;
-    for (let n = 0; n < 7 && left > 0; n++) {
+    for (let n = 0; n < 12 && left > 0; n++) {
       // 簡報時 ×1.4，投台上那一組的人最多
-      const hot = own !== ON_STAGE && r() < 0.09;
+      const hot = own !== ON_STAGE && r() < 0.13;
       const at = Math.round((hot ? r() * 0.3 : r()) * PRESENT_WINDOW_MS);
       const odds = SIM_GROUPS.map((_, g) => (g === own ? 0 : early[g] + ((late[g] - early[g]) * at) / PRESENT_WINDOW_MS));
       let x = r() * odds.reduce((a, b) => a + b, 0);
       const group = hot ? ON_STAGE : odds.findIndex((o) => (x -= o) < 0);
-      const amount = Math.min(left, pick([10, 10, 20, 20, 30, 50]) * 10_000);
+      const amount = Math.min(left, pick([5, 10, 10, 10, 20, 30]) * 10_000);
       left -= amount;
       bets.push({ at, person, group, amount, pop: false });
     }
   }
   bets.sort((a, b) => a.at - b.at);
   for (const [i, b] of bets.entries()) {
-    const near = (o: SimBet) => Math.floor(o.person / SIM_ROW) === Math.floor(b.person / SIM_ROW) && Math.abs(o.person - b.person) < 3;
+    const near = (o: SimBet) => Math.abs((o.person % SIM_ROW) - (b.person % SIM_ROW)) < 3;
     b.pop = !bets.slice(0, i).some((o) => o.pop && b.at - o.at < POP_MS * SIM_SPEED && near(o));
   }
   return bets;
@@ -119,6 +120,8 @@ function film() {
 }
 
 export interface SimFrame {
+  /** 演到第幾遍（0 起算） */
+  round: number;
   /** 示範裡的時鐘 */
   now: number;
   /** 第 n 筆是示範時鐘的什麼時候 */
@@ -135,7 +138,8 @@ export interface SimFrame {
 /** 打開這一頁 elapsedMs 之後的樣子；演完從頭再來 */
 export function simAt(elapsedMs: number): SimFrame {
   const { bets, points } = film();
-  const t = (Math.max(0, elapsedMs) * SIM_SPEED) % SIM_MS;
+  const played = Math.max(0, elapsedMs) * SIM_SPEED;
+  const t = played % SIM_MS;
   const after = bets.findIndex((b) => b.at > t);
   const count = after < 0 ? bets.length : after;
   const last = Array.from({ length: SIM_PEOPLE }, () => -1);
@@ -147,6 +151,7 @@ export function simAt(elapsedMs: number): SimFrame {
   const totals = SIM_GROUPS.map((g) => points[count].totals[g]);
   const ranks = competitionRanks(totals);
   return {
+    round: Math.floor(played / SIM_MS),
     now: SIM_START + t,
     at: (n) => SIM_START + bets[n].at,
     points: points.slice(0, count + 1),

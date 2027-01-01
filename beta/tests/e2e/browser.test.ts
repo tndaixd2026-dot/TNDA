@@ -1215,7 +1215,7 @@ describe('瀏覽器實測：場控台', () => {
     // 示範動畫真的在動，而且不會自己換頁
     for (const p of walls) {
       await p.getByText('示範，人和金額都是假的').waitFor();
-      const total = () => p.locator('.board-total').first().innerText();
+      const total = () => p.locator('.guide-total').first().innerText();
       await expect.poll(total, { timeout: 6000 }).not.toMatch(/^0/);
     }
     await con.keyboard.press('ArrowRight');

@@ -93,7 +93,7 @@ function Display({ id }: { id: ScreenId }) {
   if (content === 'off') body = <main class="screen-off" aria-label="黑畫面" />;
   else if (content === 'end') body = <KeyVisual say={{ title: '謝謝大家' }} song={song} connected={live.connected} />;
   else if (content === 'kv') body = <KeyVisual say={song && live.pub ? sayNow(live.pub, moment) : null} song={song} connected={live.connected} />;
-  else if (content === 'guide') body = <Guide page={guide.page ?? 0} now={now} connected={live.connected} />;
+  else if (content === 'guide') body = <Guide page={guide.page ?? 0} connected={live.connected} />;
   // 流程上還不是中場（場控自己選的）時，原本的中場畫面沒有東西可以放，用主視覺
   else if (content === 'break' && (id === 'led' || !rest)) body = <KeyVisual rest={info} song={song} connected={live.connected} />;
   else body = <MainScreen key="main" live={live} course={course} now={now} song={song} marketOnly={show === 'market'} />;

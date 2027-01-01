@@ -1,195 +1,147 @@
-/* 開盤前的投資說明：大螢幕 3 頁（src/ui/Guide.tsx）。單位都用 rem，跟著螢幕大小；LED 牆 2:1 和電視 16:9 用同一份 */
-.guide-1,
-.guide-2 {
-  background-color: var(--tnda-orange);
-  background-image: var(--dots-dark);
-  background-size: 1.1rem 1.1rem;
-  color: var(--tnda-black);
-}
-:is(.guide-1, .guide-2) .screen-header {
-  border-bottom-color: var(--tnda-black);
-}
-:is(.guide-1, .guide-2) :is(.screen-kicker, .screen-stats, .screen-clock, .stage-progress, .screen-offline) {
-  color: var(--tnda-black);
-}
-.guide h1 {
-  margin: 0;
+/* 開盤前的投資說明：大螢幕 3 頁（src/ui/Guide.tsx）。單位都用 rem，跟著螢幕大小；LED 牆 2:1 和電視 16:9 用同一份。
+   給最後一排看的：黑底配白色和橘色的粗字，重點 8rem 以上，其他字都不小於 5rem */
+.guide {
+  gap: 2rem;
+  padding: 2.4rem 2rem;
   font-family: var(--font-cjk);
   font-weight: 900;
-  line-height: 1.15;
+  /* 線和色塊比投資即時亮一點，遠看才分得出來 */
+  --series-1: #5aa9ff;
+  --series-2: #ff7a45;
+  --series-3: #2fd08f;
+  --series-4: #ffc21a;
+  --series-5: #ff8ab8;
 }
-.guide ol,
-.guide ul {
+.guide ol {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-
-/* 第 1 頁：左邊四個步驟，右邊手機 */
-.guide-how {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 40rem;
-  gap: 5rem;
-  align-items: center;
-  min-height: 0;
-  padding: 0 1rem 0 0;
-}
-.guide-how h1 {
-  font-size: 6rem;
-}
-.guide-how ol {
-  margin-top: 2.2rem;
-  border-top: 0.25rem solid var(--tnda-black);
-}
-.guide-how li {
-  display: grid;
-  grid-template-columns: 6rem minmax(0, 1fr);
-  align-items: baseline;
-  gap: 0.2rem 0;
-  padding: 1.1rem 0;
-  border-bottom: 0.12rem solid rgba(0, 0, 0, 0.45);
-  font-size: 2rem;
-  font-weight: 500;
-  line-height: 1.3;
-}
-.guide-how li strong {
-  font-size: 2.9rem;
-  font-weight: 900;
-}
-.guide-how li > span:last-child {
-  grid-column: 2;
-}
-.guide-num {
-  font-family: var(--font-display);
-  font-size: 2.6rem;
-}
-.guide-phone {
-  display: flex;
-  flex-direction: column;
-  gap: 1.1rem;
-  padding: 2.6rem 1.8rem 2rem;
-  border: 0.7rem solid var(--tnda-black);
-  border-radius: 4rem;
-  background: var(--tnda-white);
-  box-shadow: 1rem 1rem 0 rgba(0, 0, 0, 0.3);
-}
-.gp-wallet {
-  display: grid;
-  grid-template-columns: 9rem auto 1fr;
-  align-items: end;
-  gap: 0 1rem;
-  padding: 1rem 1.4rem 0 0.8rem;
-  border: 0.2rem solid var(--tnda-black);
-  font-size: 1.8rem;
-  font-weight: 700;
-}
-.gp-wallet img {
-  grid-row: 1 / 3;
-  width: 9rem;
-  height: 9rem;
-  image-rendering: pixelated;
-}
-.gp-name {
-  grid-column: 2 / 4;
-  font-size: 2.3rem;
-  font-weight: 900;
-}
-.gp-label {
-  padding-bottom: 1rem;
-  white-space: nowrap;
-}
-.gp-left {
-  padding-bottom: 0.5rem;
-  font-family: var(--font-display);
-  font-size: 3.6rem;
-  font-weight: 400;
-  line-height: 1.1;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.gp-left small {
-  margin-left: 0.4rem;
-  font-family: var(--font-cjk);
-  font-size: 0.5em;
-  font-weight: 700;
-}
-.gp-step {
-  display: flex;
-  align-items: center;
-  font-size: 1.7rem;
-  font-weight: 700;
-}
-.gp-step span {
-  margin-right: auto;
-}
-.gp-step i {
-  margin-left: -0.2rem;
-  padding: 0.5rem 1.1rem;
-  border: 0.2rem solid var(--tnda-black);
+.guide i {
   font-style: normal;
 }
-.gp-step .on {
-  background: var(--tnda-black);
-  color: var(--tnda-white);
-}
-.gp-group {
-  display: grid;
-  grid-template-columns: 5.6rem minmax(0, 1fr) 5.6rem;
-  gap: 0.7rem;
-  padding: 0.7rem 1.1rem 1rem;
-  border: 0.2rem solid var(--tnda-black);
-}
-.gp-group-name {
-  grid-column: 1 / -1;
+.guide-top {
   display: flex;
   align-items: center;
-  gap: 0.7rem;
-  font-size: 2rem;
-  font-weight: 900;
-  line-height: 1.3;
+  gap: 3rem;
 }
-.gp-btn,
-.gp-amount {
+.guide-top h1,
+.guide-demo {
+  margin: 0;
+  padding: 0.6rem 2rem 1rem;
+  background: var(--tnda-orange);
+  color: var(--tnda-black);
+  font-size: 6rem;
+  font-weight: 900;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.guide-demo {
+  background: none;
+  color: var(--tnda-white);
+  font-size: 5rem;
+}
+.guide-top .screen-offline {
+  margin-left: auto;
+  font-size: 2.4rem;
+}
+
+/* 第 1 頁：左邊三個步驟，右邊示範按 ＋ */
+.guide-how {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 33rem;
+  gap: 2.5rem;
+  min-height: 0;
+}
+.guide-how ol {
+  display: grid;
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+}
+.guide-how li {
+  display: flex;
+  align-items: center;
+  border-top: 0.4rem solid var(--tnda-white);
+  font-size: var(--step, 8.4rem);
+  line-height: 1;
+  white-space: nowrap;
+}
+.guide-how li > b {
+  flex: none;
+  width: 8rem;
+  color: var(--tnda-orange);
+  font-size: 11rem;
+}
+.guide-qr {
+  flex: none;
+  width: 11rem;
+  height: 11rem;
+  margin-left: 1.6rem;
+}
+.guide-qr .paper {
+  fill: var(--tnda-white);
+}
+.guide-plus {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 11rem;
+  height: 11rem;
+  margin-left: 2.4rem;
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+  font-size: 10rem;
+}
+.guide-tap {
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  justify-items: center;
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+  font-size: 6rem;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.gt-left {
+  justify-self: stretch;
+  padding: 1rem 0 1.5rem;
+  border-bottom: 0.4rem solid var(--tnda-black);
+  text-align: center;
+}
+.guide-tap b {
+  font-variant-numeric: tabular-nums;
+}
+.gt-group {
+  margin-top: 1.4rem;
+  font-size: 7rem;
+}
+.gt-amount {
+  align-self: center;
+  font-size: 6rem;
+}
+.gt-amount b {
+  font-size: 11rem;
+  line-height: 1;
+}
+.gt-plus {
   position: relative;
   display: grid;
   place-items: center;
-  height: 4.4rem;
-  border: 0.2rem solid var(--tnda-black);
-  font-size: 2.6rem;
-  font-weight: 900;
-  line-height: 1;
-}
-.gp-amount {
-  display: flex;
-  justify-content: center;
-  align-items: baseline;
-  gap: 0.6rem;
-  padding-top: 1rem;
-  font-size: 1.7rem;
-  font-weight: 700;
-}
-.gp-amount b {
-  font-family: var(--font-display);
-  font-size: 2.4rem;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-.gp-btn.plus {
+  justify-self: stretch;
+  height: 15rem;
+  margin: 0 1.4rem 1.4rem;
   background: var(--tnda-black);
   color: var(--tnda-white);
-}
-.gp-btn.off {
-  border-color: var(--ink-300);
-  background: var(--ink-100);
-  color: var(--ink-300);
+  font-size: 13rem;
+  line-height: 1;
 }
 /* 手指按下去的圈圈 */
-.gp-tap {
+.gt-plus i {
   position: absolute;
-  inset: -0.6rem;
-  border: 0.5rem solid var(--tnda-orange);
+  width: 13rem;
+  height: 13rem;
+  border: 1.2rem solid var(--tnda-orange);
   border-radius: 50%;
-  animation: gp-tap 700ms var(--ease-out) both;
+  animation: gp-tap 600ms var(--ease-out) both;
 }
 @keyframes gp-tap {
   from {
@@ -198,147 +150,132 @@
   }
   to {
     opacity: 0;
-    transform: scale(1.5);
+    transform: scale(1.3);
   }
 }
 
-/* 第 2 頁：一條算式，每一格寫它怎麼決定 */
+/* 第 2 頁：兩個倍率，下面一條算式 */
 .guide-paid {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3.4rem;
-  width: 100%;
-  max-width: 124rem;
-  min-height: 0;
-  margin: 0 auto;
-}
-.guide-paid h1 {
-  font-size: 5rem;
-  text-align: center;
-}
-.guide-sum {
-  /* 算式一定排成一行：螢幕比 16:9 窄時整條一起縮 */
-  --u: min(1rem, calc((100vw - 4rem) / 116));
   display: grid;
-  grid-template-columns: calc(20 * var(--u)) auto calc(29 * var(--u)) auto calc(29 * var(--u)) auto calc(25 * var(--u));
-  justify-content: space-between;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 2rem;
+  min-height: 0;
+}
+.guide-terms {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
+  gap: 1.6rem;
 }
 .guide-term {
   align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  min-height: calc(34 * var(--u));
-  padding: calc(1.6 * var(--u)) calc(1.6 * var(--u)) calc(1.8 * var(--u));
-  border: calc(0.25 * var(--u)) solid var(--tnda-black);
-  background: var(--tnda-white);
-  text-align: center;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
 }
 .guide-term h2 {
-  margin: 0;
-  font-size: calc(2.6 * var(--u));
+  margin: 0 0 1rem;
+  font-size: 7rem;
   font-weight: 900;
-  line-height: 1.3;
-}
-.guide-term p {
-  margin: calc(0.2 * var(--u)) 0 0;
-  font-size: calc(1.7 * var(--u));
-  font-weight: 500;
-  line-height: 1.4;
-}
-.guide-term.win {
-  background: var(--tnda-black);
-  color: var(--tnda-white);
-}
-.guide-big {
-  margin: auto 0;
-  font-family: var(--font-display);
-  font-size: calc(5.8 * var(--u));
-  line-height: 1;
-  white-space: nowrap;
-}
-.guide-term.win .guide-big {
-  color: var(--tnda-orange);
-}
-.guide-big small {
-  margin-left: calc(0.5 * var(--u));
-  font-family: var(--font-cjk);
-  font-size: 0.4em;
-  font-weight: 700;
+  line-height: 1.2;
 }
 .guide-term ol {
-  flex: 1;
   display: grid;
-  gap: calc(0.8 * var(--u));
-  margin-top: calc(1.4 * var(--u));
+  grid-auto-rows: minmax(0, 1fr);
 }
 .guide-term li {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: calc(5 * var(--u));
-  padding: 0 calc(1.4 * var(--u));
-  border: calc(0.2 * var(--u)) solid var(--ink-300);
-  font-size: calc(2.1 * var(--u));
-  font-weight: 700;
+  padding: 0 2rem;
+  border-top: 0.3rem solid var(--tnda-white);
+  font-size: var(--term, 7.8rem);
+  line-height: 1;
+  white-space: nowrap;
 }
-.guide-term li small {
-  margin-left: calc(0.8 * var(--u));
-  font-size: calc(1.6 * var(--u));
-  font-weight: 500;
-}
-.guide-term li b {
-  font-family: var(--font-display);
-  font-size: calc(2.7 * var(--u));
-  font-weight: 400;
-}
-.guide-term li.on {
-  border-color: var(--tnda-black);
-  background: var(--tnda-black);
-  color: var(--tnda-white);
+.guide-term li:first-child {
+  border: 0;
+  background: var(--tnda-orange);
+  color: var(--tnda-black);
 }
 .guide-op {
-  font-size: calc(3.8 * var(--u));
-  font-weight: 900;
-  line-height: 1;
+  font-size: 7rem;
 }
-.guide-prizes {
+.guide-eg {
+  margin: 0;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 1rem 5rem;
-  font-size: 2.3rem;
-  font-weight: 700;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1rem 1rem 1.4rem 3rem;
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+  font-size: 8rem;
+  line-height: 1.1;
+  white-space: nowrap;
 }
-.guide-prizes strong {
-  display: inline-block;
-  margin-right: 1.2rem;
-  padding: 0.3rem 1.2rem 0.4rem;
+.guide-eg strong {
+  padding: 0.6rem 2.4rem 1rem;
   background: var(--tnda-black);
   color: var(--tnda-white);
   font-weight: 900;
 }
 
-/* 第 3 頁：上面是投資即時的畫面，下面 48 個人在投 */
-.guide-demo {
-  padding: 0.5rem 1.4rem 0.6rem;
-  background: var(--tnda-white);
-  color: var(--tnda-black);
-  font-size: 1.8rem;
-  font-weight: 900;
-}
+/* 第 3 頁：走勢和排行，下面 48 個人在投 */
 .guide-crowd {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) 52rem;
   grid-template-rows: minmax(0, 1fr) auto;
-  gap: 1.4rem;
+  gap: 0 2rem;
   min-height: 0;
 }
+.guide .chart-label-name {
+  font-family: var(--font-cjk);
+  font-weight: 900;
+}
+.guide :is(.chart-grid, .chart-baseline) {
+  stroke: rgba(255, 255, 255, 0.35);
+  stroke-width: 0.2rem;
+}
+.guide .chart-baseline {
+  stroke: var(--tnda-white);
+  stroke-width: 0.4rem;
+}
+.guide .chart-leader {
+  stroke: var(--tnda-white);
+  stroke-width: 0.3rem;
+}
+.guide-board {
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+}
+.guide-board li {
+  display: grid;
+  grid-template-columns: 4rem 4rem auto 1fr;
+  align-items: center;
+  gap: 1.4rem;
+  padding: 0 1.2rem;
+  background: var(--tnda-black);
+  font-size: 6rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+.guide-board li.top {
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+}
+.guide-board .swatch {
+  width: 4rem;
+  height: 4rem;
+}
+.guide-total {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .guide-people {
+  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
-  gap: 0.6rem 0;
-  padding: 1.8rem 2rem 0;
+  gap: 0.4rem 0;
+  padding-top: 7.6rem;
 }
 .guide-people > span {
   position: relative;
@@ -346,44 +283,54 @@
   place-items: end center;
 }
 .guide-people img {
-  width: 4.4rem;
-  height: 4.4rem;
+  width: 4.6rem;
+  height: 4.6rem;
   image-rendering: pixelated;
 }
+/* 正在投的人：底色是投給哪一組 */
 .guide-people .hop {
+  background: var(--bet);
   animation: guide-hop 420ms var(--ease-out);
 }
 @keyframes guide-hop {
   40% {
-    transform: translateY(-0.9rem);
+    transform: translateY(-1.2rem);
   }
 }
+/* 兩排的泡泡都跳在小雞上面那一條，不擋到小雞 */
 .guide-people i {
   position: absolute;
-  bottom: 3.9rem;
+  bottom: 5rem;
   left: 50%;
   z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.25rem 0.7rem 0.3rem;
-  background: var(--tnda-white);
+  padding: 0.2rem 0.8rem 0.6rem;
+  background: var(--bet);
   color: var(--tnda-black);
-  font-size: 1.35rem;
-  font-style: normal;
-  font-weight: 900;
-  line-height: 1.3;
+  font-size: 5rem;
+  line-height: 1.1;
   white-space: nowrap;
   translate: -50% 0;
   animation: guide-pop 1400ms var(--ease-out) both;
 }
+.guide-people > :nth-child(n + 25) i {
+  bottom: 10rem;
+}
+.guide-people > :nth-child(24n + 1) i {
+  left: 0;
+  translate: 0 0;
+}
+.guide-people > :nth-child(24n) i {
+  right: 0;
+  left: auto;
+  translate: 0 0;
+}
 @keyframes guide-pop {
   from {
     opacity: 0;
-    transform: translateY(1.2rem) scale(0.7);
+    transform: translateY(2rem) scale(0.7);
   }
-  15%,
-  80% {
+  12%,
+  88% {
     opacity: 1;
     transform: none;
   }
@@ -393,18 +340,24 @@
   }
 }
 
-/* 下面多了一排人，排行的字小一點 */
-.guide-crowd .board-title {
-  display: none;
+/* LED 牆比電視寬，步驟再放大；4:3 的投影機比較窄，縮到放得下 */
+@media (min-aspect-ratio: 19/10) {
+  .guide {
+    --step: 9.8rem;
+  }
 }
-.guide-crowd :is(.board-rank, .board-total) {
-  font-size: 2.2rem;
-}
-.guide-crowd .board-name {
-  font-size: 1.8rem;
-}
-.guide-crowd :is(.board-mult, .board-delta) {
-  font-size: 1.4rem;
+@media (max-aspect-ratio: 16/11) {
+  .guide {
+    --step: 6rem;
+    --term: 6.4rem;
+  }
+  .guide-how {
+    grid-template-columns: minmax(0, 1fr) 29rem;
+  }
+  .guide-eg {
+    padding-left: 1.4rem;
+    font-size: 7.2rem;
+  }
 }
 
 /* 換頁的按鈕：後台「當天現場」和場控台共用 */
