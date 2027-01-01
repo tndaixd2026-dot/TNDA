@@ -150,8 +150,8 @@ async function loginAdmin(page: Page) {
 /** 大螢幕排行中某組顯示的金額文字，例如「10萬」 */
 function boardTotal(page: Page, group: string) {
   return page.evaluate((g) => {
-    for (const row of document.querySelectorAll('.board-row')) {
-      if (row.querySelector('.group-short')?.textContent === g) return row.querySelector('.board-total')?.textContent ?? null;
+    for (const row of document.querySelectorAll('.big-row')) {
+      if (row.querySelector('.group-short')?.textContent === g) return row.querySelector('.big-total')?.textContent ?? null;
     }
     return null;
   }, group);
@@ -334,7 +334,7 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     await admin('lab_admin_phase', { course: 'wed', action: 'open' });
     const screen = await openScreen();
     await screen.goto(base + '/screen/?tv');
-    await screen.getByText('目前排行').waitFor();
+    await screen.getByLabel('目前排行').waitFor();
 
     const phone = await openPhone();
     await loginStudent(phone, '王小明'); // 週三第1組
@@ -349,8 +349,8 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
       await plus.click();
       await screen.waitForFunction(
         (want) => {
-          for (const r of document.querySelectorAll('.board-row')) {
-            if (r.querySelector('.group-short')?.textContent === '第2組') return r.querySelector('.board-total')?.textContent === want;
+          for (const r of document.querySelectorAll('.big-row')) {
+            if (r.querySelector('.group-short')?.textContent === '第2組') return r.querySelector('.big-total')?.textContent === want;
           }
           return false;
         },
@@ -380,13 +380,13 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
 
     // 第3組上台報告：大螢幕與手機都顯示「報告中 ×1.4」，投給第3組的錢加權 ×1.4
     await admin('lab_admin_present', { course: 'wed', grp: '第3組：慢慢郵局' });
-    await screen.locator('.presenting').getByText('第3組').waitFor({ timeout: 2000 });
+    await screen.locator('.big-who').getByText('第3組').waitFor({ timeout: 2000 });
     await phone.locator('.stock-boost-tag').getByText('現在投', { exact: false }).waitFor({ timeout: 4000 });
 
     // 進入暗盤：大螢幕只剩倒數，沒有任何金額；學生端隱藏各組金額但看得到自己的
     await admin('lab_admin_phase', { course: 'wed', action: 'dark' });
-    await screen.getByText('暗盤中 · 金額隱藏').waitFor({ timeout: 2000 });
-    await expect(screen.locator('.board-total').count()).resolves.toBe(0);
+    await screen.getByText('暗盤中 金額隱藏').waitFor({ timeout: 2000 });
+    await expect(screen.locator('.big-total').count()).resolves.toBe(0);
     expect(await screen.evaluate(() => document.body.innerText)).not.toContain('萬');
     await phone.getByText('金額隱藏').first().waitFor({ timeout: 4000 });
     await expect(phone.locator('.quote-total').count()).resolves.toBe(0);
@@ -395,7 +395,7 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     await expect(third.locator('.hold-amount').innerText()).resolves.toContain('5');
     await expect.poll(() => phone.locator('.wallet-value').innerText(), { timeout: 2000 }).toContain('45');
     await phone.getByText('加權後 7 萬').waitFor({ timeout: 4000 });
-    await screen.locator('.presenting').waitFor();
+    await screen.locator('.big-who').waitFor();
 
     // 倒數結束自動封盤：結果先不公開，大螢幕輪播各組作品，學生手機等待頒獎
     await screen.locator('.waiting-title', { hasText: '中場休息' }).waitFor({ timeout: (DARK_SECONDS + 3) * 1000 });
@@ -463,7 +463,7 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     // 管理員按「取消封盤」：倒數已結束，所以回到開盤中；大螢幕回到走勢與排行，學生又能下單
     await adminPage.getByRole('button', { name: '取消封盤', exact: true }).click();
     await adminPage.locator('.modal').getByRole('button', { name: '取消封盤', exact: true }).click();
-    await screen.getByText('目前排行').waitFor({ timeout: 3000 });
+    await screen.getByLabel('目前排行').waitFor({ timeout: 3000 });
     await expect(boardTotal(screen, '第2組')).resolves.toBe('50萬');
     await phone.locator('.btn-plus').first().waitFor({ timeout: 4000 });
     await expect(phone.locator('.btn-plus').first().isEnabled()).resolves.toBe(true);
@@ -1092,7 +1092,7 @@ describe('瀏覽器實測：中場休息投到電視', () => {
     await admin('lab_admin_set_active', { course: 'thu' });
     await tv.locator('.tvb.on').waitFor();
     await admin('lab_admin_phase', { course: 'thu', action: 'open' });
-    await tv.getByText('目前排行').waitFor();
+    await tv.getByLabel('目前排行').waitFor();
     await expect(tv.locator('.tvb').count()).resolves.toBe(0);
     await led.locator('.tvb-bar').waitFor({ state: 'detached' });
     await expect(led.locator('.kv-art').isVisible()).resolves.toBe(true);
@@ -1131,16 +1131,16 @@ describe('瀏覽器實測：場控台', () => {
     await ledWin.locator('.kv-art').waitFor();
     // 主視覺真的有畫出來
     await expect.poll(() => ledWin.locator('.kv-art').evaluate((i) => (i as HTMLImageElement).naturalWidth), { timeout: 5000 }).toBeGreaterThan(0);
-    await tvWin.getByText('目前排行').waitFor();
+    await tvWin.getByLabel('目前排行').waitFor();
     await led.getByText('視窗開著').waitFor();
     await tv.getByText('視窗開著').waitFor();
 
     // 只換 LED 牆，電視不動
     await led.getByText('投資即時', { exact: true }).click();
-    await ledWin.getByText('目前排行').waitFor();
+    await ledWin.getByLabel('目前排行').waitFor();
     await led.getByText('黑畫面', { exact: true }).click();
     await ledWin.locator('.screen-off').waitFor();
-    await expect(tvWin.getByText('目前排行').isVisible()).resolves.toBe(true);
+    await expect(tvWin.getByLabel('目前排行').isVisible()).resolves.toBe(true);
     // 重新整理後還是同一個；再按一次只叫到前面，不重新載入
     await ledWin.reload();
     await ledWin.locator('.screen-off').waitFor();
@@ -1215,7 +1215,7 @@ describe('瀏覽器實測：場控台', () => {
     // 示範動畫真的在動，而且不會自己換頁
     for (const p of walls) {
       await p.getByText('示範，人和金額都是假的').waitFor();
-      const total = () => p.locator('.guide-total').first().innerText();
+      const total = () => p.locator('.big-total').first().innerText();
       await expect.poll(total, { timeout: 6000 }).not.toMatch(/^0/);
     }
     await con.keyboard.press('ArrowRight');
@@ -1245,8 +1245,8 @@ describe('瀏覽器實測：場控台', () => {
     await expect(open.innerText()).resolves.toContain('開盤');
     await open.click();
     await open.click();
-    await walls[1].locator('.phase-open').waitFor();
-    await walls[1].getByText('目前排行').waitFor();
+    await walls[1].locator('.screen-phase-open').waitFor();
+    await walls[1].getByLabel('目前排行').waitFor();
     await walls[0].locator('.kv-art').waitFor();
     for (const p of [...walls]) await expect(p.locator('.guide').count()).resolves.toBe(0);
     await card.waitFor({ state: 'detached' });

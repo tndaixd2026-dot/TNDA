@@ -2,21 +2,19 @@
 // 給最後一排看的：黑底、粗字，一頁只講一件事，細節由主持的人口頭講。
 // 字級照電視算（1.38 公尺寬、最後一排約 9.4 公尺遠）：重點 8rem 以上，其他字都不小於 5rem。
 // 第 3 頁的人、組別、金額都是假的（shared/guide.ts），不碰真的投資資料。
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { wan } from '../../shared/format.ts';
 import { GUIDE_PAGES, POP_MS, SIM_GROUPS, SIM_SPEED, simAt, type SimFrame } from '../../shared/guide.ts';
 import { BUDGET, multiplierForRank, PRESENT_STAGES } from '../../shared/rules.ts';
 import chick from '../assets/chick.png';
-import { Chart } from './Chart.tsx';
+import { BigBoard } from './BigLive.tsx';
 import { seriesColor } from './common.tsx';
-import { useFlip } from './motion.ts';
-import { Wan } from './y2k.tsx';
 
 export function Guide({ page, connected }: { page: number; connected: boolean }) {
   const Page = [HowTo, HowPaid, Crowd][page];
   return (
-    <div class={`screen guide guide-${page + 1}`}>
-      <header class="guide-top">
+    <div class={`screen big guide guide-${page + 1}`}>
+      <header class="big-top">
         <h1>{GUIDE_PAGES[page]}</h1>
         {page === 2 && <span class="guide-demo">示範，人和金額都是假的</span>}
         {!connected && <span class="screen-offline">重新連線中…</span>}
@@ -151,24 +149,9 @@ function Crowd() {
 }
 
 function CrowdRound({ f }: { f: SimFrame }) {
-  const board = useRef<HTMLOListElement>(null);
-  useFlip(board);
-  const ranked = f.pc.groups.map((g, i) => ({ ...g, i })).sort((a, b) => a.rank! - b.rank! || a.i - b.i);
   return (
     <main class="guide-crowd">
-      <Chart groups={SIM_GROUPS} points={f.points} now={f.now} live sim label="示範：各組金額的走勢" />
-      <ol class="guide-board" ref={board}>
-        {ranked.map((g) => (
-          <li key={g.id} data-key={g.id} class={g.rank === 1 ? 'top' : undefined}>
-            <b>{g.rank}</b>
-            <span class="swatch" style={{ background: seriesColor(g.i) }} />
-            <span>{g.id}</span>
-            <span class="guide-total">
-              <Wan value={g.total!} ms={350} step={10_000} />萬
-            </span>
-          </li>
-        ))}
-      </ol>
+      <BigBoard pc={f.pc} points={f.points} now={f.now} sim label="示範：各組金額的走勢" />
       <div class="guide-people" aria-hidden="true">
         {f.last.map((n, person) => {
           const bet = n >= 0 && f.now - f.at(n) < POP_MS * SIM_SPEED ? f.bets[n] : null;

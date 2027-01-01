@@ -29,9 +29,10 @@ import { GroupCarousel } from '../ui/Showcase.tsx';
 import { AwardsView, SlideView } from '../ui/Stage.tsx';
 import { Guide } from '../ui/Guide.tsx';
 import { KeyVisual } from '../ui/KeyVisual.tsx';
+import { BigLive } from '../ui/BigLive.tsx';
 import { LiveView } from '../ui/LiveView.tsx';
 import { SongCard, useNowPlaying } from '../ui/NowPlaying.tsx';
-import { useGuide, useOpenMark, useShow } from '../ui/screens.ts';
+import { BIG_ON, useGuide, useOpenMark, useShow } from '../ui/screens.ts';
 import { TvBreak, useTvPage, type BreakInfo } from '../ui/TvBreak.tsx';
 import { useWakeLock } from '../ui/wake.ts';
 import { Count, Sparkle, Ticker, Wan, WinBar } from '../ui/y2k.tsx';
@@ -211,6 +212,8 @@ function MainScreen({ live, course, now, song, marketOnly }: { live: ReturnType<
       </div>
     );
   }
+
+  if (BIG_ON && (pc.phase === 'open' || pc.phase === 'dark')) return <BigLive pc={pc} points={points} now={now} offset={live.offset} connected={live.connected} />;
 
   // 未開盤的歌放在標題右邊的空位；封盤後沒有跑馬燈，放在最下面
   const waitingSong = pc.phase === 'closed' ? song : null;

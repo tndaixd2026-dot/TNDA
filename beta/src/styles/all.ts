@@ -1,0 +1,12 @@
+// 全部的樣式，順序有關係。正式頁（src/main.tsx）和預覽版（src/demo/main.tsx）都載入這一份，新增樣式只改這裡。
+import '../styles.css';
+import './app.css';
+import './login.css';
+import './peer.css';
+import './placement.css';
+import './mentor.css';
+import './admin-scores.css';
+import './admin-extra.css';
+import './console.css';
+import './big.css';
+import './guide.css';

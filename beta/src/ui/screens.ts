@@ -48,6 +48,9 @@ export function useShow(id: ScreenId, stage: StageMode | null): [Show, (next: Sh
 }
 
 const GUIDE_KEY = 'lab.guide';
+/** 開盤後的大字版（BigLive.tsx）先放測試版，看過再開到正式版 */
+export const BIG_ON = import.meta.env.MODE !== 'final';
+
 /** 投資說明先放測試版，排版看過再開到正式版 */
 export const GUIDE_ON = import.meta.env.MODE !== 'final';
 
