@@ -104,6 +104,8 @@ describe('後台指令', () => {
     expect(quietAt(base)).toBe(wed - 5 * MIN);
     // 主持人 5 分鐘前開場，還沒按開盤也要停
     expect(musicMoment(base, wed - 5 * MIN)).toBe('opening');
+    // 開始投資說明也要停
+    expect(musicMoment(at({ stage: { mode: 'guide' } }), wed - 8 * MIN)).toBe('guide');
     expect(musicMoment(at({ wed: { phase: 'open' } }), wed)).toBe('wed:open');
     expect(musicMoment(at({ wed: { phase: 'dark' } }), wed)).toBe('wed:dark');
     const half = at({ wed: { phase: 'closed' } });

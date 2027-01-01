@@ -1,6 +1,9 @@
 // 場控台和 LED 牆、電視的視窗在同一台電腦的同一個瀏覽器裡：選了什麼存在 localStorage，視窗馬上收到。
 import { useEffect, useState } from 'preact/hooks';
+import { guidePage, guideStale, packGuide } from '../../shared/guide.ts';
+import { musicMoment } from '../../shared/music.ts';
 import { packShow, readShow, SCREENS, type ScreenId, type Show, type StageMode } from '../../shared/screens.ts';
+import type { PublicState } from '../../shared/types.ts';
 import { storageGet, storageSet } from '../api.ts';
 
 const KEY = (id: ScreenId) => `lab.show.${id}`;
@@ -9,11 +12,11 @@ const EVENT = 'lab-show';
 
 const today = () => new Date().toDateString();
 
-/** stage：後台現在在哪一段（盤況、頒獎、總結），還沒連上時是 null */
-export function useShow(id: ScreenId, stage: StageMode | null): [Show, (next: Show) => void] {
-  const [saved, setSaved] = useState(() => storageGet(KEY(id)));
+/** 存在這台電腦的一個值，別的視窗改了也會馬上跟著變 */
+function useStored(key: string): [string | null, (v: string | null) => void] {
+  const [saved, setSaved] = useState(() => storageGet(key));
   useEffect(() => {
-    const on = () => setSaved(storageGet(KEY(id)));
+    const on = () => setSaved(storageGet(key));
     on();
     window.addEventListener('storage', on);
     window.addEventListener(EVENT, on);
@@ -21,12 +24,21 @@ export function useShow(id: ScreenId, stage: StageMode | null): [Show, (next: Sh
       window.removeEventListener('storage', on);
       window.removeEventListener(EVENT, on);
     };
-  }, [id]);
+  }, [key]);
+  return [
+    saved,
+    (v) => {
+      storageSet(key, v);
+      window.dispatchEvent(new Event(EVENT));
+    },
+  ];
+}
+
+/** stage：後台現在在哪一段（盤況、頒獎、總結），還沒連上時是 null */
+export function useShow(id: ScreenId, stage: StageMode | null): [Show, (next: Show) => void] {
+  const [saved, setSaved] = useStored(KEY(id));
   const show = readShow(saved, stage, today());
-  const save = (next: Show) => {
-    storageSet(KEY(id), packShow(next, stage ?? 'market', today()));
-    window.dispatchEvent(new Event(EVENT));
-  };
+  const save = (next: Show) => setSaved(packShow(next, stage ?? 'market', today()));
   // 已經不算的就清掉：頒獎完切回盤況時，不會又跳回之前固定的畫面
   const old = saved !== null && stage !== null && show === 'auto';
   useEffect(() => {
@@ -34,6 +46,26 @@ export function useShow(id: ScreenId, stage: StageMode | null): [Show, (next: Sh
   }, [old]);
   return [show, save];
 }
+
+const GUIDE_KEY = 'lab.guide';
+/** 投資說明先放測試版，排版看過再開到正式版 */
+export const GUIDE_ON = import.meta.env.MODE !== 'final';
+
+/** 投資說明現在放第幾頁（0 起算，null＝沒有在放）、現在算哪一段。
+ *  pick 是場控台選的，只影響這台電腦（shared/guide.ts）；undefined＝不選，照後台 */
+export function useGuide(pub: PublicState | null): { page: number | null; mode: StageMode | null; pick: (page: number | null | undefined) => void } {
+  const [saved, setSaved] = useStored(GUIDE_KEY);
+  const page = pub && guidePage(saved, pub, Date.now());
+  const old = saved !== null && pub !== null && guideStale(saved, pub, Date.now());
+  useEffect(() => {
+    if (old) setSaved(null);
+  }, [old]);
+  const mode = pub && (page !== null ? 'guide' : pub.stage.mode === 'guide' ? 'market' : pub.stage.mode);
+  return { page, mode, pick: (p) => pub && setSaved(p === undefined ? null : packGuide(p, pub, Date.now())) };
+}
+
+/** 流程在哪一段。場控台在這台電腦上放投資說明時，這台電腦的音樂也要停 */
+export const momentHere = (pub: PublicState, now: number) => (guidePage(storageGet(GUIDE_KEY), pub, Date.now()) !== null ? 'guide' : musicMoment(pub, now));
 
 // 視窗開著的時候一直握著一個鎖，關掉就自動放開：不用計時器，視窗被蓋住時也準
 const LOCK = (id: ScreenId) => `lab-screen-${id}`;

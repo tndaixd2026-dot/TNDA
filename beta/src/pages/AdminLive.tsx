@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { clockTime, countdown, wan } from '../../shared/format.ts';
 import { cardLines } from '../../shared/envelope.ts';
+import { canGuide, GUIDE_PAGES } from '../../shared/guide.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import { PRESENT_STAGES, PRESENT_WINDOW_MS } from '../../shared/rules.ts';
 import { COURSE_IDS, COURSE_SHORT, courseLabel, type AdminOverview, type CourseId, type PublicState } from '../../shared/types.ts';
@@ -10,8 +11,11 @@ import { scoreText, type AdminScoreCourse, type AdminScoring } from '../../share
 import { PhaseBadge, pad2, seriesColor } from '../ui/common.tsx';
 import { ArmButton, type ConfirmOptions } from '../ui/confirm.tsx';
 import { useLed } from '../ui/led.ts';
+import { GuidePicker } from '../ui/GuidePicker.tsx';
 import { LedCues } from '../ui/LedCues.tsx';
 import { presentingNow, type PresentingNow } from '../ui/Presenting.tsx';
+import { GUIDE_ON, useGuide } from '../ui/screens.ts';
+import { useStepKeys } from '../ui/step-keys.ts';
 import type { Music } from '../ui/use-music.ts';
 import { EnvelopePanel, envelopesLeft } from './AdminEnvelopes.tsx';
 import { MusicCard } from './AdminMusic.tsx';
@@ -141,29 +145,17 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
     }
   }
 
+  // 開盤前的投資說明。這台電腦的場控台選過的話，照那一頁（src/ui/screens.ts）
+  const guide = useGuide(pub);
+  const market = st.mode === 'market' || st.mode === 'guide';
+  async function showGuide(page: number | null) {
+    const ok = await act('lab_admin_stage', page === null ? { action: 'market' } : { action: 'guide', step: page });
+    if (ok) guide.pick(undefined);
+  }
+
   /** 頒獎、總結才有上一步、下一步 */
   const stepping = st.mode === 'awards' || st.mode === 'summary';
-  // 簡報筆／鍵盤（頒獎、總結時）：→、PageDown、空白鍵＝下一步；←、PageUp＝上一步
-  const confirmOpen = useRef(ctx.confirmOpen);
-  confirmOpen.current = ctx.confirmOpen;
-  useEffect(() => {
-    if (!stepping) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (confirmOpen.current) return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-      // 空白鍵：焦點在按鈕、分頁、展開列上時留給它自己，不然想按「上一步」卻提早揭曉下一個獎
-      if (e.key === ' ' && t?.closest?.('button, a, summary, label, [role="button"]')) return;
-      const fwd = e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ';
-      const back = e.key === 'ArrowLeft' || e.key === 'PageUp';
-      if (!fwd && !back) return;
-      e.preventDefault();
-      if (e.repeat) return;
-      void go(latest.current.step + (fwd ? 1 : -1));
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [st.mode]);
+  useStepKeys(stepping && !ctx.confirmOpen, (by) => void go(latest.current.step + by));
 
   // ---------- 下一步是什麼 ----------
   const unrevealed = courses.filter((c) => pub.courses[c].phase === 'closed' && !ov.courses[c].godRevealed);
@@ -231,7 +223,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
     main = {
       key: `${A}:open`,
       label: `開盤`,
-      hint: `${courseLabel(A)} · 已登入 ${pcA.joined} / ${pcA.students} 人`,
+      hint: `${guide.page === null ? '' : '說明講完再按 · '}${courseLabel(A)} · 已登入 ${pcA.joined} / ${pcA.students} 人`,
       tier: leftover ? 3 : 2,
       confirm: {
         title: `業師還有 ${leftover} 筆彩排分數`,
@@ -299,9 +291,16 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
   return (
     <div class="live">
       <div class="live-main">
-        <NowPanel ctx={ctx} courses={courses} live={live} next={next} />
+        <NowPanel ctx={ctx} courses={courses} live={live} next={next} guide={guide.page} />
         {main && <MainButton a={main} busy={busy || (stepping && held)} ask={ask} />}
-        {st.mode === 'market' && leftover > 0 && poll.data && <StartCard ctx={ctx} poll={poll} sc={poll.data} />}
+        {GUIDE_ON && courses.includes(A) && canGuide(pub) && (
+          <section class="card guide-card" aria-labelledby="guide-title">
+            <h2 id="guide-title" class="live-h">投資說明</h2>
+            <p class="muted">LED 牆和電視一起換頁，簡報筆、鍵盤 ← → 也可以。講完按「開盤」</p>
+            <GuidePicker page={guide.page} busy={busy} paused={ctx.confirmOpen} btn="btn" pick={(p) => void showGuide(p)} />
+          </section>
+        )}
+        {market && leftover > 0 && poll.data && <StartCard ctx={ctx} poll={poll} sc={poll.data} />}
         {stepping && (
           <div class="live-prev">
             <button class="btn btn-lg btn-outline" disabled={busy || st.step === 0} onClick={() => void go(st.step - 1)}>
@@ -311,9 +310,9 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
           </div>
         )}
         <LedCues stage={st} led={led} ask={askLed} btn="btn btn-lg btn-outline" />
-        {st.mode === 'market' && allClosed && <AngelPicker ctx={ctx} poll={poll} courses={courses} />}
-        {(st.mode === 'market' || st.mode === 'awards') && <EnvelopePanel ctx={ctx} courses={courses} />}
-        {st.mode === 'market' && courses.includes(A) && (pcA.phase === 'pending' || pcA.phase === 'open' || pcA.phase === 'dark') && (
+        {market && allClosed && <AngelPicker ctx={ctx} poll={poll} courses={courses} />}
+        {(market || st.mode === 'awards') && <EnvelopePanel ctx={ctx} courses={courses} />}
+        {market && courses.includes(A) && (pcA.phase === 'pending' || pcA.phase === 'open' || pcA.phase === 'dark') && (
           <Participation ctx={ctx} c={A} remind={(pcA.phase === 'open' && !next) || pcA.phase === 'dark'} />
         )}
         <MusicCard ctx={ctx} />
@@ -364,7 +363,7 @@ function MainButton({ a, busy, ask }: { a: MainAction; busy: boolean; ask: Admin
 
 // ---------- 現在狀態（大字） ----------
 
-function NowPanel({ ctx, courses, live, next }: { ctx: AdminCtx; courses: CourseId[]; live: PresentingNow | null; next: string | null }) {
+function NowPanel({ ctx, courses, live, next, guide }: { ctx: AdminCtx; courses: CourseId[]; live: PresentingNow | null; next: string | null; guide: number | null }) {
   const { ov, pub, now } = ctx;
   const st = ov.stage;
   const A = pub.active;
@@ -378,7 +377,17 @@ function NowPanel({ ctx, courses, live, next }: { ctx: AdminCtx; courses: Course
       </section>
     );
   }
-  if (st.mode !== 'market') {
+  if (guide !== null) {
+    return (
+      <section class="now now-stage">
+        <div class="now-kicker">
+          投資說明 · {pad2(guide + 1)} / {pad2(GUIDE_PAGES.length)}
+        </div>
+        <div class="now-big">{GUIDE_PAGES[guide]}</div>
+      </section>
+    );
+  }
+  if (st.mode === 'awards' || st.mode === 'summary') {
     const labels = st.mode === 'awards' ? st.awardLabels : st.slideLabels;
     return (
       <section class="now now-stage">

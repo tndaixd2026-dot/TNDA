@@ -14,6 +14,8 @@ interface ChartProps {
   offset?: number;
   /** 開盤中：線延伸到現在 */
   live: boolean;
+  /** 示範動畫：時鐘比真的快很多，照外面給的 now 走 */
+  sim?: boolean;
   /** 標出暗盤期間 */
   shadeFrom?: number | null;
   shadeTo?: number | null;
@@ -58,13 +60,13 @@ function useSize<T extends HTMLElement>() {
   return { ref, size };
 }
 
-export function Chart({ groups, points, now: coarseNow, offset = 0, live, shadeFrom, shadeTo, label }: ChartProps) {
+export function Chart({ groups, points, now: coarseNow, offset = 0, live, sim = false, shadeFrom, shadeTo, label }: ChartProps) {
   const { ref, size } = useSize<HTMLDivElement>();
   const rem = useRem();
   // 線往右移 1 像素需要的時間：開盤 2 小時、圖寬 1500px 時約 5 秒才需要重畫一次
   const plotW = Math.max(10, size.w - rem * 19);
   const spanMs = points.length ? Math.max(15_000, Math.max(coarseNow, points[points.length - 1].t) - points[0].t) : 15_000;
-  const now = useSmoothNow(offset, live, coarseNow, spanMs / plotW);
+  const now = useSmoothNow(offset, live && !sim, coarseNow, spanMs / plotW);
 
   // 最新一個點的金額用補間：有人下單時，線是「長上去」而不是瞬間跳
   const lastTotals: Record<string, number> = {};
@@ -161,7 +163,8 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, shadeF
     if (live) d += `H${x(endT).toFixed(1)}`;
     const exact = last.totals[g] ?? 0;
     // 補間途中取整到 100 元，停下來時顯示精確金額
-    const labelValue = endValue === exact ? exact : Math.round(endValue / 100) * 100;
+    const round = sim ? 10_000 : 100;
+    const labelValue = endValue === exact ? exact : Math.round(endValue / round) * round;
     return { g, i, d, endX: x(endT), endY: y(endValue), endValue: labelValue };
   });
 

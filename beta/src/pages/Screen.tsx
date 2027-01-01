@@ -2,7 +2,7 @@
 // 一個網址兩種畫面：?led 是 LED 牆（主視覺、中場、頒獎），?tv 是電視（投資即時，中場換成 3D 場景）。
 // 什麼都不加是場控台（ScreenConsole.tsx），選哪個螢幕放什麼。加 ?course=wed 或 ?course=thu 固定顯示某一場。
 import type { ComponentChildren } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import { clockTime, countdown, wan } from '../../shared/format.ts';
 import { longCountdown, taipeiDateTime } from '../../shared/score.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
@@ -21,16 +21,17 @@ import {
 import { useLive, useNow } from '../api.ts';
 import { LedShow } from '../ui/AwardShow.tsx';
 import { Chart } from '../ui/Chart.tsx';
-import { Eyebrow, GroupName, Logo, PhaseBadge, Swatch, THEME, ThemeTag, groupIndexMap, pad2 } from '../ui/common.tsx';
+import { GroupName, Logo, PhaseBadge, Swatch, THEME, ThemeTag, groupIndexMap, pad2 } from '../ui/common.tsx';
 import { Face, useGodFaces } from '../ui/Face.tsx';
-import { useFlip } from '../ui/motion.ts';
 import { PayoutTable } from '../ui/Payout.tsx';
 import { PresentingBar, presentingNow } from '../ui/Presenting.tsx';
 import { GroupCarousel } from '../ui/Showcase.tsx';
 import { AwardsView, SlideView } from '../ui/Stage.tsx';
+import { Guide } from '../ui/Guide.tsx';
 import { KeyVisual } from '../ui/KeyVisual.tsx';
+import { LiveView } from '../ui/LiveView.tsx';
 import { SongCard, useNowPlaying } from '../ui/NowPlaying.tsx';
-import { useOpenMark, useShow } from '../ui/screens.ts';
+import { useGuide, useOpenMark, useShow } from '../ui/screens.ts';
 import { TvBreak, useTvPage, type BreakInfo } from '../ui/TvBreak.tsx';
 import { useWakeLock } from '../ui/wake.ts';
 import { Count, Sparkle, Ticker, Wan, WinBar } from '../ui/y2k.tsx';
@@ -68,13 +69,14 @@ function Display({ id }: { id: ScreenId }) {
   const live = useLive({ history: true, intervalMs: 700 });
   const now = useNow(live.offset, 250);
   const course = forcedCourse() ?? live.pub?.active ?? 'wed';
-  const [show] = useShow(id, live.pub?.stage.mode ?? null);
+  const guide = useGuide(live.pub);
+  const [show] = useShow(id, guide.mode);
   useOpenMark(id);
   useScreenMode();
   useWakeLock(true);
 
   const rest = live.pub ? breakInfo(live.pub, course, now) : null;
-  const content = live.pub ? contentOf(id, show, live.pub.stage.mode, rest !== null) : null;
+  const content = guide.mode && contentOf(id, show, guide.mode, rest !== null);
 
   // 電視的中場是 3D 場景。準備好之前（或這台開不起來時）放原本的中場畫面；iframe 的位置固定，換過去時才不會重新載入
   const html = useTvPage(id === 'tv' ? (live.pub?.event.tvPage ?? null) : null);
@@ -91,6 +93,7 @@ function Display({ id }: { id: ScreenId }) {
   if (content === 'off') body = <main class="screen-off" aria-label="黑畫面" />;
   else if (content === 'end') body = <KeyVisual say={{ title: '謝謝大家' }} song={song} connected={live.connected} />;
   else if (content === 'kv') body = <KeyVisual say={song && live.pub ? sayNow(live.pub, moment) : null} song={song} connected={live.connected} />;
+  else if (content === 'guide') body = <Guide page={guide.page ?? 0} now={now} connected={live.connected} />;
   // 流程上還不是中場（場控自己選的）時，原本的中場畫面沒有東西可以放，用主視覺
   else if (content === 'break' && (id === 'led' || !rest)) body = <KeyVisual rest={info} song={song} connected={live.connected} />;
   else body = <MainScreen key="main" live={live} course={course} now={now} song={song} marketOnly={show === 'market'} />;
@@ -397,84 +400,6 @@ function PendingView({ pub, pc, now, song }: { pub: PublicState; pc: PublicCours
           })}
         </ol>
       </section>
-    </main>
-  );
-}
-
-/** 某時間點各組的金額（取該時間之前最後一個點） */
-function totalsAt(points: HistoryPoint[], t: number): Record<string, number> | null {
-  let found: HistoryPoint | null = null;
-  for (const p of points) {
-    if (p.t <= t) found = p;
-    else break;
-  }
-  return found?.totals ?? null;
-}
-
-function LiveView({
-  pc,
-  points,
-  now,
-  offset,
-}: {
-  pc: PublicCourse;
-  points: HistoryPoint[];
-  now: number;
-  offset: number;
-}) {
-  const idx = groupIndexMap(pc);
-  const boardRef = useRef<HTMLOListElement>(null);
-  useFlip(boardRef);
-  const ids = pc.groups.map((g) => g.id);
-  const before = totalsAt(points, now - 60_000) ?? points[0]?.totals ?? {};
-  const live = presentingNow(pc, now);
-  const ranked = [...pc.groups].sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0) || (idx.get(a.id) ?? 0) - (idx.get(b.id) ?? 0));
-  return (
-    <main class="screen-live">
-      <section class="screen-chart-panel">
-        <WinBar title="MARKET_CHART.EXE" />
-        <PresentingBar pc={pc} now={now} size="screen" />
-        <Chart groups={ids} points={points} now={now} offset={offset} live label="各組獲得金額的即時走勢" />
-      </section>
-      <aside class="screen-board">
-        <WinBar title="RANKING.EXE" tone="orange" />
-        <h2 class="board-title">
-          <Eyebrow>目前排行</Eyebrow>
-        </h2>
-        <div class="board-head" aria-hidden="true">
-          <span>名次</span>
-          <span>組別</span>
-          <span>金額 · 1 分鐘變化</span>
-        </div>
-        <ol class="board" ref={boardRef}>
-          {ranked.map((g) => {
-            const delta = (g.total ?? 0) - (before[g.id] ?? 0);
-            const name = splitGroupLabel(g.id);
-            const long = wan(g.total ?? 0).length > 6;
-            return (
-              <li key={g.id} data-key={g.id} class={`board-row${g.rank === 1 ? ' board-top' : ''}`}>
-                <span class="board-rank">{pad2(g.rank ?? 0)}</span>
-                <span class="board-name">
-                  <Swatch index={idx.get(g.id) ?? 0} />
-                  <span class="group-short">{name.short}</span>
-                  {/* 金額位數多、放不下時不放標籤（上方「現在台上」橫條已經寫了組別與倍率） */}
-                  {live?.group === g.id && !long && <span class="board-live">台上</span>}
-                </span>
-                {/* 時段加權會出現小數（如 71.70464 萬），位數多時字縮小，不壓到組名 */}
-                <span class={`board-total${long ? ' board-total-long' : ''}`}>
-                  <Wan value={g.total ?? 0} ms={350} />
-                  <small>萬</small>
-                </span>
-                <span class="board-mult">×{multiplierForRank(g.rank ?? 99)}</span>
-                <span class="board-nick">{name.nick}</span>
-                <span class={`board-delta${delta > 0 ? ' up' : delta < 0 ? ' down' : ''}`}>
-                  {delta === 0 ? '—' : `${delta > 0 ? '↑' : '↓'} ${wan(Math.abs(delta))} 萬`}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-      </aside>
     </main>
   );
 }

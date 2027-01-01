@@ -1,8 +1,9 @@
 // 後台的背景音樂：每個開著後台的分頁都能控制，只有一個分頁負責出聲（它才會連 Spotify）。
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { musicMoment, type MusicState, type MusicStatus } from '../../shared/music.ts';
+import { type MusicState, type MusicStatus } from '../../shared/music.ts';
 import { rpc, type Live } from '../api.ts';
 import { MusicPlayer } from './music-player.ts';
+import { momentHere } from './screens.ts';
 import { accessToken, authorize, canAuthorize, createSdk, finishLogin, isLinked, spotifyApi, takeCallback, TOKEN_KEY, unlink } from './spotify.ts';
 
 /** 預覽版的沙盒連不到 Spotify */
@@ -87,7 +88,7 @@ export function useMusic({ pw, live, watch, notify }: { pw: string; live: Live; 
   const clientId = state?.clientId ?? null;
   const moment = () => {
     const l = latest.current;
-    return l.pub ? musicMoment(l.pub, Date.now() + l.offset) : '';
+    return l.pub ? momentHere(l.pub, Date.now() + l.offset) : '';
   };
 
   // 按了按鈕之後，才回來的舊狀態不能蓋掉新的
