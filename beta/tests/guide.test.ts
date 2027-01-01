@@ -66,7 +66,7 @@ describe('示範動畫', () => {
     expect(pops.length).toBeGreaterThan(100);
     for (const a of pops) {
       for (const b of pops) {
-        if (a === b || Math.floor(a.person / SIM_ROW) !== Math.floor(b.person / SIM_ROW) || Math.abs(a.person - b.person) > 2) continue;
+        if (a === b || Math.abs((a.person % SIM_ROW) - (b.person % SIM_ROW)) > 2) continue;
         expect(Math.abs(a.at - b.at)).toBeGreaterThanOrEqual(POP_MS * SIM_SPEED);
       }
     }
