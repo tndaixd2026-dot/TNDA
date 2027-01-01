@@ -1022,6 +1022,9 @@ begin
     return jsonb_build_object('mode', 'summary', 'step', i, 'total', n, 'scene', lab.slide_scene(sl));
   elsif cfg.stage_mode = 'end' then
     return jsonb_build_object('mode', 'end', 'step', 0, 'total', 1, 'scene', null);
+  elsif cfg.stage_mode = 'guide' and exists (select 1 from lab.course co where co.course = cfg.active and co.phase = 'pending') then
+    -- 開盤前的投資說明。內容都在網頁裡（src/ui/Guide.tsx），這裡只記第幾頁
+    return jsonb_build_object('mode', 'guide', 'step', least(greatest(cfg.stage_step, 0), 2), 'total', 3, 'scene', null);
   end if;
   return jsonb_build_object('mode', 'market', 'step', 0, 'total', 0, 'scene', null);
 end
@@ -1589,6 +1592,8 @@ begin
       return lab.err('no_groups', '名單裡至少要有兩組才能開盤');
     end if;
     update lab.course set phase = 'open', opened_at = now() where lab.course.course = v_course;
+    -- 投資說明到這裡結束，大螢幕換成投資即時
+    update lab.config set stage_mode = 'market', stage_step = 0 where id = 1 and stage_mode = 'guide';
     perform lab.record_point(v_course, 'open');
 
   elsif v_action = 'dark' then
@@ -2048,7 +2053,7 @@ language sql stable security definer set search_path = '' as $$
   select jsonb_build_object('image', (select sl.image from lab.slide sl where sl.id = $1))
 $$;
 
--- action：market（盤況）／awards（從頭開始頒獎）／summary（從頭開始業師總結）／next／prev／goto（step）
+-- action：guide（開盤前的投資說明，step 是第幾頁）／market（盤況）／awards（從頭開始頒獎）／summary（從頭開始業師總結）／next／prev／goto（step）
 create or replace function public.lab_admin_stage(pw text, action text, step int default null) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -2068,6 +2073,12 @@ begin
       return lab.err('no_slides', '還沒有任何總結投影片');
     end if;
     update lab.config set stage_mode = v_action, stage_step = 0 where id = 1;
+  elsif v_action = 'guide' then
+    -- 只在開盤前：不能蓋掉正在跑的投資畫面和頒獎
+    if cfg.stage_mode not in ('market', 'guide') or not exists (select 1 from lab.course co where co.course = cfg.active and co.phase = 'pending') then
+      return lab.err('bad_stage', '開盤前才能放投資說明');
+    end if;
+    update lab.config set stage_mode = 'guide', stage_step = least(greatest(coalesce(v_step, 0), 0), 2) where id = 1;
   elsif v_action in ('next', 'prev', 'goto') then
     if cfg.stage_mode not in ('awards', 'summary') then return lab.err('bad_stage', '請先開始頒獎或總結'); end if;
     if cfg.stage_mode = 'awards' then n := jsonb_array_length(lab.award_steps());

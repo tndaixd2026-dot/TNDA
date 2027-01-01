@@ -106,8 +106,8 @@ export function Checklist({ ctx, sc, materials }: { ctx: AdminCtx; sc: AdminScor
     'prep-materials': { ok: groups.length > 0 && withFiles === groups.length, detail: materials ? `${withFiles}/${groups.length} 組有資料` : '檢查中…' },
     'prep-slides': { ok: ov.slides.length > 0, detail: `${ov.slides.length} 頁` },
     'prep-reset': {
-      ok: clean && ov.stage.mode === 'market',
-      detail: clean ? (ov.stage.mode === 'market' ? '兩場都是未開盤' : '大螢幕還在頒獎或總結畫面') : '有場次已開盤或已計時',
+      ok: clean && (ov.stage.mode === 'market' || ov.stage.mode === 'guide'),
+      detail: clean ? (ov.stage.mode === 'market' ? '兩場都是未開盤' : ov.stage.mode === 'guide' ? '兩場都是未開盤，大螢幕在放投資說明' : '大螢幕還在頒獎或總結畫面') : '有場次已開盤或已計時',
     },
     'prep-start': {
       ok: !!sc && sc.officialAt !== null && left === 0,

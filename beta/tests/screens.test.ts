@@ -7,8 +7,10 @@ describe('跟著流程', () => {
     expect(contentOf('led', 'auto', 'market', false)).toBe('kv');
     expect(contentOf('tv', 'auto', 'market', false)).toBe('market');
   });
-  it('中場、頒獎、總結、散場兩邊都會換；頒獎比中場優先', () => {
+  it('投資說明、中場、頒獎、總結、散場兩邊都會換；頒獎比中場優先', () => {
     for (const id of SCREENS) {
+      expect(contentOf(id, 'auto', 'guide', false)).toBe('guide');
+      expect(contentOf(id, 'auto', 'guide', true)).toBe('guide');
       expect(contentOf(id, 'auto', 'market', true)).toBe('break');
       expect(contentOf(id, 'auto', 'awards', false)).toBe('awards');
       expect(contentOf(id, 'auto', 'awards', true)).toBe('awards');
@@ -29,7 +31,8 @@ describe('場控選的記在這台電腦上', () => {
     expect(readShow(packShow('off', 'market', 'D1'), null, 'D1')).toBe('off');
     expect(readShow(packShow('market', 'awards', 'D1'), 'market', 'D1')).toBe('market');
   });
-  it('開始頒獎、從頒獎進到總結、散場、換了一天：換回跟著流程', () => {
+  it('開始投資說明、開始頒獎、從頒獎進到總結、散場、換了一天：換回跟著流程', () => {
+    expect(readShow(packShow('kv', 'market', 'D1'), 'guide', 'D1')).toBe('auto');
     expect(readShow(packShow('off', 'market', 'D1'), 'awards', 'D1')).toBe('auto');
     expect(readShow(packShow('kv', 'market', 'D1'), 'summary', 'D1')).toBe('auto');
     expect(readShow(packShow('market', 'awards', 'D1'), 'summary', 'D1')).toBe('auto');

@@ -76,6 +76,7 @@ export interface Song {
 
 const LABEL: Record<string, string> = {
   before: '開場前',
+  guide: '投資說明',
   opening: '開場時間',
   break: '中場休息',
   'break-over': '中場結束',

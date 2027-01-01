@@ -1184,6 +1184,77 @@ describe('瀏覽器實測：場控台', () => {
     await led.getByText('視窗還沒打開').waitFor();
     await con.context().close();
   });
+
+  it('開盤前的投資說明：場控台、後台都能直接點第幾頁，聽最後按的；按開盤就收起來', async () => {
+    await scene('peer');
+    const con = await openLaptop();
+    await con.goto(base + '/screen/');
+    const ctx = con.context();
+    const walls: Page[] = [];
+    for (const q of ['?led', '?tv']) {
+      const p = await ctx.newPage();
+      p.setDefaultTimeout(8000);
+      await p.goto(base + '/screen/' + q);
+      walls.push(p);
+    }
+    const both = (sel: string) => Promise.all(walls.map((p) => p.locator(sel).waitFor()));
+    const card = con.locator('.console-card', { hasText: '怎麼投' });
+    const led = con.locator('.console-card', { hasText: 'LED 牆' }).first();
+    await expect(card.getByRole('button', { name: '下一頁 →' }).isDisabled()).resolves.toBe(true);
+    await led.getByText('黑畫面', { exact: true }).click();
+    await walls[0].locator('.screen-off').waitFor();
+
+    // 場控台：固定在黑畫面也會換過去，兩個螢幕同一頁
+    await card.getByRole('button', { name: '怎麼投' }).click();
+    await both('.guide-1');
+    await led.locator('.console-now strong', { hasText: '投資說明' }).waitFor();
+    await card.getByRole('button', { name: '下一頁 →' }).click();
+    await both('.guide-2');
+    await con.keyboard.press('ArrowRight');
+    await both('.guide-3');
+    // 示範動畫真的在動，而且不會自己換頁
+    for (const p of walls) {
+      await p.getByText('示範，人和金額都是假的').waitFor();
+      const total = () => p.locator('.board-total').first().innerText();
+      await expect.poll(total, { timeout: 6000 }).not.toMatch(/^0/);
+    }
+    await con.keyboard.press('ArrowRight');
+    await both('.guide-3');
+
+    // 後台按的，所有螢幕都跟；場控台也看得到現在第幾頁
+    const pc = await openLaptop();
+    await loginAdmin(pc);
+    await pc.getByRole('button', { name: /當天現場/ }).click();
+    const admCard = pc.locator('.guide-card');
+    await admCard.getByRole('button', { name: '怎麼算' }).click();
+    await both('.guide-2');
+    await expect.poll(() => card.getByRole('button', { name: '怎麼算' }).getAttribute('aria-pressed')).toBe('true');
+    await pc.locator('.now-kicker', { hasText: '投資說明 · 02 / 03' }).waitFor();
+    // 場控台再按：聽場控台的
+    await card.getByRole('button', { name: '怎麼投' }).click();
+    await both('.guide-1');
+    // 收起來：回到平常的畫面
+    await card.getByRole('button', { name: '收起來' }).click();
+    await walls[0].locator('.kv-art').waitFor();
+    await walls[1].locator('.screen-pending').waitFor();
+    await card.getByRole('button', { name: '大家一起投' }).click();
+    await both('.guide-3');
+
+    // 開盤：說明收起來，電視是真的投資即時
+    const open = pc.locator('.main-action');
+    await expect(open.innerText()).resolves.toContain('開盤');
+    await open.click();
+    await open.click();
+    await walls[1].locator('.phase-open').waitFor();
+    await walls[1].getByText('目前排行').waitFor();
+    await walls[0].locator('.kv-art').waitFor();
+    for (const p of [...walls]) await expect(p.locator('.guide').count()).resolves.toBe(0);
+    await card.waitFor({ state: 'detached' });
+    await admCard.waitFor({ state: 'detached' });
+    await scene('peer');
+    await ctx.close();
+    await pc.context().close();
+  });
 });
 
 describe('瀏覽器實測：得獎影片', () => {

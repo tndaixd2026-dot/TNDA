@@ -3,13 +3,15 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect } from 'preact/hooks';
 import { clockTime } from '../../shared/format.ts';
+import { canGuide } from '../../shared/guide.ts';
 import { contentOf, CONTENT_NAME, SCREEN_NAME, SCREENS, SHOW_NAME, SHOWS, type ScreenId } from '../../shared/screens.ts';
 import { courseLabel } from '../../shared/types.ts';
 import { useLive, useNow, type Live } from '../api.ts';
 import { ConnectionDot, Logo, PhaseBadge, useToast } from '../ui/common.tsx';
+import { GuidePicker } from '../ui/GuidePicker.tsx';
 import { useLed } from '../ui/led.ts';
 import { LedCues } from '../ui/LedCues.tsx';
-import { openScreens, useOpenScreens, useShow } from '../ui/screens.ts';
+import { GUIDE_ON, openScreens, useGuide, useOpenScreens, useShow } from '../ui/screens.ts';
 import { breakInfo } from './Screen.tsx';
 import { FilmsCard } from './ScreenFilms.tsx';
 
@@ -29,6 +31,7 @@ export function ScreenConsole({ onPick }: { onPick: (id: ScreenId) => void }) {
   const open = useOpenScreens();
   const toast = useToast();
   const [led, ask] = useLed();
+  const guide = useGuide(live.pub);
   useEffect(() => {
     document.title = '場控台｜這個殼以！';
   }, []);
@@ -75,6 +78,15 @@ export function ScreenConsole({ onPick }: { onPick: (id: ScreenId) => void }) {
             {id === 'led' && live.pub && <LedCues stage={live.pub.stage} led={led} ask={ask} btn="console-go quiet" />}
           </ScreenCard>
         ))}
+        {GUIDE_ON && live.pub && canGuide(live.pub) && (
+          <section class="console-card console-films" aria-labelledby="console-guide">
+            <div class="console-title">
+              <h2 id="console-guide">投資說明</h2>
+              <span class="console-note">LED 牆和電視會一起換頁，鍵盤 ← → 也可以，開盤時自動收起來</span>
+            </div>
+            <GuidePicker page={guide.page} btn="console-go quiet" pick={guide.pick} />
+          </section>
+        )}
         {!DEMO && live.pub && <FilmsCard pub={live.pub} led={led} ask={ask} />}
       </main>
       {!DEMO && (
@@ -92,8 +104,9 @@ export function ScreenConsole({ onPick }: { onPick: (id: ScreenId) => void }) {
 }
 
 function ScreenCard({ id, live, now, open, onOpen, children }: { id: ScreenId; live: Live; now: number; open: boolean | null; onOpen: () => void; children?: ComponentChildren }) {
-  const [show, setShow] = useShow(id, live.pub?.stage.mode ?? null);
-  const content = live.pub && contentOf(id, show, live.pub.stage.mode, breakInfo(live.pub, live.pub.active, now) !== null);
+  const { mode } = useGuide(live.pub);
+  const [show, setShow] = useShow(id, mode);
+  const content = live.pub && mode && contentOf(id, show, mode, breakInfo(live.pub, live.pub.active, now) !== null);
   const title = `screen-${id}`;
   return (
     <section class="console-card" aria-labelledby={title}>
@@ -107,7 +120,7 @@ function ScreenCard({ id, live, now, open, onOpen, children }: { id: ScreenId; l
       </p>
       {children}
       <fieldset class="console-pick">
-        <legend>{show === 'auto' ? AUTO_NOTE[id] : '固定放這個，頒獎或總結開始時會換回跟著流程'}</legend>
+        <legend>{show === 'auto' ? AUTO_NOTE[id] : '固定放這個，投資說明、頒獎或總結開始時會換回跟著流程'}</legend>
         {SHOWS.map((s) => (
           <label key={s} class={show === s ? 'on' : undefined}>
             <input type="radio" name={title} checked={show === s} onChange={() => setShow(s)} />

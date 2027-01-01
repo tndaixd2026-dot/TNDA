@@ -235,9 +235,11 @@ export interface SlideScene {
   recap?: RecapCourse[];
 }
 
-/** 大螢幕舞台：盤況 → 頒獎 → 業師總結 → 散場（管理員一步一步切換） */
+/** 大螢幕舞台：（開盤前的投資說明 →）盤況 → 頒獎 → 業師總結 → 散場（管理員一步一步切換） */
 export type Stage =
   | { mode: 'market'; step: number; total: number; scene: null }
+  /** 開盤前的投資說明：step 是第幾頁（0–2），內容在 src/ui/Guide.tsx */
+  | { mode: 'guide'; step: number; total: number; scene: null }
   | { mode: 'awards'; step: number; total: number; scene: AwardScene }
   | { mode: 'summary'; step: number; total: number; scene: SlideScene }
   | { mode: 'end'; step: number; total: number; scene: null };
