@@ -1,8 +1,10 @@
 -- 正式版（expo）的學生名單：從投資網（invest）複製名單和學生的密碼雜湊，學生用原本的名字＋生日四碼登入。
--- 只讀 invest 和 lab，不會改它們。可以重複執行：只加還沒有的人；換組、改組名、刪人請在正式版後台改（那裡會連已經填的資料一起搬）。
+-- 只讀 invest 和 lab，不會改它們。只在剛建好時執行一次：之後加人、換組、改組名、刪人都在正式版後台改（那裡會連已經填的資料一起搬），
+-- 再跑一次會把刪掉的人和改過的組名帶回來，所以有名單就停下來。
 do $$
 begin
   if not exists (select 1 from invest.roster) then raise exception '投資網沒有名單'; end if;
+  if exists (select 1 from expo.roster) then raise exception '正式版已經有名單了，要加人請在正式版後台匯入'; end if;
 end
 $$;
 

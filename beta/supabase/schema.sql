@@ -85,7 +85,7 @@ create table if not exists lab.account (
   role text not null default 'student' check (role in ('student', 'mentor', 'teacher', 'staff', 'guest', 'admin')),
   salt text,
   pw_hash text,
-  -- 連續輸錯的次數：每 5 次鎖一次，越錯越久（見 lab_login）
+  -- 連續輸錯的次數，不分從哪裡連進來（見 lab_login）
   fails int not null default 0,
   locked_until timestamptz
 );
@@ -94,6 +94,8 @@ alter table lab.account add column if not exists login_at timestamptz;
 -- 名牌背面印的密碼（隨機 4 碼數字）：後台要能查、能印，所以業師、老師、助理、來賓存一份原文。
 -- 學生的密碼是生日、後台帳號的密碼能進後台：只存雜湊，這裡永遠是空的
 alter table lab.account add column if not exists pin text;
+-- 每個來源 IP 各自輸錯的次數和鎖到什麼時候：{"1.2.3.4": {"n": 5, "until": "2027-…"}}。別人亂猜只會鎖住他自己那邊，本人從別的網路還能登入
+alter table lab.account add column if not exists tries jsonb not null default '{}'::jsonb;
 -- admin＝助教後台的帳號：在同一個登入頁登入，進後台；不能投資、評分，也不印名牌。只能用 lab.set_admin_account 建立（見下面）。
 -- 舊資料庫的身分比較少
 alter table lab.account drop constraint if exists account_role_check;
@@ -405,11 +407,21 @@ declare
   v_salt text := replace(gen_random_uuid()::text, '-', '');
 begin
   update lab.account
-     set salt = v_salt, pw_hash = lab.pw_hash(v_salt, pw), fails = 0, locked_until = null, login_at = null,
+     set salt = v_salt, pw_hash = lab.pw_hash(v_salt, pw), fails = 0, locked_until = null, tries = '{}'::jsonb, login_at = null,
          pin = case when role not in ('student', 'admin') then lab.norm_name(pw) end
    where name_key = k;
   delete from lab.session s where s.name_key = k;
 end
+$$;
+
+-- 登入鎖到什麼時候（沒鎖是空的）。p_ip 是空的＝任何一個來源被鎖都算，給後台看誰需要解鎖
+create or replace function lab.login_locked_until(a lab.account, p_ip text default null) returns timestamptz
+language sql stable set search_path = '' as $$
+  select max(u.t) from (
+    select a.locked_until as t
+    union all
+    select (e.value ->> 'until')::timestamptz from jsonb_each(a.tries) e where p_ip is null or e.key = p_ip) u
+  where u.t > now()
 $$;
 
 create or replace function lab.role_label(r text) returns text
@@ -429,7 +441,7 @@ begin
     insert into lab.account (name_key, name, role)
     select distinct on (r.name_key) r.name_key, r.name, 'student' from lab.roster r
     on conflict (name_key) do update
-      set role = 'student', name = excluded.name, salt = null, pw_hash = null, pin = null, fails = 0, locked_until = null, login_at = null
+      set role = 'student', name = excluded.name, salt = null, pw_hash = null, pin = null, fails = 0, locked_until = null, tries = '{}'::jsonb, login_at = null
       where lab.account.role <> 'student'
     returning name_key)
   select array_agg(up.name_key) into v_keys from up;
@@ -1148,7 +1160,7 @@ language sql stable set search_path = '' as $$
                  'imageVer', case when sl.image is not null then sl.image_ver end) order by sl.pos, sl.id), '[]'::jsonb)
                from lab.slide sl),
     'accounts', (select coalesce(jsonb_agg(jsonb_build_object('name', a.name, 'role', a.role,
-                   'hasPassword', a.pw_hash is not null, 'locked', a.locked_until is not null and a.locked_until > now(),
+                   'hasPassword', a.pw_hash is not null, 'locked', lab.login_locked_until(a) is not null,
                    'pin', a.pin, 'fails', a.fails, 'loggedIn', a.login_at is not null)
                    order by array_position(array['admin', 'student', 'mentor', 'teacher', 'staff', 'guest'], a.role), a.name collate "C"), '[]'::jsonb)
                  from lab.account a
@@ -1205,6 +1217,10 @@ declare
   v_key text := lab.name_key(name);
   v_pw text := password;
   acc lab.account;
+  v_ip text := lab.client_ip();
+  v_n int;
+  v_until timestamptz;
+  v_wait text;
   v_token text;
   v_active text;
 begin
@@ -1216,35 +1232,45 @@ begin
   perform lab.expire_due(v_active);
   select * into acc from lab.account a where a.name_key = v_key for update;
   if not found or (acc.role = 'student' and not exists (select 1 from lab.roster r where r.name_key = v_key)) then
-    return lab.err('not_in_roster', format('查無「%s」，請照名牌上的名字輸入', left(lab.norm_name(v_input), 40)));
+    return lab.err('not_in_roster', format('查無「%s」，學生請打本名，其他人照名牌上的名字', left(lab.norm_name(v_input), 40)));
   end if;
   if acc.pw_hash is null then
     return lab.err('no_password', '尚未設定密碼，請洽助教');
   end if;
-  if acc.locked_until is not null and acc.locked_until > now() then
+  v_until := lab.login_locked_until(acc, v_ip);
+  if v_until is not null then
+    v_wait := ceil(extract(epoch from v_until - now()) / 60);
+    v_wait := case when v_wait::int >= 120 then ceil(v_wait::int / 60.0) || ' 小時' else v_wait || ' 分鐘' end;
     -- 後台帳號：登入頁會多一個連結到備用密碼（Login.tsx）
     return case when acc.role = 'admin'
-      then lab.err('admin_locked', format('錯太多次，%s 分鐘後再試，急的話用備用密碼', ceil(extract(epoch from acc.locked_until - now()) / 60)))
-      else lab.err('locked', format('錯太多次，%s 分鐘後再試，急的話請助教解鎖', ceil(extract(epoch from acc.locked_until - now()) / 60))) end;
+      then lab.err('admin_locked', format('錯太多次，%s後再試，急的話用備用密碼', v_wait))
+      else lab.err('locked', format('錯太多次，%s後再試，急的話請助教解鎖', v_wait)) end;
   end if;
   if lab.pw_hash(acc.salt, coalesce(v_pw, '')) <> acc.pw_hash then
-    -- 密碼只有 4 碼：一直猜錯就越鎖越久（第 5 次 1 分鐘、第 10 次 5 分鐘、之後每 5 次 30 分鐘），登入成功才歸零。
-    -- 後台帳號嚴很多（第 3 次 5 分鐘、第 6 次 30 分鐘、之後每 3 次 12 小時）：一天最多猜 6 次左右。
-    -- 被別人亂猜到鎖住時，已經登入的不受影響，也還能用備用密碼進後台解鎖
-    update lab.account a
-       set fails = a.fails + 1,
-           locked_until = now() + case
-             when a.role = 'admin' then
-               case when (a.fails + 1) % 3 = 0 then
-                 case when a.fails + 1 >= 9 then interval '12 hours' when a.fails + 1 >= 6 then interval '30 minutes' else interval '5 minutes' end end
-             when (a.fails + 1) % 5 = 0 then
-               case when a.fails + 1 >= 15 then interval '30 minutes' when a.fails + 1 >= 10 then interval '5 minutes' else interval '1 minute' end end
-     where a.name_key = v_key;
+    if acc.role = 'admin' then
+      -- 後台帳號嚴很多，不分來源（第 3 次 5 分鐘、第 6 次 30 分鐘、之後每 3 次 12 小時）：一天最多猜 6 次左右。
+      -- 被別人亂猜到鎖住時，已經登入的不受影響，也還能用備用密碼進後台解鎖
+      update lab.account a
+         set fails = a.fails + 1,
+             locked_until = case when (a.fails + 1) % 3 = 0 then
+               now() + case when a.fails + 1 >= 9 then interval '12 hours' when a.fails + 1 >= 6 then interval '30 minutes' else interval '5 minutes' end end
+       where a.name_key = v_key;
+    else
+      -- 密碼只有 4 碼：同一個來源一直猜錯就越鎖越久（第 5 次 1 分鐘、第 10 次 30 分鐘、之後每 5 次 12 小時），登入成功才歸零。
+      -- 只鎖那個來源：名字是公開的，別人故意猜錯時，本人從別的網路還能登入。換很多個來源猜的，總共每 50 次整個帳號鎖 12 小時
+      v_n := coalesce((acc.tries -> v_ip ->> 'n')::int, 0) + 1;
+      update lab.account a
+         set fails = a.fails + 1,
+             locked_until = case when (a.fails + 1) % 50 = 0 then now() + interval '12 hours' end,
+             tries = a.tries || jsonb_build_object(v_ip, jsonb_build_object('n', v_n, 'until', case when v_n % 5 = 0 then
+               now() + case when v_n >= 15 then interval '12 hours' when v_n >= 10 then interval '30 minutes' else interval '1 minute' end end))
+       where a.name_key = v_key;
+    end if;
     return lab.err('bad_password',
       case when acc.role = 'student' then '密碼不對，請輸入生日四碼，例如 0926'
            else '密碼不對，請再輸入一次 4 碼數字' end);
   end if;
-  update lab.account set fails = 0, locked_until = null, login_at = now() where name_key = v_key;
+  update lab.account a set fails = 0, locked_until = null, tries = a.tries - v_ip, login_at = now() where a.name_key = v_key;
   delete from lab.session s where s.name_key = v_key and s.created_at <= now() - interval '60 days';
   v_token := replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '');
   insert into lab.session (token_hash, name_key) values (lab.token_hash(v_token), v_key);
@@ -2014,7 +2040,7 @@ begin
     select * into acc from lab.account a where a.name_key = v_key;
     if e ->> 'unlock' = 'true' then
       if not found then v_errors := v_errors || format('第 %s 筆：沒有「%s」這個帳號', i, v_name); continue; end if;
-      if v_apply then update lab.account a set fails = 0, locked_until = null where a.name_key = v_key; end if;
+      if v_apply then update lab.account a set fails = 0, locked_until = null, tries = '{}'::jsonb where a.name_key = v_key; end if;
       v_updated := v_updated + 1;
       continue;
     end if;
@@ -2120,7 +2146,7 @@ select v.pos, v.kind, v.title, v.subtitle, v.body
 from (values (1, 'title', '業師總結', '一場體驗如何發生 × VSAI 互動機台原型實戰', ''),
              (2, 'recap', '數字回顧', '', ''),
              (3, 'text', '謝謝大家', 'TNDA · Next D', '')) as v(pos, kind, title, subtitle, body)
-where not exists (select 1 from lab.slide);
+where not exists (select 1 from lab.slide) and not (select q.is_called from lab.slide_id_seq q); -- 助教全部刪掉過就不要再放回來
 
 -- ---------- 權限：網頁（anon）只能呼叫上面的 RPC ----------
 

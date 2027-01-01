@@ -181,6 +181,12 @@ function csvCell(value: string): string {
   return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
+/** 現在在這一堂、新名單沒寫到的人（改名寫成「舊名→新名」的算有寫到）。匯入會換掉整堂課，所以要先讓助教看到少了誰 */
+export function rosterGone(now: readonly RosterEntry[], next: readonly RosterEntry[], course: CourseId): string[] {
+  const kept = new Set(next.filter((e) => e.course === course).flatMap((e) => e.name.split(/→|->/).map(nameKey)));
+  return now.filter((e) => e.course === course && !kept.has(nameKey(e.name))).map((e) => e.name);
+}
+
 export function rosterToCsv(entries: readonly RosterEntry[]): string {
   const rows = ['姓名,課堂,組別'];
   for (const e of entries) {

@@ -366,6 +366,10 @@
   margin: 4px 0 0;
   padding-left: 20px;
 }
+.roster-warn p {
+  margin: 4px 0 0;
+}
+.roster-warn p,
 .roster-warn li {
   overflow-wrap: anywhere;
 }

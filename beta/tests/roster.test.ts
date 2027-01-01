@@ -8,6 +8,7 @@ import {
   parseRosterCsv,
   rosterToCsv,
   sortGroups,
+  rosterGone,
   splitGroupLabel,
 } from '../shared/roster.ts';
 
@@ -63,6 +64,15 @@ describe('parseRosterCsv', () => {
       { name: '李小華', course: 'thu' as const, group: '第7組' },
     ];
     expect(parseRosterCsv(rosterToCsv(entries)).entries).toEqual(entries);
+  });
+});
+
+describe('匯入前先看少了誰', () => {
+  const now = [{ name: '王小明', course: 'wed', group: '第1組' }, { name: 'Amy Lin', course: 'wed', group: '第1組' }, { name: '李小華', course: 'wed', group: '第2組' }, { name: '李小華', course: 'thu', group: '第1組' }] as const;
+  it('只貼要換組的人：列出沒寫到的人；大小寫、全形、改名的寫法都認得；另一堂課不受影響', () => {
+    expect(rosterGone(now, parseRosterCsv('李小華,週三,第1組').entries, 'wed')).toEqual(['王小明', 'Amy Lin']);
+    expect(rosterGone(now, parseRosterCsv('王小名->王小明,週三,第1組\nＡＭＹ lin,週三,第2組\n李小華→李曉華,週三,第2組').entries, 'wed')).toEqual([]);
+    expect(rosterGone(now, parseRosterCsv('王小明,週三,第1組').entries, 'thu')).toEqual(['李小華']);
   });
 });
 

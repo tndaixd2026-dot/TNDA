@@ -197,6 +197,7 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
   const students = ov.accounts.filter((a) => a.role === 'student');
   const noPw = students.filter((a) => !a.hasPassword);
   const admins = ov.accounts.filter((a) => a.role === 'admin');
+  const locked = ov.accounts.filter((a) => a.locked);
 
   async function save(entries: PasswordEntry[], done: string) {
     setBusy(true);
@@ -271,6 +272,13 @@ export function AccountsCard({ ov, pw, onChanged, notify }: { ov: AdminOverview;
       <p class="muted">
         業師、老師、助理、來賓在<a class="adm-inline-link" href="#prep-badges">名牌帳號</a>
       </p>
+      {locked.length > 1 && (
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary" disabled={busy} onClick={() => void save(locked.map((a) => ({ name: a.name, role: a.role, unlock: true })), `${locked.length} 個帳號都解鎖了`)}>
+            全部解鎖（{locked.length} 個）
+          </button>
+        </div>
+      )}
       {admins.length > 0 && (
         <>
           <p class="muted">後台帳號：在登入頁登入就進後台，錯 3 次會鎖住，在這裡解鎖</p>

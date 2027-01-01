@@ -1,6 +1,6 @@
 // 管理員 ① 事前準備：最上面是準備檢查清單，下面照準備的先後排列。
 import { useEffect, useState } from 'preact/hooks';
-import { parseRosterCsv, rosterToCsv, splitGroupLabel } from '../../shared/roster.ts';
+import { parseRosterCsv, rosterGone, rosterToCsv, splitGroupLabel } from '../../shared/roster.ts';
 import { taipeiDateTime, taipeiTime, type AdminMaterials, type AdminScoring } from '../../shared/score.ts';
 import { BADGE_ROLES } from '../../shared/badges.ts';
 import { COURSE_IDS, COURSE_SHORT, ROLE_LABEL, courseLabel, type AdminOverview, type CourseId, type Role, type RosterPreview } from '../../shared/types.ts';
@@ -371,6 +371,8 @@ export function RosterCard({
   const [preview, setPreview] = useState<RosterPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const { ask, node: confirmNode } = useConfirm();
+  /** 預覽的這幾堂課，新名單少了誰 */
+  const gone = (preview?.courses ?? []).map((c) => ({ c, names: rosterGone(ov.roster, parseRosterCsv(csv).entries, c) })).filter((x) => x.names.length > 0);
 
   async function loadFile(e: Event) {
     const input = e.target as HTMLInputElement;
@@ -406,9 +408,10 @@ export function RosterCard({
     if (!preview?.ok) return;
     const label = preview.courses.map(courseLabel).join('、');
     const notes = (preview.warnings?.length ?? 0) + preview.dropped.length;
+    const fewer = gone.map((x) => `${courseLabel(x.c)}少了 ${x.names.length} 人`).join('，');
     const ok = await ask({
       title: `用這份 CSV 取代${label}的名單？`,
-      body: notes ? `原本的名單會換成這一份。預覽裡有 ${notes} 件事要注意，先看過再按` : '原本的名單會換成這一份',
+      body: `整堂課的名單會換成這一份${fewer && `，${fewer}，他們會從這堂課拿掉`}${notes ? `。預覽裡有 ${notes} 件事要注意，先看過再按` : ''}`,
       ok: '取代名單',
       tone: 'danger',
     });
@@ -465,7 +468,7 @@ export function RosterCard({
 
       <h3 class="sub-title">匯入名單</h3>
       <p class="muted" id="roster-help">
-        每行「姓名, 課堂, 組別」，課堂填週三或週四。改錯字時姓名寫「舊名→新名」，互評和投資會跟著搬
+        要貼整堂課的名單，沒寫到的人會被拿掉：先下載目前名單 CSV，改好再貼回來。每行「姓名, 課堂, 組別」，課堂填週三或週四。改錯字時姓名寫「舊名→新名」，互評和投資會跟著搬
       </p>
       <label class="btn file-btn">
         選擇 CSV 檔
@@ -510,9 +513,18 @@ export function RosterCard({
               </ul>
             </div>
           )}
+          {preview.ok &&
+            gone.map((x) => (
+              <div key={x.c} class="roster-warn">
+                <strong>
+                  {courseLabel(x.c)}的新名單少了 {x.names.length} 人
+                </strong>
+                <p>{x.names.join('、')}</p>
+              </div>
+            ))}
           {preview.summary.map((s) => (
             <div key={s.course}>
-              <strong>{courseLabel(s.course)}</strong>：{s.students} 人 ·{' '}
+              <strong>{courseLabel(s.course)}</strong>：現在 {ov.courses[s.course].students.length} 人，匯入後 {s.students} 人 ·{' '}
               {s.groups.map((g) => `${splitGroupLabel(g.group).short} ${g.count} 人`).join('、')}
             </div>
           ))}

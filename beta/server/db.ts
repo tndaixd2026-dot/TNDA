@@ -141,8 +141,8 @@ export async function openDb(opts: DbOptions) {
   async function rpc(fn: string, body: unknown, ctx: RpcContext = {}): Promise<unknown> {
     const { sql, values } = buildCall(signatures, fn, body);
     try {
-      // 後台函式要知道是誰呼叫的（密碼鎖）；其他的省下這幾趟
-      if (ctx.ip && signatures.get(fn)!.args.includes('pw')) {
+      // 登入和後台函式要知道是誰呼叫的（密碼鎖）；其他的省下這幾趟
+      if (ctx.ip && signatures.get(fn)!.args.some((a) => a === 'pw' || a === 'password')) {
         return await pg.transaction(async (tx) => {
           await tx.query(`select set_config('request.headers', $1, true)`, [headersFor(ctx)]);
           return (await tx.query<{ r: unknown }>(sql, values)).rows[0]?.r ?? null;
