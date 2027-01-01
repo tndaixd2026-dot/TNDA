@@ -18,14 +18,16 @@ export function BigBoard({ pc, points, now, offset = 0, sim = false, label }: { 
   useFlip(board);
   const idx = groupIndexMap(pc);
   const ids = pc.groups.map((g) => g.id);
+  // 剛開盤大家都是 0：先不排名次
+  const started = pc.groups.some((g) => (g.total ?? 0) > 0);
   const ranked = [...pc.groups].sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0) || (idx.get(a.id) ?? 0) - (idx.get(b.id) ?? 0));
   return (
     <div class="big-board">
       <Chart groups={ids} points={points} now={now} offset={offset} live big sim={sim} label={label} />
       <ol ref={board} aria-label="目前排行">
         {ranked.map((g) => (
-          <li key={g.id} data-key={g.id} class={`big-row${g.rank === 1 ? ' top' : ''}`}>
-            <b>{g.rank}</b>
+          <li key={g.id} data-key={g.id} class={`big-row${started && g.rank === 1 ? ' top' : ''}`}>
+            <b>{started && g.rank}</b>
             <Swatch index={idx.get(g.id) ?? 0} />
             <span class="group-short">{splitGroupLabel(g.id).short}</span>
             <span class="big-total">

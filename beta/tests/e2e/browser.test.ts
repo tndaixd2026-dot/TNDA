@@ -336,6 +336,10 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     await screen.goto(base + '/screen/?tv');
     await screen.getByLabel('目前排行').waitFor();
 
+    // 還沒有人投：不排名次，不會五組都標成第一
+    await expect(screen.locator('.big-row').count()).resolves.toBe(5);
+    await expect(screen.locator('.big-row.top').count()).resolves.toBe(0);
+
     const phone = await openPhone();
     await loginStudent(phone, '王小明'); // 週三第1組
     const row = phone.locator('.stock', { hasText: '第2組' });
@@ -362,6 +366,7 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     console.log(`瀏覽器實測：手機按下「＋」到大螢幕顯示新金額（毫秒）：${latencies.join(', ')}`);
     expect(Math.max(...latencies)).toBeLessThan(2000);
     await expect(boardTotal(screen, '第2組')).resolves.toBe('30萬');
+    await expect(screen.locator('.big-row.top').allInnerTexts()).resolves.toEqual([expect.stringContaining('第2組')]);
     await expect(row.locator('.hold-amount').innerText()).resolves.toContain('30');
     // 餘額數字會滑動到新值，等它停下來
     await expect.poll(() => phone.locator('.wallet-value').innerText(), { timeout: 2000 }).toContain('70');
