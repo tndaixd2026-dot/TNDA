@@ -271,6 +271,12 @@
 .plc-text {
   min-height: 0;
 }
+.plc-line {
+  min-height: 52px;
+  padding: 8px 14px;
+  font-size: 19px;
+  font-weight: 700;
+}
 .plc-foot {
   flex: none;
   display: flex;
@@ -465,6 +471,14 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.apl-work {
+  font-weight: 700;
+}
+.apl-work.none,
+.apl-noname {
+  color: var(--orange-700);
+  font-weight: 700;
+}
 .apl-content .plc-lines {
   gap: 4px;
   white-space: normal;
@@ -497,6 +511,9 @@
   }
   .apl-content {
     grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .apl-content > div:first-child {
+    grid-column: 1 / -1;
   }
   .apl-log {
     grid-column: 2;

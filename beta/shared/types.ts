@@ -113,7 +113,9 @@ export interface PublicResults {
 }
 
 export interface GroupShowcase {
-  /** 作品題目／slogan（管理員頁填寫） */
+  /** 作品名稱（組員和道具擺位一起填）；還沒填是空字串 */
+  work: string;
+  /** 一句話介紹／slogan（管理員頁填寫） */
   slogan: string;
   /** 封面照片的版本；沒有封面為 null。照片本身用 lab_group_cover 另外抓 */
   coverVer: number | null;

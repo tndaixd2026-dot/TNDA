@@ -1,8 +1,8 @@
-// 道具擺位：一組一份，同組的人都能填、都能改。
+// 作品名稱和道具擺位：一組一份，同組的人都能填、都能改。
 // 有人填過時先給看是誰、什麼時候、填了什麼，再問要不要修改；真的要改才打開擺位圖。
 import type { ComponentChildren, RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { onlyOwnOnPlan, ownOnPlan, PLACEMENT_MAX, placeLines, placementForm, samePlacement, type PlacementCourse, type PlacementForm, type PlacementSaved } from '../../shared/placement.ts';
+import { lacksWork, onlyOwnOnPlan, openingForm, ownOnPlan, PLACEMENT_MAX, placeLines, placementForm, samePlacement, WORK_MAX, type PlacementCourse, type PlacementForm, type PlacementSaved } from '../../shared/placement.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import { taipeiDateTime } from '../../shared/score.ts';
 import { courseLabel, type CourseId } from '../../shared/types.ts';
@@ -61,8 +61,8 @@ export function Placement({ me, place, course, onCourse, onEdit, land, moved }: 
               <button key={c.course} type="button" class={`peer-course${c.course === cur.course ? ' on' : ''}`} aria-pressed={c.course === cur.course} onClick={() => onCourse(c.course)}>
                 <strong>{courseLabel(c.course)}</strong>
                 <span class="peer-course-state">
-                  {c.saved && <PeerIcon name="check" size={16} width={3.5} />}
-                  {c.saved ? `${c.saved.mine ? '你' : c.saved.by}填好了` : '還沒有人填'}
+                  {c.saved && !lacksWork(c) && <PeerIcon name="check" size={16} width={3.5} />}
+                  {!c.saved ? '還沒有人填' : lacksWork(c) ? '還沒寫作品名稱' : `${c.saved.mine ? '你' : c.saved.by}填好了`}
                 </span>
               </button>
             ))}
@@ -72,7 +72,7 @@ export function Placement({ me, place, course, onCourse, onEdit, land, moved }: 
           {courseLabel(cur.course)}
           {short} {nick}
         </p>
-        <p class="peer-when">你們上台時，電視、鏡頭和自己帶的道具要放在哪裡</p>
+        <p class="peer-when">你們的作品名稱，還有上台時電視、鏡頭和自己帶的道具要放在哪裡</p>
       </Head>
       <div class="peer-body">
         {moved && <Moved text={moved} />}
@@ -86,7 +86,7 @@ function Head({ children }: { children?: ComponentChildren }) {
   return (
     <div class="peer-head">
       <div class="peer-head-in">
-        <h1>道具擺位</h1>
+        <h1>作品名稱和道具</h1>
         {children}
       </div>
     </div>
@@ -177,16 +177,20 @@ function Body({ me, cur, open, onEdit, land }: { me: string; cur: PlacementCours
 
   const who = saved.mine ? '你' : saved.by;
   const calm = saved.mine || kept === saved.at;
+  // 填的時候還沒決定：打開就請他們補，不用問要不要改
+  const noName = lacksWork(cur);
   return (
     <>
       <section class="peer-notice peer-done">
         <span class="peer-notice-icon">
-          <PeerIcon name="check" size={36} width={3} />
+          <PeerIcon name={noName ? 'pencil' : 'check'} size={36} width={noName ? 2 : 3} />
         </span>
         <h2 ref={title} tabIndex={-1}>
-          {who}已經填好了
+          {noName ? '還沒寫作品名稱' : `${who}已經填好了`}
         </h2>
-        <p>{taipeiDateTime(saved.at)} 儲存</p>
+        <p>
+          {noName ? `${who} ${taipeiDateTime(saved.at)} 填好了道具` : `${taipeiDateTime(saved.at)} 儲存`}
+        </p>
         {!open ? (
           <p>已經截止，要改請找助教{draft && '。你改到一半的內容沒有存進去'}</p>
         ) : draft ? (
@@ -201,6 +205,13 @@ function Body({ me, cur, open, onEdit, land }: { me: string; cur: PlacementCours
               </button>
             </div>
           </>
+        ) : noName ? (
+          <div class="plc-choices">
+            <button type="button" class="btn btn-solid btn-lg" onClick={onEdit}>
+              <PeerIcon name="pencil" size={20} />
+              寫作品名稱
+            </button>
+          </div>
         ) : calm ? (
           <div class="plc-choices">
             {!saved.mine && <p>好，就用這一份</p>}
@@ -241,6 +252,10 @@ function Body({ me, cur, open, onEdit, land }: { me: string; cur: PlacementCours
 export function PlacementAnswers({ form }: { form: PlacementForm }) {
   return (
     <dl class="plc-ans">
+      <div>
+        <dt>作品名稱</dt>
+        <dd class="peer-ans-text">{form.work ? <strong>{form.work}</strong> : '還沒寫'}</dd>
+      </div>
       <div>
         <dt>放在哪裡</dt>
         <dd>
@@ -288,13 +303,13 @@ export function PlaceList({ form }: { form: PlacementForm }) {
 
 type Step = 'plan' | 'text' | 'clash';
 
-/** 填寫中：整個畫面都給它，不顯示分頁列。① 在圖上擺 ② 自己帶的道具、補充，儲存 */
+/** 填寫中：整個畫面都給它，不顯示分頁列。① 在圖上擺 ② 作品名稱、自己帶的道具、補充，儲存 */
 export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: PlacementCourse; place: PlacementApi; /** say：關掉以後要說的話 */ onDone: (say: string | null) => void }) {
   // 打開時看到的那一份。之後組員存了新的，儲存時資料庫會擋下來，讓人選要留哪一份
   const [opened] = useState(cur);
   const [draft] = useState(() => readDraft(me, cur));
   const [base, setBase] = useState(draft?.base ?? baseOf(cur));
-  const [form, setForm] = useState<PlacementForm>(draft?.form ?? placementForm(cur.saved));
+  const [form, setForm] = useState<PlacementForm>(draft?.form ?? openingForm(cur));
   // 圖打不開，或看不出是第幾組：改用文字寫
   const [noPlan, setNoPlan] = useState(cur.stage === null);
   // 之前是用文字寫的：先看那段文字，自己要換成圖才換，不然圖一打開就會把它蓋掉
@@ -304,10 +319,13 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
   const plan = useRef(form.code ?? draft?.plan ?? cur.saved?.code ?? '');
   const [round, setRound] = useState(0);
   const planOn = !noPlan && !byText;
-  const [step, setStep] = useState<Step>(planOn ? 'plan' : 'text');
+  // 只差作品名稱的，打開就是寫名稱的那一步
+  const [step, setStep] = useState<Step>(planOn && !lacksWork(cur) ? 'plan' : 'text');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [missing, setMissing] = useState<'place' | 'own' | null>(null);
+  const [missing, setMissing] = useState<'work' | 'place' | 'own' | null>(null);
+  // 按過「還沒決定，先存其他的」：不再問作品名稱
+  const noWork = useRef(false);
   // 圖打開時會先回報一次現在的擺位，那不算改過
   const fresh = useRef(true);
   const title = useRef<HTMLHeadingElement>(null);
@@ -324,16 +342,18 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
   }, [step]);
 
   function keep(next: PlacementForm, on: number, text = wrote) {
-    writeDraft(me, opened, samePlacement(next, placementForm(opened.saved)) ? null : { form: next, base: on, wrote: text || undefined, plan: plan.current || undefined });
+    writeDraft(me, opened, samePlacement(next, openingForm(opened)) ? null : { form: next, base: on, wrote: text || undefined, plan: plan.current || undefined });
   }
   function change(part: Partial<PlacementForm>, how: { draft?: boolean; wrote?: string } = {}) {
     const next = { ...latest.current, ...part };
     latest.current = next;
     if (next.code !== null) plan.current = next.code;
     setForm(next);
+    // 圖在後面載入完會自己回報一次，不是人改的：剛說的「還沒寫」「沒有存到」要留著
+    if (how.draft === false) return;
     setError(null);
     setMissing(null);
-    if (how.draft !== false) keep(next, base, how.wrote);
+    keep(next, base, how.wrote);
   }
 
   function toPlan() {
@@ -341,6 +361,8 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
     setByText(false);
     setNoPlan(false);
     setRound((n) => n + 1);
+    setError(null);
+    setMissing(null);
     fresh.current = true;
     setStep('plan');
   }
@@ -351,20 +373,21 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
     setStep('text');
   }
 
-  function ask(field: 'place' | 'own') {
+  function ask(field: 'work' | 'place' | 'own') {
     setMissing(field);
     setStep('text');
     requestAnimationFrame(() => document.getElementById(`plc-${field}`)?.focus());
   }
 
-  async function save(on: number) {
+  async function save(on: number, send: PlacementForm = form) {
     if (busy) return;
-    if (writing && !form.place.trim()) return ask('place');
-    if (ownOnPlan(form) && !form.own.trim()) return ask('own');
+    if (!send.work.trim() && !noWork.current) return ask('work');
+    if (send.code === null && !send.place.trim()) return ask('place');
+    if (ownOnPlan(send) && !send.own.trim()) return ask('own');
     setBusy(true);
     setError(null);
     try {
-      if ((await place.save(opened, form, on)) === 'conflict') setStep('clash');
+      if ((await place.save(opened, send, on)) === 'conflict') setStep('clash');
       else {
         writeDraft(me, opened, null);
         onDone('存好了，同組的人都看得到');
@@ -377,6 +400,8 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
   }
 
   const theirs = cur.saved;
+  // 兩份要選一份時：自己還沒寫作品名稱、組員寫了，就把組員寫的名稱一起留著
+  const mine = form.work.trim() || !theirs?.work ? form : { ...form, work: theirs.work };
   // 填的時候組員存了新的一份
   const newer = step !== 'clash' && !busy && theirs && theirs.at !== base && !samePlacement(form, placementForm(theirs)) ? theirs : null;
   const steps = !planOn ? null : step === 'plan' ? '1／2' : '2／2';
@@ -386,7 +411,7 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
     ? '你們自己準備、要放到台上的東西，寫名稱和數量。沒有就留空'
     : `你們在圖上放了自備道具，寫名稱和數量${planOn ? `。沒有要帶的話，回圖上${onlyOwnOnPlan(form) ? '選「不用另外擺道具」' : '把它拿掉'}` : ''}`;
   const ownTip = planOn && !writing && !onPlan && form.own.trim() ? '圖上還沒有放自備道具。要放到台上的話，按「回圖上改」加上去' : null;
-  const say = error ?? (missing === 'own' ? '還沒寫自備道具是什麼' : missing === 'place' ? '還沒寫道具要放在哪裡' : null);
+  const say = error ?? (missing === 'work' ? '還沒寫作品名稱' : missing === 'own' ? '還沒寫自備道具是什麼' : missing === 'place' ? '還沒寫道具要放在哪裡' : null);
 
   return (
     <main class="plc peer">
@@ -459,8 +484,18 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
           <div class="plc-page" ref={page}>
             <h1 ref={title} tabIndex={-1}>
               {steps && <span>{steps}</span>}
-              {steps ? '確認，補上自己帶的道具' : '道具放在哪裡'}
+              作品名稱和道具
             </h1>
+            <WorkField
+              value={form.work}
+              fromFile={cur.hint !== '' && !opened.saved?.work && form.work === cur.hint}
+              missing={missing === 'work'}
+              onInput={(work) => change({ work })}
+              onSkip={() => {
+                noWork.current = true;
+                void save(base);
+              }}
+            />
             {writing ? (
               <Field id="plc-place" label="放在哪裡" hint="例如：電視在 LED 牆左前方、離牆 2 公尺，鏡頭架在電視上面" value={form.place} missing={missing === 'place'} rows={4} onInput={(text) => change({ place: text })} />
             ) : (
@@ -520,7 +555,7 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
                   {theirs.mine ? '留下這一份' : `用${theirs.by}的`}
                 </button>
               </Version>
-              <Version title="你現在填的" form={form}>
+              <Version title="你現在填的" form={mine}>
                 <button
                   type="button"
                   class="btn btn-lg btn-solid"
@@ -528,8 +563,9 @@ export function PlacementEditor({ me, cur, place, onDone }: { me: string; cur: P
                   onClick={() => {
                     // 看過那一份、決定用自己的：就算這次沒送出去，草稿也記得是看過的
                     setBase(theirs.at);
-                    keep(form, theirs.at);
-                    void save(theirs.at);
+                    change({ work: mine.work }, { draft: false });
+                    keep(mine, theirs.at);
+                    void save(theirs.at, mine);
                   }}
                 >
                   {busy ? '儲存中…' : '換成我的'}
@@ -556,6 +592,50 @@ function Version({ title, at, form, children }: { title: string; at?: PlacementS
       <PlacementAnswers form={form} />
       {children}
     </section>
+  );
+}
+
+/** 作品名稱：一行，直接寫名字 */
+function WorkField({ value, fromFile, missing, onInput, onSkip }: { value: string; /** 先幫他們帶入、還沒有人確認過 */ fromFile: boolean; missing: boolean; onInput: (text: string) => void; onSkip: () => void }) {
+  const left = WORK_MAX - value.length;
+  return (
+    <div class={`peer-q${missing ? ' peer-q-missing' : ''}`}>
+      <label class="peer-q-label" for="plc-work">
+        作品名稱
+        {missing && <span class="peer-q-tag">還沒寫</span>}
+      </label>
+      <p class="peer-q-note" id="plc-work-h">
+        {fromFile ? '這是從你們交過的檔案帶入的，不對就直接改。網站、投影和短片都用這個名稱' : '網站、投影和短片都用這個名稱'}
+      </p>
+      <input
+        id="plc-work"
+        class="peer-text plc-line"
+        type="text"
+        maxLength={WORK_MAX}
+        enterkeyhint="done"
+        autocomplete="off"
+        value={value}
+        aria-describedby="plc-work-h plc-work-l"
+        aria-invalid={missing ? true : undefined}
+        onInput={(e) => onInput((e.target as HTMLInputElement).value)}
+        onKeyDown={(e) => {
+          // 鍵盤的「完成」只收鍵盤，不送出整份。229 是 Safari 用 Enter 選字（它這時已經不算在組字）
+          if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+          e.preventDefault();
+          (e.target as HTMLInputElement).blur();
+        }}
+      />
+      <p class={`peer-left${left <= 0 ? ' peer-left-full' : ''}`} id="plc-work-l">
+        {left <= 0 ? `最多 ${WORK_MAX} 字，已經滿了` : left <= 10 ? `還可以寫 ${left} 字` : ''}
+      </p>
+      {missing && (
+        <div class="plc-half">
+          <button type="button" class="btn btn-outline" onClick={onSkip}>
+            還沒決定，先存道具
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 

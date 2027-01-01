@@ -998,6 +998,28 @@
 .adp-bar .ads-text {
   font-weight: 700;
 }
+.adp-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.adp-only {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding-right: 6px;
+  font-size: 17px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.adp-only input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--tnda-black);
+}
 .adp-row {
   display: grid;
   grid-template-columns: minmax(84px, 1fr) 136px 72px 62px 84px 72px 88px 76px 100px 284px;
@@ -1125,6 +1147,10 @@
   font-size: 15px;
   color: var(--ink-700);
   overflow-wrap: anywhere;
+}
+.adp-left {
+  margin-top: -4px;
+  font-weight: 700;
 }
 .adp-panel {
   display: grid;

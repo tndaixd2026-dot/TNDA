@@ -2345,6 +2345,14 @@ html.screen-mode body {
   font-size: 1.6rem;
   color: var(--ink-700);
 }
+.showcase-work {
+  margin: 0;
+  font-family: var(--font-cjk);
+  font-weight: 900;
+  font-size: 2.2rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
 .showcase-slogan {
   margin: 0;
   font-family: var(--font-cjk);
@@ -2562,6 +2570,9 @@ html.screen-mode body {
 }
 .stage-podium:not(.stage-many) .showcase-short {
   font-size: 4.4rem;
+}
+.stage-podium:not(.stage-many) .showcase-work {
+  font-size: 3.2rem;
 }
 .stage-podium:not(.stage-many) .showcase-slogan {
   font-size: 2.6rem;

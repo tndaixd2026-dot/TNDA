@@ -1,6 +1,7 @@
 // 現場模擬圖：登入頁點進來看 1/14 現場的 3D 和 2D 道具圖，不用登入（網址 #3d、#2d，可以直接傳給別人）。
 // 頁面存在資料庫（有學生和業師的名字，不能放進公開的 repo），打開時才讀，用沙盒 iframe 放。名字移到或點到頭上才出現。
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { pageGlobals } from '../../shared/placement.ts';
 import { PeerIcon } from '../ui/peer/icons.tsx';
 import { useSitePage } from '../ui/site-page.ts';
 
@@ -29,8 +30,8 @@ export function usePreview(): PreviewMode | null {
 const TRY_ONLY = `.send>*{display:none!important}.send::after{content:"這裡只是試擺，不會存。要填請回首頁登入，選「道具」";display:block;padding:.6rem .75rem;border:2px solid #000;font-weight:700;line-height:1.5}`;
 
 export function Preview({ mode }: { mode: PreviewMode }) {
-  // 各組填好的擺位一起帶進去：3D 和 2D 都照他們填的擺
-  const { url, error, empty, retry } = useSitePage(true, (picks) => ({ PICKED: picks }), TRY_ONLY);
+  // 各組填好的擺位和作品名稱一起帶進去：3D 和 2D 都照他們填的
+  const { url, error, empty, retry } = useSitePage(true, pageGlobals, TRY_ONLY);
   const title = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {

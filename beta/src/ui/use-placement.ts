@@ -1,6 +1,6 @@
 // 道具擺位的資料：放在分頁之外（Home.tsx 的 StudentPages），組員存好以後兩秒內就會更新。
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { placementForm, samePlacement, type PlacementConflict, type PlacementCourse, type PlacementForm, type PlacementState } from '../../shared/placement.ts';
+import { emptyPlacement, openingForm, placementForm, samePlacement, type PlacementConflict, type PlacementCourse, type PlacementForm, type PlacementState } from '../../shared/placement.ts';
 import { COURSE_IDS, type MeState, type PublicState } from '../../shared/types.ts';
 import { ApiError, rpc, storageGet, storageSet } from '../api.ts';
 
@@ -91,12 +91,15 @@ export function readDraft(name: string, c: PlacementCourse): Draft | null {
   try {
     const d = JSON.parse(storageGet(draftKey(name, c)) ?? 'null') as Draft | null;
     if (!d || typeof d.form?.own !== 'string' || typeof d.base !== 'number') return null;
-    const form = { ...placementForm(null), ...d.form };
+    // 改版前留下的草稿沒有作品名稱：用存好的那一個；還沒有人存過就照樣先帶入
+    const old = typeof d.form.work !== 'string';
+    const form = { ...emptyPlacement(), ...d.form, ...(old && { work: c.saved?.work ?? '' }) };
     // 和現在存好的一樣（送出去了，只是沒收到回覆）就不用再留
     if (c.saved && samePlacement(form, placementForm(c.saved))) {
       writeDraft(name, c, null);
       return null;
     }
+    if (old) form.work = openingForm(c).work;
     return { form, base: d.base, wrote: typeof d.wrote === 'string' ? d.wrote : undefined, plan: typeof d.plan === 'string' ? d.plan : undefined };
   } catch {
     return null;

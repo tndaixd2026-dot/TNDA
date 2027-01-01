@@ -89,6 +89,10 @@ begin
   union all
   select 'thu', v_thu_g[i], (array['看見平常看不見的風', '你的心跳就是遙控器', '沒有樂器也能合奏', '投幣買回五分鐘', '拿起話筒聽見鯨魚', '對著街角說話，城市會回你', '把星球折進口袋'])[i] from generate_series(1, 7) i
   on conflict (course, grp) do update set slogan = excluded.slogan;
+  -- 先帶進欄位讓各組確認的作品名稱；沒有列的組是找不到名稱的，要自己寫
+  update lab.group_info gi set work_hint = x.work
+  from (values ('wed', 4, '雨天不打烊'), ('thu', 1, '風的收藏室'), ('thu', 2, '怦然按鈕'), ('thu', 4, '五分鐘自動販賣機'), ('thu', 6, '對街角說話')) as x(course, n, work)
+  where gi.course = x.course and gi.grp = (case x.course when 'wed' then v_wed_g else v_thu_g end)[x.n];
 
   delete from lab.material mt where true;
   insert into lab.material (course, grp, kind, title, url, body, pos)
@@ -192,19 +196,19 @@ language plpgsql volatile set search_path = '' as $$
 begin
   delete from lab.placement p where true;
   delete from lab.placement_log l where true;
-  -- 填好的四組。王小明的週三那組已經有組員填了，週四那組還沒有人填，兩種樣子都能試
-  insert into lab.placement (course, grp, code, lines, own, note, by_key, by_name, updated_at)
-  select x.course, r.grp, x.code, x.lines, x.own, x.note, r.name_key, r.name, now() - make_interval(mins => x.ago)
+  -- 填好的四組，其中一組還沒決定作品名稱。王小明的週三那組已經有組員填了，週四那組還沒有人填，兩種樣子都能試
+  insert into lab.placement (course, grp, work, code, lines, own, note, by_key, by_name, updated_at)
+  select x.course, r.grp, x.work, x.code, x.lines, x.own, x.note, r.name_key, r.name, now() - make_interval(mins => x.ago)
   from (values
-    ('wed', '黃雅婷', '1', '["擺法：台前中間", "自備道具：離 LED 2.4 公尺，正中間，朝觀眾"]'::jsonb, '摺疊桌 1 張、手機架 2 支', '演示時需要一個插座', 95),
-    ('wed', '張大同', '2', '["擺法：中間並排", "電視 1：離 LED 2.0 公尺，往燈板側 0.9 公尺，朝觀眾", "電視 2：離 LED 2.0 公尺，往講台側 0.9 公尺，朝觀眾", "鏡頭 1：架在電視 1 上面，跟著電視走", "鏡頭 2：架在電視 2 上面，跟著電視走"]'::jsonb, '', '', 70),
-    ('wed', '吳建宏', '3', '["擺法：講台側", "電視：離 LED 1.9 公尺，往講台側 2.1 公尺，朝觀眾偏燈板側 75 度", "鏡頭：架在電視上面，跟著電視走"]'::jsonb, '地墊 1 張', '', 50),
-    ('thu', '張大同', '2', '["擺法：燈板側斜拍", "鏡頭：離 LED 1.4 公尺，往燈板側 2.2 公尺，朝觀眾偏講台側 45 度"]'::jsonb, '紙箱 3 個', '紙箱會先堆在後面', 30)
-  ) as x(course, name, code, lines, own, note, ago)
+    ('wed', '黃雅婷', '深呼吸', '1', '["擺法：台前中間", "自備道具：離 LED 2.4 公尺，正中間，朝觀眾"]'::jsonb, '摺疊桌 1 張、手機架 2 支', '演示時需要一個插座', 95),
+    ('wed', '張大同', '', '2', '["擺法：中間並排", "電視 1：離 LED 2.0 公尺，往燈板側 0.9 公尺，朝觀眾", "電視 2：離 LED 2.0 公尺，往講台側 0.9 公尺，朝觀眾", "鏡頭 1：架在電視 1 上面，跟著電視走", "鏡頭 2：架在電視 2 上面，跟著電視走"]'::jsonb, '', '', 70),
+    ('wed', '吳建宏', '手語燈塔', '3', '["擺法：講台側", "電視：離 LED 1.9 公尺，往講台側 2.1 公尺，朝觀眾偏燈板側 75 度", "鏡頭：架在電視上面，跟著電視走"]'::jsonb, '地墊 1 張', '', 50),
+    ('thu', '張大同', '口袋宇宙', '2', '["擺法：燈板側斜拍", "鏡頭：離 LED 1.4 公尺，往燈板側 2.2 公尺，朝觀眾偏講台側 45 度"]'::jsonb, '紙箱 3 個', '紙箱會先堆在後面', 30)
+  ) as x(course, name, work, code, lines, own, note, ago)
   join lab.roster r on r.course = x.course and r.name = x.name;
   insert into lab.placement_log (at, course, grp, by_key, by_name, form)
   select p.updated_at, p.course, p.grp, p.by_key, p.by_name,
-         jsonb_build_object('code', p.code, 'lines', p.lines, 'place', p.place, 'own', p.own, 'note', p.note)
+         jsonb_build_object('work', p.work, 'code', p.code, 'lines', p.lines, 'place', p.place, 'own', p.own, 'note', p.note)
   from lab.placement p;
 end
 $$;

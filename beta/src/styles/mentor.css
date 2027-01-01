@@ -465,7 +465,7 @@
   font-weight: 700;
   white-space: nowrap;
 }
-.mx-slogan {
+.mx-about {
   margin: 2px 0 0;
   font-size: 15px;
   overflow-wrap: anywhere;
@@ -1390,6 +1390,13 @@ a.mx-mat:hover {
   .mx-slogan {
     display: none;
   }
+  .mx-about {
+    max-width: 50%;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .mx-group h1 {
     font-size: 22px;
   }
@@ -1460,6 +1467,13 @@ a.mx-mat:hover {
   .mx-slogan,
   .mx-group-meta {
     display: none;
+  }
+  .mx-about {
+    margin: 0;
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .mx-stage {
     width: auto;

@@ -435,6 +435,7 @@ describe.skipIf(!ADMIN_URL)('真正的 Postgres', () => {
           () => ['lab_admin_export', { pw: PW }],
           () => ['lab_admin_test_scene', { pw: PW, scene: pick(['live', 'dark', 'award', 'peer']) }],
           () => ['lab_admin_peer_extend', { pw: PW, course: 'wed', name: '王小明', until: Date.now() + 1e6 }],
+          () => ['lab_admin_peer_extend_rest', { pw: PW, course: c, until: Date.now() + 9e8 }],
         ])();
       };
       await owner.query('update lab.config set dark_ms = 150 where id = 1');

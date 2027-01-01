@@ -234,6 +234,15 @@ export interface AdminScoring {
   judges: AdminJudge[];
   courses: Record<CourseId, AdminScoreCourse>;
 }
+/** 互評填到哪裡。送出過的看送出的版本，還沒送出的看草稿；項數和學生看到的「還有 N 項」一樣 */
+export interface PeerProgress {
+  total: number;
+  left: number;
+  /** 還沒填完的人（自己排第一個） */
+  people: string[];
+  /** 最後兩題還有幾題 */
+  ends: number;
+}
 export interface AdminPeerStudent {
   name: string;
   group: string;
@@ -248,6 +257,7 @@ export interface AdminPeerStudent {
   score: number | null;
   adjusted: number | null;
   reason: string | null;
+  progress: PeerProgress;
 }
 export interface AdminPeer {
   openAt: number;
