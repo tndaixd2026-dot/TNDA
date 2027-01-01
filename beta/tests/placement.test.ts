@@ -1,6 +1,6 @@
 // 道具擺位：一組一份、同組都能改、有人先存就不蓋掉、助教看得到和關得掉
 import { describe, expect, it } from 'vitest';
-import { placementForm, placementText, placeLines, samePlacement, type AdminPlacement, type PlacementConflict, type PlacementForm, type PlacementState } from '../shared/placement.ts';
+import { cleanWork, lacksWork, openingForm, pageGlobals, placementForm, placementText, placeLines, samePlacement, type AdminPlacement, type PlacementConflict, type PlacementForm, type PlacementState } from '../shared/placement.ts';
 import { account, call, db, login, PW, reset, state, useInvestServer, type Err } from './kit.ts';
 
 useInvestServer();
@@ -13,7 +13,7 @@ const ROSTER = [
   { name: '丁', course: 'thu' as const, group: '第二組：積木' },
   { name: '戊', course: 'thu' as const, group: '第三組：回音' },
 ];
-const FORM: PlacementForm = { code: '2-0y1p6', lines: ['擺法：中間', '電視：離 LED 2.5 公尺'], place: '', own: '摺疊桌 1 張', note: '需要插座' };
+const FORM: PlacementForm = { work: '放風箏的人', code: '2-0y1p6', lines: ['擺法：中間', '電視：離 LED 2.5 公尺'], place: '', own: '摺疊桌 1 張', note: '需要插座' };
 const token = async (name: string) => (await login(name)).token!;
 const load = async (name: string) => call<PlacementState & Err>('lab_placement', { token: await token(name) });
 const save = async (name: string, course: string, form: unknown, base = 0) => call<PlacementState & PlacementConflict & Err>('lab_placement_save', { token: await token(name), course, form, base });
@@ -119,6 +119,46 @@ describe('學生填', () => {
     expect(course(await save('甲', 'wed', { ...FORM, own: '改', group: '第一組：風箏' }, mine.at), 'wed')).toMatchObject({ group: '第一組：大風箏', saved: { own: '改' } });
   });
 
+  it('作品名稱：存好的給同組看；只留一行、去掉外面的《》；還沒決定可以先空著，之後再補', async () => {
+    await reset({ roster: ROSTER });
+    await db.pg.exec(`insert into lab.group_info (course, grp, work_hint) values ('wed', '第一組：風箏', '檔案上的名稱') on conflict (course, grp) do update set work_hint = excluded.work_hint`);
+    const before = course(await load('甲'), 'wed');
+    expect([before.hint, before.saved, openingForm(before).work]).toEqual(['檔案上的名稱', null, '檔案上的名稱']);
+    // 太長的名稱先切好再帶入，和存起來的一樣
+    await db.pg.exec(`update lab.group_info set work_hint = repeat('長', 40) where grp = '第一組：風箏'`);
+    expect(course(await load('甲'), 'wed').hint).toBe('長'.repeat(30));
+    await db.pg.exec(`update lab.group_info set work_hint = '檔案上的名稱' where grp = '第一組：風箏'`);
+    // 帶入的只有那一組看得到，存了才算數
+    expect(JSON.stringify(await load('丙'))).not.toContain('檔案上的名稱');
+    expect(JSON.stringify(await state())).not.toContain('檔案上的名稱');
+    expect((await admin()).works).toEqual({});
+
+    const blank = course(await save('甲', 'wed', { ...FORM, work: '  ' }), 'wed');
+    expect([blank.saved!.work, lacksWork(blank), openingForm(blank).work]).toEqual(['', true, '檔案上的名稱']);
+    let at = blank.saved!.at;
+    for (const [typed, kept] of [
+      [' 《放風箏\n的　人》 ', '放風箏 的 人'],
+      ['《上》與《下》', '上》與《下'],
+      ['名'.repeat(50), '名'.repeat(30)],
+      ['<b>A & B</b>', '<b>A & B</b>'],
+    ]) {
+      const s = course(await save('乙', 'wed', { ...FORM, work: typed }, at), 'wed').saved!;
+      expect(s.work).toBe(kept);
+      if (kept.length < 30) expect(cleanWork(typed)).toBe(kept);
+      at = s.at;
+    }
+    // 改版前就打開的網頁沒有這一欄：填好的名稱留著
+    const { work: _w, ...old } = FORM;
+    const s = course(await save('甲', 'wed', { ...old, own: '改' }, at), 'wed').saved!;
+    expect([s.work, s.own, s.by]).toEqual(['<b>A & B</b>', '改', '甲']);
+    const a = await admin();
+    expect(a.works).toEqual({ 'vsai-1': '<b>A & B</b>' });
+    expect(a.groups.find((g) => g.stage === 'vsai-1')!.log.map((l) => l.work)).toEqual(['<b>A & B</b>', '<b>A & B</b>', '名'.repeat(30), '上》與《下', '放風箏 的 人', '']);
+    // 名稱是公開的：大螢幕和業師的畫面都用得到
+    const pub = await state();
+    expect(pub.courses.wed.groups.map((g) => [g.id, g.work])).toEqual([['第一組：風箏', '<b>A & B</b>'], ['第四組：陀螺', '']]);
+  });
+
   it('太長的會切掉，格式錯誤的擋下來', async () => {
     await reset({ roster: ROSTER });
     const s = course(await save('甲', 'wed', { ...FORM, own: '長'.repeat(900), note: 5, lines: [...Array(20).fill('行'.repeat(300)), 3] }), 'wed').saved!;
@@ -195,13 +235,16 @@ describe('助教', () => {
     await reset({ roster: ROSTER });
     await call('lab_admin_page_save', { pw: PW, page: 'public', html: '<html><head></head>圖</html>' });
     await save('甲', 'thu', FORM);
-    expect(await call('lab_preview_page', {})).toMatchObject({ html: '<html><head></head>圖</html>', picks: { 'cross-2': '2-0y1p6' } });
+    expect(await call('lab_preview_page', {})).toMatchObject({ html: '<html><head></head>圖</html>', picks: { 'cross-2': '2-0y1p6' }, works: { 'cross-2': '放風箏的人' } });
     await db.pg.exec('update lab.event set tv_scene = true where id = 1');
     await call('lab_admin_page_save', { pw: PW, page: 'tv', html: '<html><head></head>電視</html>' });
-    expect(await call('lab_tv_page', {})).toMatchObject({ picks: { 'cross-2': '2-0y1p6' } });
+    expect(await call('lab_tv_page', {})).toMatchObject({ picks: { 'cross-2': '2-0y1p6' }, works: { 'cross-2': '放風箏的人' } });
     // 用文字寫的沒有代碼，圖上就用原本的擺法
-    await save('丙', 'wed', { ...FORM, code: null, place: '台前' });
-    expect((await admin()).codes).toEqual({ 'cross-2': '2-0y1p6' });
+    await save('丙', 'wed', { ...FORM, work: '陀螺儀', code: null, place: '台前' });
+    const a = await admin();
+    expect([a.codes, a.works]).toEqual([{ 'cross-2': '2-0y1p6' }, { 'cross-2': '放風箏的人', 'vsai-4': '陀螺儀' }]);
+    expect(pageGlobals({ picks: a.codes, works: a.works })).toEqual({ PICKED: a.codes, WORKS: a.works });
+    expect(pageGlobals({})).toEqual({ PICKED: {}, WORKS: {} });
   });
 });
 
@@ -212,7 +255,7 @@ describe('整理成文字', () => {
       { course: 'wed', group: '第一組：風箏', stage: 'vsai-1', saved, log: [] },
       { course: 'thu', group: '第二組：積木', stage: 'cross-2', saved: null, log: [] },
     ]);
-    expect(text).toBe('道具擺位（1/2 組填好了）\n\nVSAI 第一組 風箏\n擺法：中間\n電視：離 LED 2.5 公尺\n自己帶的道具：摺疊桌 1 張\n補充：需要插座\n甲 1/4 10:05 填\n\n跨域 第二組 積木\n還沒填');
+    expect(text).toBe('作品名稱和道具擺位（1/2 組填好了）\n\nVSAI 第一組 風箏\n作品名稱：放風箏的人\n擺法：中間\n電視：離 LED 2.5 公尺\n自己帶的道具：摺疊桌 1 張\n補充：需要插座\n甲 1/4 10:05 填\n\n跨域 第二組 積木\n還沒填');
   });
   it('有代碼看翻好的文字，沒有就看自己寫的', () => {
     expect(placeLines(FORM)).toEqual(FORM.lines);

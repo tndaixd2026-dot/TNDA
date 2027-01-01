@@ -2,7 +2,7 @@
 // 用沙盒 iframe 打開：它碰不到這個網站的登入資料。
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { bundlePage, bundlePublic, bundleTv, getCdn, withCdn, withGlobals, type PageFiles } from '../../shared/bundle.ts';
-import type { AdminPlacement, PlacementCodes } from '../../shared/placement.ts';
+import { pageGlobals, type AdminPlacement, type PlacementCodes, type PlacementWorks } from '../../shared/placement.ts';
 import { taipeiDateTime } from '../../shared/score.ts';
 import { rpc } from '../api.ts';
 import { Card } from '../ui/common.tsx';
@@ -28,8 +28,8 @@ export function RehearsalTab({ ctx }: { ctx: AdminCtx }) {
   const { pw } = ctx;
   const [page, setPage] = useState<PageData | null>(cached);
   const [error, setError] = useState<string | null>(null);
-  // 各組填好的擺位。第一次拿不到就先照頁面原本的擺法打開（要說清楚），拿到再換
-  const [picks, setPicks] = useState<PlacementCodes | null>(null);
+  // 各組填好的擺位和作品名稱。第一次拿不到就先照頁面原本的打開（要說清楚），拿到再換
+  const [filledIn, setFilledIn] = useState<{ picks: PlacementCodes; works: PlacementWorks } | null>(null);
   const [plain, setPlain] = useState(false);
   const [total, setTotal] = useState(0);
   const [hash] = useState(() => {
@@ -67,7 +67,7 @@ export function RehearsalTab({ ctx }: { ctx: AdminCtx }) {
       rpc<AdminPlacement>('lab_admin_placement', { pw }).then(
         (r) => {
           if (stopped) return;
-          setPicks(r.codes);
+          setFilledIn({ picks: r.codes, works: r.works });
           setTotal(r.groups.length);
           setPlain(false);
         },
@@ -85,8 +85,8 @@ export function RehearsalTab({ ctx }: { ctx: AdminCtx }) {
   }, [pw, round]);
 
   const html = page?.html ?? null;
-  const url = useBlobUrl(useMemo(() => (html !== null && (picks !== null || plain) ? withGlobals(html, { PICKED: picks ?? {} }) : null), [html, picks, plain && picks === null]));
-  const filled = Object.keys(picks ?? {}).length;
+  const url = useBlobUrl(useMemo(() => (html !== null && (filledIn !== null || plain) ? withGlobals(html, pageGlobals(filledIn ?? {})) : null), [html, filledIn, plain && filledIn === null]));
+  const filled = Object.keys(filledIn?.picks ?? {}).length;
 
   async function upload(list: FileList | null) {
     if (!list || list.length === 0) return;
@@ -143,9 +143,9 @@ export function RehearsalTab({ ctx }: { ctx: AdminCtx }) {
       )}
       {!error && !page && <div class="loading">載入 3D 預演，大約 2 MB…</div>}
       {page && html === null && <p class="ads-text">還沒有放上 3D 預演，按下面的「換新版」選檔案</p>}
-      {url && picks === null && (
+      {url && filledIn === null && (
         <p class="rh-note" role="status">
-          各組填的擺位還沒載入，現在看到的是預設的擺法，正在再試一次
+          各組填的擺位和作品名稱還沒載入，現在看到的是原本的，正在再試一次
         </p>
       )}
       {url && <iframe ref={frame} class="rh-frame" src={url + hash} title="1/14 期末提報 3D 預演" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads" allow="fullscreen; clipboard-write" />}

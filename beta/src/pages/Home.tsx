@@ -2,6 +2,7 @@
 //   學生：投資＋道具擺位＋互評　業師：評分＋投資　老師、助理、來賓：投資　後台帳號：admin/（Login.tsx）
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { lacksWork } from '../../shared/placement.ts';
 import { COURSE_IDS, ROLE_LABEL, courseLabel, type CourseId, type MeState, type PublicState } from '../../shared/types.ts';
 import { rpc, storageGet, storageSet, useLive, useNow, type Live } from '../api.ts';
 import { Logo, PhaseBadge } from '../ui/common.tsx';
@@ -164,7 +165,17 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
   const on = marketOn(pub, me);
   const dark = pub.courses[pub.active].phase === 'dark';
 
+  // 大家的互評截止了、助教替他延長：還沒開盤前，登入後也先看互評。只在第一次拿到資料時看一次，自己選過分頁就不動
+  const picked = useRef(tabGet() !== null);
+  const peerReady = peer.store.data !== null;
+  useEffect(() => {
+    if (!peerReady || picked.current) return;
+    picked.current = true;
+    if (peer.todo > 0 && placing === null && COURSE_IDS.every((c) => !me.courses[c] || pub.courses[c].phase === 'pending')) setTabState('peer');
+  }, [peerReady]);
+
   function setTab(t: StudentTab) {
+    picked.current = true;
     if (t === tab) return;
     tabSet(t);
     setTabState(t);
@@ -183,6 +194,7 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
   const news = tab === 'invest' ? undefined : on ? (dark ? '快封盤了' : '開盤中') : revealed && revealed !== seen ? '結果揭曉' : undefined;
   const todo = peer.changed ? '組員有變' : peer.todo > 1 ? `${peer.todo} 堂沒送` : peer.todo === 1 ? '還沒送' : peer.unsent ? '改了沒送' : undefined;
   const empty = place.data?.open ? place.data.courses.filter((c) => !c.saved).length : 0;
+  const nameless = place.data?.open ? place.data.courses.some(lacksWork) : false;
   const placeCur = place.data?.courses.find((c) => c.course === placeCourse) ?? place.data?.courses[0];
   const filling = tab === 'place' && placing !== null && !!placeCur && placing === sameGroup(placeCur);
   function endPlacing(text: string | null) {
@@ -213,7 +225,7 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
         <>
           <AppHeader live={live} now={now} onLogout={onLogout} quiet={tab !== 'invest'}>
             <TabButton on={tab === 'invest'} onClick={() => setTab('invest')} label="投資" hot={!!news} hint={news} />
-            <TabButton on={tab === 'place'} onClick={() => setTab('place')} label="道具" hint={empty > 1 ? `${empty} 組沒填` : empty === 1 ? '還沒填' : undefined} />
+            <TabButton on={tab === 'place'} onClick={() => setTab('place')} label="道具" hint={empty > 1 ? `${empty} 組沒填` : empty === 1 ? '還沒填' : nameless ? '沒寫名稱' : undefined} />
             <TabButton on={tab === 'peer'} onClick={() => setTab('peer')} label="互評" hint={todo} />
           </AppHeader>
           <span class="app-sr" role="status">

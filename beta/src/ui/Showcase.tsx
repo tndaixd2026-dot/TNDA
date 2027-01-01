@@ -107,6 +107,7 @@ export function GroupShowcaseCard({
           <span class="showcase-short">{short}</span>
           {nick && <span class="showcase-nick">{nick}</span>}
         </div>
+        {info.work && <p class="showcase-work">《{info.work}》</p>}
         {info.slogan && <p class="showcase-slogan">「{info.slogan}」</p>}
         {children}
         <Members names={info.memberNames} />

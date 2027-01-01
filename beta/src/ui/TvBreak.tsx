@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { withGlobals } from '../../shared/bundle.ts';
 import type { Song } from '../../shared/music.ts';
-import type { PlacementCodes } from '../../shared/placement.ts';
+import { pageGlobals, type PlacementCodes, type PlacementWorks } from '../../shared/placement.ts';
 import { longCountdown } from '../../shared/score.ts';
 import { rpc } from '../api.ts';
 import { Logo } from './common.tsx';
@@ -13,8 +13,9 @@ import { SongCard } from './NowPlaying.tsx';
 interface PageData {
   updatedAt: number | null;
   html: string | null;
-  /** 各組填好的道具擺位 */
+  /** 各組填好的道具擺位和作品名稱 */
   picks?: PlacementCodes;
+  works?: PlacementWorks;
 }
 
 /** 多久沒有畫出第一格就當作開不起來 */
@@ -29,7 +30,7 @@ export interface BreakInfo {
   first: string;
 }
 
-/** 電視一打開就先把場景抓下來：中場開始時才不用等網路。version 變了就重抓；各組的擺位用當時的那一份 */
+/** 電視一打開就先把場景抓下來：中場開始時才不用等網路。version 變了就重抓；各組的擺位和作品名稱用當時的那一份 */
 export function useTvPage(version: number | null): string | null {
   const [page, setPage] = useState<PageData | null>(null);
   useEffect(() => {
@@ -49,7 +50,7 @@ export function useTvPage(version: number | null): string | null {
       if (timer) clearTimeout(timer);
     };
   }, [version]);
-  const html = useMemo(() => (page?.html ? withGlobals(page.html, { PICKED: page.picks ?? {} }) : null), [page]);
+  const html = useMemo(() => (page?.html ? withGlobals(page.html, pageGlobals(page)) : null), [page]);
   return version === null ? null : html;
 }
 

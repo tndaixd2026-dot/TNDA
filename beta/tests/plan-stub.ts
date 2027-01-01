@@ -1,5 +1,5 @@
 // 測試用的假擺位圖：和真的 3D 預演頁講一樣的話（ui/PlacePlan.tsx），真的那一份有真名，不放進公開的 repo。
-//   EMBED：各組擺位，挑擺法、移動；沒有 EMBED：把收到的 PICKED 寫在畫面上
+//   EMBED：各組擺位，挑擺法、移動；沒有 EMBED：把收到的 PICKED、WORKS 寫在畫面上
 export const PLAN_STUB = `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>擺位圖</title></head><body style="margin:0;padding:16px;font:16px sans-serif">
 <div id="app"></div>
 <script>
@@ -30,5 +30,5 @@ if (window.EMBED) {
     report();
   });
   send({ type: 'set-ready' });
-} else app.textContent = '已帶入 ' + JSON.stringify(window.PICKED || null) + ' ' + location.hash;
+} else app.textContent = '已帶入 ' + JSON.stringify(window.PICKED || null) + ' ' + JSON.stringify(window.WORKS || null) + ' ' + location.hash;
 </script></body></html>`;

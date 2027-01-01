@@ -769,12 +769,16 @@ begin
 end
 $$;
 
--- 某組的公開資訊：slogan、封面版本、組員姓名（頒獎與暗盤輪播會顯示）
+-- 作品名稱的欄位在 score.sql 的 lab.placement。已經在用的資料庫先跑這一份時也要有，不然下面的函式會出錯；新的資料庫這時還沒有那張表
+alter table if exists lab.placement add column if not exists work text not null default '';
+
+-- 某組的公開資訊：作品名稱（組員和道具擺位一起填的）、slogan、封面版本、組員姓名（頒獎與暗盤輪播會顯示）
 create or replace function lab.group_public(c text, g text) returns jsonb
 language plpgsql stable set search_path = '' as $$
 begin
   return (
     select jsonb_build_object(
+      'work', coalesce((select p.work from lab.placement p where p.course = c and p.grp = g), ''),
       'slogan', coalesce((select gi.slogan from lab.group_info gi where gi.course = c and gi.grp = g), ''),
       'coverVer', (select case when gi.cover is not null then gi.cover_ver end from lab.group_info gi where gi.course = c and gi.grp = g),
       'memberNames', coalesce((select jsonb_agg(r.name order by r.name collate "C") from lab.roster r where r.course = c and r.grp = g), '[]'::jsonb)

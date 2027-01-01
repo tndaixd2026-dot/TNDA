@@ -1,6 +1,6 @@
-// 助教後台 ⑥ 道具擺位：各組填了沒、誰填的、放在哪裡，可以停止收件。填好的擺位會自動帶進 3D 預演、登入頁的模擬圖和電視的中場畫面。
+// 助教後台 ⑥ 道具擺位：各組填了沒、誰填的、作品名稱、放在哪裡，可以停止收件。填好的名稱和擺位會自動帶進 3D 預演、登入頁的模擬圖和電視的中場畫面。
 import { useState } from 'preact/hooks';
-import { placementText, type AdminPlacement, type AdminPlacementGroup, type PlacementSaved } from '../../shared/placement.ts';
+import { lacksWork, placementText, type AdminPlacement, type AdminPlacementGroup, type PlacementSaved } from '../../shared/placement.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import { taipeiDateTime } from '../../shared/score.ts';
 import { COURSE_IDS, COURSE_SHORT, courseLabel } from '../../shared/types.ts';
@@ -25,6 +25,7 @@ export function PlacementTab({ ctx }: { ctx: AdminCtx }) {
   }
   const todo = data.groups.filter((g) => !g.saved);
   const done = data.groups.length - todo.length;
+  const noName = data.groups.filter(lacksWork);
 
   async function toggle() {
     setBusy(true);
@@ -38,12 +39,14 @@ export function PlacementTab({ ctx }: { ctx: AdminCtx }) {
       setBusy(false);
     }
   }
+  const byCourse = (groups: AdminPlacementGroup[]) =>
+    COURSE_IDS.map((c) => ({ c, list: groups.filter((g) => g.course === c) }))
+      .filter((x) => x.list.length > 0)
+      .map((x) => `${COURSE_SHORT[x.c]}：${x.list.map((g) => shortGroup(g.group)).join('、')}`);
   const todoText = () =>
     [
-      `道具擺位還沒填的組（${todo.length} 組）`,
-      ...COURSE_IDS.map((c) => ({ c, list: todo.filter((g) => g.course === c) }))
-        .filter((x) => x.list.length > 0)
-        .map((x) => `${COURSE_SHORT[x.c]}：${x.list.map((g) => shortGroup(g.group)).join('、')}`),
+      ...(todo.length > 0 ? [`作品名稱和道具擺位還沒填的組（${todo.length} 組）`, ...byCourse(todo)] : []),
+      ...(noName.length > 0 ? [`道具填好了，還沒寫作品名稱（${noName.length} 組）`, ...byCourse(noName)] : []),
       `一組派一個人，${openUrlText()}登入後選「道具」就能填`,
     ].join('\n');
 
@@ -55,12 +58,13 @@ export function PlacementTab({ ctx }: { ctx: AdminCtx }) {
           <p class="apl-count">
             <strong>{done}</strong> / {data.groups.length} 組填好了
           </p>
+          {noName.length > 0 && <p class="apl-noname">其中 {noName.length} 組還沒寫作品名稱</p>}
           <p class="apl-state" role="status">
             {data.open ? '收件中，同組的人都可以改' : '已經停止收件，學生只能看。要改就先重新開放，請那一組改'}
           </p>
         </div>
         <div class="apl-actions">
-          {data.open && todo.length > 0 && (
+          {data.open && todo.length + noName.length > 0 && (
             <button type="button" class="btn ads-btn ads-ink" onClick={() => void copy.copy(todoText(), '已複製還沒填的組')}>
               <CopyIcon />
               複製還沒填的組
@@ -148,6 +152,10 @@ function Group({ g }: { g: AdminPlacementGroup }) {
 function Content({ s }: { s: PlacementSaved }) {
   return (
     <dl class="apl-content">
+      <div>
+        <dt>作品名稱</dt>
+        <dd class={s.work ? 'apl-work' : 'apl-work none'}>{s.work || '還沒寫'}</dd>
+      </div>
       <div>
         <dt>放在哪裡{s.code === null && '（用文字寫的，圖上不會更新）'}</dt>
         <dd>

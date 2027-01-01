@@ -28,21 +28,23 @@ const deadlineOf = (peer: AdminPeer, s: AdminPeerStudent) => Math.max(peer.close
 const isExtended = (peer: AdminPeer, s: AdminPeerStudent) => s.extendUntil !== null && s.extendUntil > peer.closeAt;
 
 const EMPTY: AdminPeerStudent[] = [];
-const NONE: ReadonlySet<string> = new Set();
-/** 有人已經送出，卻沒評到現在的某位組員（送出後換過組） */
-function hasGap(students: AdminPeerStudent[]): boolean {
-  return students.some((s) => s.raters < students.filter((m) => m.group === s.group && m.name !== s.name && m.submittedAt !== null).length);
+
+type Stage = 'none' | 'draft' | 'unsent' | 'gap' | 'done';
+/** 填到哪裡了。gap：送出之後組員有換過，新組員還沒評 */
+function stageOf(s: AdminPeerStudent): Stage {
+  if (s.submittedAt !== null) return s.progress.left > 0 ? 'gap' : 'done';
+  if (s.progress.left === 0) return 'unsent';
+  return s.progress.left < s.progress.total ? 'draft' : 'none';
 }
-/** 已經送出、但還要補評新組員的人 */
-function partialRaters(students: AdminPeerStudent[], forms: PeerRawForm[]): ReadonlySet<string> {
-  const out = new Set<string>();
-  for (const f of forms) {
-    const me = students.find((s) => s.name === f.rater);
-    if (!me || me.submittedAt === null) continue;
-    const rated = new Set(f.items.map((it) => it.target));
-    if (students.some((m) => m.group === me.group && !rated.has(m.name))) out.add(me.name);
-  }
-  return out;
+const stageText = (s: AdminPeerStudent): string =>
+  ({ none: '還沒填', draft: `還有 ${s.progress.left} 項`, unsent: '填完沒送出', gap: '要補新組員', done: '已送出' })[stageOf(s)];
+/** 還差哪幾個人、最後兩題。整份都還沒填就不用列 */
+function leftText(s: AdminPeerStudent): string | null {
+  const st = stageOf(s);
+  if (st === 'unsent') return '都填好了，還要按「送出」才算';
+  if (st !== 'draft' && st !== 'gap') return null;
+  const who = s.progress.people.map((n) => (n === s.name ? '自己' : n));
+  return `還差：${[...who, ...(s.progress.ends > 0 ? [s.progress.ends === 2 ? '最後兩題' : '最後兩題的其中一題'] : [])].join('、')}`;
 }
 
 export function PeersTab({ ctx }: { ctx: AdminCtx }) {
@@ -52,8 +54,16 @@ export function PeersTab({ ctx }: { ctx: AdminCtx }) {
   // 先看跨域：只有這堂的互評算成績
   const [course, setCourse] = useState<CourseId>('thu');
   const [raw, setRaw] = useState<RawCache>({});
+  /** 只看還沒填完的人 */
+  const [only, setOnly] = useState(false);
+  /** 打開「全部延長」 */
+  const [extending, setExtending] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const extendBtn = useRef<HTMLButtonElement>(null);
   const peer = poll.data;
   const students = peer?.courses[course] ?? EMPTY;
+  // 都填完了就沒有「只看沒填完的」可以勾：名單照常全部列出來
+  const onlyLeft = only && students.some((s) => stageOf(s) !== 'done');
 
   const loadRaw = useCallback(
     async (c: CourseId) => {
@@ -62,13 +72,6 @@ export function PeersTab({ ctx }: { ctx: AdminCtx }) {
     },
     [pw],
   );
-
-  // 送出之後組員換過：已送出的人少評了新組員。平常人數對得起來就不用查，對不起來才去看原始內容找是誰
-  const gapSig = useMemo(() => (hasGap(students) ? students.map((s) => `${s.group}|${s.name}|${s.submittedAt ?? ''}`).join('\n') : ''), [students]);
-  useEffect(() => {
-    if (gapSig) loadRaw(course).catch(() => undefined);
-  }, [gapSig, course, loadRaw]);
-  const partial = useMemo(() => (gapSig ? partialRaters(students, raw[course] ?? []) : NONE), [gapSig, students, raw, course]);
 
   // 後台每 0.25 秒重畫一次（倒數用）：名單很長，資料沒變就不重算
   const list = useMemo(
@@ -80,14 +83,14 @@ export function PeersTab({ ctx }: { ctx: AdminCtx }) {
           c={course}
           peer={peer}
           students={students}
-          partial={partial}
+          only={onlyLeft}
           raw={raw[course] ?? null}
           loadRaw={loadRaw}
           setPeer={poll.setData}
           notify={notify}
         />
       ),
-    [peer, course, raw, partial, pw, loadRaw, poll.setData, notify],
+    [peer, course, raw, onlyLeft, pw, loadRaw, poll.setData, notify],
   );
 
   if (!peer) {
@@ -100,19 +103,40 @@ export function PeersTab({ ctx }: { ctx: AdminCtx }) {
 
   const now = ctx.now;
   const state = now < peer.openAt ? `還沒開放，${taipeiDateTime(peer.openAt)} 開始` : now < peer.closeAt ? `開放中，到 ${deadlineText(peer.closeAt)} 截止` : `已在 ${deadlineText(peer.closeAt)} 截止`;
-  const todo = students.filter((s) => s.submittedAt === null || partial.has(s.name));
-  const short = todo.filter((s) => s.submittedAt !== null).map((s) => s.name);
+  const todo = students.filter((s) => stageOf(s) !== 'done');
   const groups = [...new Set(students.map((s) => s.group))];
+  const counts = (['none', 'draft', 'unsent', 'gap'] as const)
+    .map((st) => ({ n: todo.filter((s) => stageOf(s) === st).length, label: { none: '還沒填', draft: '填到一半', unsent: '填完沒送出', gap: '要補新組員' }[st] }))
+    .filter((x) => x.n > 0);
+  // 還能填的人裡最早截止的：貼到群組時寫這個時間，照著做就不會來不及
+  const due = todo.map((s) => deadlineOf(peer, s));
+  const ends = due.filter((t) => t > now);
   const todoText = () =>
     [
       `${courseLabel(course)}互評還沒填完（${todo.length} 人）`,
       ...groups
-        .map((g) => ({ g, names: todo.filter((s) => s.group === g).map((s) => s.name) }))
+        .map((g) => ({ g, names: todo.filter((s) => s.group === g).map((s) => `${s.name}（${stageText(s)}）`) }))
         .filter((x) => x.names.length > 0)
         .map((x) => `${shortGroup(x.g)}：${x.names.join('、')}`),
-      ...(short.length > 0 ? [`組員有換過，已經送出的也要補填新組員：${short.join('、')}`] : []),
-      ...(now < peer.closeAt ? [`${deadlineText(peer.closeAt)} 截止，${openUrlText()}登入就能填`] : []),
+      ...(now >= peer.openAt && ends.length > 0 ? [`${deadlineText(Math.min(...ends))} 截止，${openUrlText()}登入，選「互評」就能填`] : []),
     ].join('\n');
+
+  async function extendRest(until: number | null, done: string) {
+    setBusy(true);
+    try {
+      const next = await rpc<AdminPeer>('lab_admin_peer_extend_rest', { pw, course, until });
+      poll.setData(next);
+      // 之前個別延長到更晚的人不會被改早
+      const later = until === null ? 0 : next.courses[course].filter((s) => stageOf(s) !== 'done' && deadlineOf(next, s) > until).length;
+      notify(later > 0 ? `${done}，其中 ${later} 人原本就延長到更晚，沒有改` : done);
+      setExtending(false);
+      extendBtn.current?.focus();
+    } catch (err) {
+      notify((err as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div class="adp">
@@ -124,9 +148,9 @@ export function PeersTab({ ctx }: { ctx: AdminCtx }) {
         <div class="adp-courses" role="group" aria-label="看哪一堂課">
           {COURSE_IDS.map((c) => {
             const all = peer.courses[c];
-            const done = all.filter((s) => s.submittedAt !== null).length - (c === course ? partial.size : 0);
+            const done = all.filter((s) => stageOf(s) === 'done').length;
             return (
-              <button key={c} type="button" class={`adp-course${course === c ? ' on' : ''}`} aria-pressed={course === c} onClick={() => setCourse(c)}>
+              <button key={c} type="button" class={`adp-course${course === c ? ' on' : ''}`} aria-pressed={course === c} onClick={() => { setCourse(c); setExtending(false); }}>
                 <span class="adp-course-name">{courseLabel(c)}</span>
                 <span class="adp-course-n">
                   <strong>{done}</strong> / {all.length} 人送出
@@ -145,14 +169,35 @@ export function PeersTab({ ctx }: { ctx: AdminCtx }) {
       ) : (
         <>
           <div class="adp-bar">
-            <p class="ads-text">{todo.length === 0 ? '全部送出了' : `還有 ${todo.length} 人沒填完${short.length ? `，其中 ${short.length} 人要補填新組員` : ''}`}</p>
+            <p class="ads-text">{todo.length === 0 ? '全部送出了' : `還有 ${todo.length} 人沒填完：${counts.map((x) => `${x.label} ${x.n}`).join('、')}`}</p>
             {todo.length > 0 && (
-              <button type="button" class="btn ads-btn ads-ink" onClick={() => void copy.copy(todoText(), '已複製沒填完的名單')}>
-                <CopyIcon />
-                複製沒填完的名單
-              </button>
+              <div class="adp-tools">
+                <label class="adp-only">
+                  <input type="checkbox" checked={only} onChange={(e) => setOnly((e.target as HTMLInputElement).checked)} />
+                  只看沒填完的
+                </label>
+                <button ref={extendBtn} type="button" class={`btn ads-btn adp-act${extending ? ' on' : ''}`} aria-expanded={extending} onClick={() => setExtending(!extending)}>
+                  一起延長
+                </button>
+                <button type="button" class="btn ads-btn ads-ink" onClick={() => void copy.copy(todoText(), '已複製沒填完的名單')}>
+                  <CopyIcon />
+                  複製沒填完的名單
+                </button>
+              </div>
             )}
           </div>
+          {extending && todo.length > 0 && (
+            <ExtendForm
+              key={course}
+              peer={peer}
+              who={`${courseLabel(course)}沒填完的 ${todo.length} 人`}
+              cur={Math.min(...due)}
+              latest={Math.max(...due)}
+              extended={todo.some((s) => isExtended(peer, s))}
+              busy={busy}
+              onSave={(until, done) => void extendRest(until, done)}
+            />
+          )}
           {list}
         </>
       )}
@@ -168,8 +213,8 @@ interface ListProps {
   c: CourseId;
   peer: AdminPeer;
   students: AdminPeerStudent[];
-  /** 已送出、但還要補評新組員的人 */
-  partial: ReadonlySet<string>;
+  /** 只列還沒填完的人 */
+  only: boolean;
   raw: PeerRawForm[] | null;
   loadRaw: (c: CourseId) => Promise<void>;
   setPeer: (next: AdminPeer) => void;
@@ -177,7 +222,7 @@ interface ListProps {
 }
 
 function PeerList(props: ListProps) {
-  const { students } = props;
+  const { students, only } = props;
   const [open, setOpen] = useState<{ name: string; mode: Mode } | null>(null);
   const groups = [...new Set(students.map((s) => s.group))];
   return (
@@ -197,16 +242,18 @@ function PeerList(props: ListProps) {
       </div>
       {groups.map((g, i) => {
         const mates = students.filter((s) => s.group === g);
+        const shownMates = only ? mates.filter((s) => stageOf(s) !== 'done' || open?.name === s.name) : mates;
+        if (shownMates.length === 0) return null;
         return (
           <section key={g} class="adp-group" aria-label={g}>
             <h2 class="adp-group-head">
               <GroupName id={g} index={i} />
               <span class="adp-group-n">
-                {mates.filter((s) => s.submittedAt !== null && !props.partial.has(s.name)).length} / {mates.length} 人送出
+                {mates.filter((s) => stageOf(s) === 'done').length} / {mates.length} 人送出
               </span>
             </h2>
             <ul class="adp-students">
-              {mates.map((s) => (
+              {shownMates.map((s) => (
                 <StudentRow
                   key={s.name}
                   {...props}
@@ -223,10 +270,14 @@ function PeerList(props: ListProps) {
   );
 }
 
-function StudentRow({ pw, c, peer, s, partial, raw, loadRaw, setPeer, notify, mode, setMode }: ListProps & { s: AdminPeerStudent; mode: Mode | null; setMode: (m: Mode | null) => void }) {
+const STAGE_CLASS: Record<Stage, string> = { none: 'adp-tag-none', draft: 'adp-tag-draft', unsent: 'adp-tag-none', gap: 'adp-tag-none', done: 'ads-tag-ink' };
+
+function StudentRow({ pw, c, peer, s, raw, loadRaw, setPeer, notify, mode, setMode }: ListProps & { s: AdminPeerStudent; mode: Mode | null; setMode: (m: Mode | null) => void }) {
   const [busy, setBusy] = useState(false);
   const final = s.adjusted ?? s.score;
   const extended = isExtended(peer, s);
+  const stage = stageOf(s);
+  const left = leftText(s);
 
   async function run(fn: string, args: Record<string, unknown>, done: string) {
     setBusy(true);
@@ -255,18 +306,11 @@ function StudentRow({ pw, c, peer, s, partial, raw, loadRaw, setPeer, notify, mo
       <div class="adp-row">
         <strong class="adp-name">{s.name}</strong>
         <div class="adp-status">
-          {s.submittedAt !== null ? (
-            <>
-              {partial.has(s.name) ? <span class="ads-tag adp-tag-none">要補填</span> : <span class="ads-tag ads-tag-ink">已送出</span>}
-              <small>{taipeiDateTime(s.submittedAt)}</small>
-            </>
-          ) : s.draftAt !== null ? (
-            <>
-              <span class="ads-tag adp-tag-draft">草稿</span>
-              <small>{taipeiDateTime(s.draftAt)}</small>
-            </>
-          ) : (
-            <span class="ads-tag adp-tag-none">沒填</span>
+          <span class={`ads-tag ${STAGE_CLASS[stage]}`}>{stageText(s)}</span>
+          {(s.submittedAt ?? s.draftAt) !== null && (
+            <small>
+              {taipeiDateTime((s.submittedAt ?? s.draftAt) as number)} {s.submittedAt !== null ? '送出' : '存檔'}
+            </small>
           )}
           {extended && <small class="adp-ext">延長到 {deadlineText(s.extendUntil as number)}</small>}
         </div>
@@ -303,12 +347,13 @@ function StudentRow({ pw, c, peer, s, partial, raw, loadRaw, setPeer, notify, mo
           ))}
         </div>
       </div>
+      {left && <p class="adp-reason adp-left">{left}</p>}
       {s.adjusted !== null && (
         <p class="adp-reason">
           調整原因：{s.reason}（系統成績 {scoreText(s.score, '還沒有')}）
         </p>
       )}
-      {mode === 'extend' && <ExtendForm peer={peer} s={s} busy={busy} onSave={(until, done) => void run('lab_admin_peer_extend', { until }, done)} />}
+      {mode === 'extend' && <ExtendForm peer={peer} who={s.name} cur={deadlineOf(peer, s)} extended={extended} busy={busy} onSave={(until, done) => void run('lab_admin_peer_extend', { until }, done)} />}
       {mode === 'adjust' && <AdjustForm s={s} counted={c === 'thu'} busy={busy} onSave={(score, reason, done) => void run('lab_admin_peer_adjust', { score, reason }, done)} />}
       {mode === 'raw' && <RawView c={c} s={s} raw={raw} loadRaw={loadRaw} />}
     </li>
@@ -327,27 +372,30 @@ function Val({ k, cls, children }: { k: string; cls?: string; children: Componen
 
 // ---------- 延長 ----------
 
-function ExtendForm({ peer, s, busy, onSave }: { peer: AdminPeer; s: AdminPeerStudent; busy: boolean; onSave: (until: number | null, done: string) => void }) {
-  const cur = deadlineOf(peer, s);
+/** who：一位學生，或「沒填完的 N 人」。cur：現在的截止時間；latest：一次延長很多人時，裡面最晚的那一個 */
+function ExtendForm({ peer, who, cur, latest, extended = false, busy, onSave }: { peer: AdminPeer; who: string; cur: number; latest?: number; extended?: boolean; busy: boolean; onSave: (until: number | null, done: string) => void }) {
   // 已經過了截止時間：從現在開始算一天
   const plusDay = Math.max(cur, Math.ceil(peer.now / 60_000) * 60_000) + DAY_MS;
   const [value, setValue] = useState(() => toLocalInput(shown(plusDay)));
   const [error, setError] = useState<string | null>(null);
-  const done = (t: number) => `${s.name}可以填到 ${deadlineText(t)}`;
+  const many = latest !== undefined;
+  const done = (t: number) => `${who}可以填到 ${deadlineText(t)}`;
   function save(e: Event) {
     e.preventDefault();
     const t = fromLocalInput(value);
     if (!Number.isFinite(t) || t > MAX_TIME) return setError('請選日期和時間');
     if (t <= peer.now) return setError('要選還沒到的時間');
     if (t <= peer.closeAt) return setError(`要晚於大家的截止時間（${deadlineText(peer.closeAt)}）`);
+    if (many && t <= cur) return setError(`現在都可以填到 ${deadlineText(cur)}，要改早的話先按「取消延長」`);
     setError(null);
     onSave(t, done(t));
   }
   return (
     <form class="adp-panel" onSubmit={save} noValidate>
       <p class="ads-text">
-        <strong>{s.name}</strong> 現在{cur > peer.now ? '可以填到' : '已在'} {deadlineText(cur)}
+        <strong>{who}</strong> 現在{cur > peer.now ? '可以填到' : '已在'} {deadlineText(cur)}
         {cur > peer.now ? '' : ' 截止'}
+        {many && latest > cur && `，有人延長到 ${deadlineText(latest)}`}
       </p>
       <div class="adp-form">
         <button type="button" class="btn ads-btn ads-ink" disabled={busy} onClick={() => onSave(plusDay, done(plusDay))}>
@@ -360,8 +408,8 @@ function ExtendForm({ peer, s, busy, onSave }: { peer: AdminPeer; s: AdminPeerSt
         <button type="submit" class="btn ads-btn" disabled={busy || !value}>
           延長到這個時間
         </button>
-        {isExtended(peer, s) && (
-          <button type="button" class="btn ads-btn" disabled={busy} onClick={() => onSave(null, `已取消${s.name}的延長`)}>
+        {extended && (
+          <button type="button" class="btn ads-btn" disabled={busy} onClick={() => onSave(null, `已取消${who}的延長`)}>
             取消延長
           </button>
         )}

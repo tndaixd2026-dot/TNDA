@@ -155,6 +155,10 @@ create table if not exists lab.placement_log (
   form jsonb not null
 );
 create index if not exists placement_log_group on lab.placement_log (course, grp, id);
+-- 作品名稱和擺位一起填：網站、3D 預演頁、得獎短片都用這一個。還沒決定可以先空著
+alter table lab.placement add column if not exists work text not null default '';
+-- 各組交過的檔案上看到的名稱：只先帶進那一組的欄位讓他們確認，存了才算
+alter table lab.group_info add column if not exists work_hint text not null default '';
 -- 還收不收；助教在後台關掉以後，學生只能看
 alter table lab.event add column if not exists placement_open boolean not null default true;
 
@@ -195,7 +199,13 @@ $$;
 -- 使用者輸入的文字：去掉控制字元（保留換行、Tab）、前後空白，限制長度
 create or replace function lab.clean_text(s text, max_len int) returns text
 language sql immutable set search_path = '' as $$
-  select left(btrim(regexp_replace(coalesce(s, ''), '[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]', '', 'g'), E' \t\r\n'), max_len)
+  select left(btrim(regexp_replace(coalesce(s, ''), '[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]', '', 'g'), E' \t\r\n\u3000'), max_len)
+$$;
+
+-- 作品名稱：一行、最多 30 字；外面自己加的《》拿掉（顯示時會加）
+create or replace function lab.clean_work(s text) returns text
+language sql immutable set search_path = '' as $$
+  select btrim(left(btrim(regexp_replace(btrim(regexp_replace(lab.clean_text(s, 200), '[\s\u3000]+', ' ', 'g')), '^《(.*)》$', '\1')), 30))
 $$;
 
 -- 每位業師在兩場都有一列；新業師預設兩場都參與評審（已經封盤的那場不參與）、還沒指定屬於哪堂課
@@ -1122,6 +1132,15 @@ language sql stable set search_path = '' as $$
     and exists (select 1 from lab.roster r where r.course = p.course and r.grp = p.grp)
 $$;
 
+-- 各組存好的作品名稱，給 3D 預演頁用；沒有填的組不列，頁面照它自己的
+create or replace function lab.placement_works() returns jsonb
+language sql stable set search_path = '' as $$
+  select coalesce(jsonb_object_agg(lab.stage_id(p.course, p.grp), p.work), '{}'::jsonb)
+  from lab.placement p
+  where p.work <> '' and lab.stage_id(p.course, p.grp) is not null
+    and exists (select 1 from lab.roster r where r.course = p.course and r.grp = p.grp)
+$$;
+
 -- ---------- 中場休息的電視畫面 ----------
 
 -- 電視用的 3D 場景（真名已經換成代號）。known＝手上那一份的更新時間，沒有變就不重傳
@@ -1134,7 +1153,7 @@ begin
   select * into p from lab.site_page sp where sp.id = 'tv';
   if not found then return jsonb_build_object('updatedAt', null, 'html', null); end if;
   return jsonb_build_object('updatedAt', lab.ms(p.updated_at), 'html', case when known is distinct from lab.ms(p.updated_at)::double precision then p.html end,
-                            'picks', lab.placement_codes());
+                            'picks', lab.placement_codes(), 'works', lab.placement_works());
 end
 $$;
 
@@ -1143,7 +1162,7 @@ create or replace function public.lab_preview_page(known double precision defaul
 language sql stable security definer set search_path = '' as $$
   select coalesce((
     select jsonb_build_object('updatedAt', lab.ms(sp.updated_at), 'html', case when known is distinct from lab.ms(sp.updated_at)::double precision then sp.html end,
-                              'picks', lab.placement_codes())
+                              'picks', lab.placement_codes(), 'works', lab.placement_works())
     from lab.site_page sp where sp.id = 'public'), jsonb_build_object('updatedAt', null, 'html', null))
 $$;
 
@@ -1269,6 +1288,36 @@ $$;
 
 -- ---------- 助教後台：互評 ----------
 
+-- 一位學生的互評填到哪裡：total＝總共幾項（每個人三個分數＋一段印象，自己不用寫印象，加最後兩題），left＝還有幾項沒填，
+-- people＝還沒填完的人（自己排第一個），ends＝最後兩題還有幾題。算法和學生看到的「還有 N 項」一樣。
+-- 送出過的看送出的版本（之後換了組員就會少），還沒送出的看草稿
+create or replace function lab.peer_progress(c text, k text) returns jsonb
+language sql stable set search_path = '' as $$
+  with f as (
+    select f.submitted_at is not null as sent, f.draft, f.q_role, f.q_thanks
+    from (values (1)) as one(x) left join lab.peer_form f on f.course = c and f.name_key = k
+  ), m as (
+    select r.name, r.name_key = k as self,
+           case when f.sent then case when i.rater is null then 3 else 0 end
+                else 3 - (select count(*)::int from jsonb_array_elements(case when jsonb_typeof(f.draft -> 'scores' -> r.name) = 'array' then f.draft -> 'scores' -> r.name else '[]'::jsonb end) v
+                          where jsonb_typeof(v) = 'number') end as scores,
+           case when r.name_key = k then 0
+                when lab.clean_text(case when f.sent then i.note else f.draft -> 'notes' ->> r.name end, 1000) = '' then 1 else 0 end as note
+    from f, lab.roster r
+    left join lab.peer_item i on i.course = c and i.rater = k and i.target = r.name_key
+    where r.course = c and r.grp = (select me.grp from lab.roster me where me.course = c and me.name_key = k)
+  ), e as (
+    select case when lab.clean_text(case when f.sent then f.q_role else f.draft ->> 'role' end, 1000) = '' then 1 else 0 end
+         + case when lab.clean_text(case when f.sent then f.q_thanks else f.draft ->> 'thanks' end, 1000) = '' then 1 else 0 end as n
+    from f
+  )
+  select jsonb_build_object(
+    'total', (select count(*) * 4 - 1 + 2 from m),
+    'left', (select coalesce(sum(m.scores + m.note), 0) from m) + (select e.n from e),
+    'people', (select coalesce(jsonb_agg(m.name order by m.self desc, m.name collate "C"), '[]'::jsonb) from m where m.scores + m.note > 0),
+    'ends', (select e.n from e))
+$$;
+
 create or replace function lab.admin_peer() returns jsonb
 language sql stable set search_path = '' as $$
   select jsonb_build_object(
@@ -1280,7 +1329,7 @@ language sql stable set search_path = '' as $$
         'raters', g.raters, 'mates', g.mates,
         'peer', case when g.raters > 0 then jsonb_build_array(round(g.avg_join, 6), round(g.avg_discuss, 6), round(g.avg_deliver, 6)) end,
         'self', case when g.self_join is not null then jsonb_build_array(g.self_join, g.self_discuss, g.self_deliver) end,
-        'score', g.score, 'adjusted', g.adjusted, 'reason', g.reason)
+        'score', g.score, 'adjusted', g.adjusted, 'reason', g.reason, 'progress', lab.peer_progress(c.course, g.name_key))
         order by lab.group_num(g.grp) nulls last, g.grp collate "C", g.name collate "C"), '[]'::jsonb)
       from lab.peer_grades(c.course) g)) from (values ('wed'), ('thu')) as c(course)))
   from lab.event e where e.id = 1
@@ -1331,6 +1380,40 @@ begin
   if until is not null and (until < 0 or until > 4102444800000) then return lab.err('bad_event', '時間格式錯誤'); end if;
   insert into lab.peer_form as f (course, name_key, extend_until) values (v_course, v_key, to_timestamp(until / 1000.0))
   on conflict on constraint peer_form_pkey do update set extend_until = excluded.extend_until;
+  return lab.admin_peer();
+end
+$$;
+
+-- 一次替整堂課還沒填完的人延長（沒送出的、送出後要補新組員的）；填完的人、已經延長到更晚的人不動。
+-- until 是 null：取消這些人的延長（選錯日期時先取消再重新延長）
+create or replace function public.lab_admin_peer_extend_rest(pw text, course text, until bigint) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_course text := course;
+  v_until timestamptz;
+begin
+  if not lab.check_admin(pw) then return lab.admin_denied(); end if;
+  if not lab.valid_course(v_course) then return lab.err('bad_course', '場次錯誤'); end if;
+  if until is not null and (until < 0 or until > 4102444800000) then return lab.err('bad_event', '時間格式錯誤'); end if;
+  v_until := to_timestamp(until / 1000.0);
+  if v_until <= now() or v_until <= (select e.peer_close_at from lab.event e where e.id = 1) then
+    return lab.err('bad_event', '要晚於現在和大家的截止時間');
+  end if;
+  -- 一次改很多人：先鎖兩場，不會和匯入名單互相卡死
+  perform 1 from lab.course co order by co.course for update;
+  if v_until is null then
+    update lab.peer_form f set extend_until = null
+     where f.course = v_course and f.extend_until is not null
+       and (f.submitted_at is null or (lab.peer_progress(v_course, f.name_key) ->> 'left')::int > 0);
+    return lab.admin_peer();
+  end if;
+  insert into lab.peer_form as f (course, name_key, extend_until)
+  select v_course, r.name_key, v_until
+  from lab.roster r left join lab.peer_form x on x.course = r.course and x.name_key = r.name_key
+  where r.course = v_course
+    and (x.submitted_at is null or (lab.peer_progress(v_course, r.name_key) ->> 'left')::int > 0)
+  order by r.name_key
+  on conflict on constraint peer_form_pkey do update set extend_until = greatest(f.extend_until, excluded.extend_until);
   return lab.admin_peer();
 end
 $$;
@@ -1480,7 +1563,7 @@ $$;
 
 create or replace function lab.placement_json(p lab.placement) returns jsonb
 language sql stable set search_path = '' as $$
-  select jsonb_build_object('code', p.code, 'lines', p.lines, 'place', p.place, 'own', p.own, 'note', p.note,
+  select jsonb_build_object('work', p.work, 'code', p.code, 'lines', p.lines, 'place', p.place, 'own', p.own, 'note', p.note,
                             'by', p.by_name, 'at', lab.ms(p.updated_at))
 $$;
 
@@ -1492,6 +1575,7 @@ language sql stable set search_path = '' as $$
     'courses', coalesce((
       select jsonb_agg(jsonb_build_object(
         'course', me.course, 'group', me.grp, 'stage', lab.stage_id(me.course, me.grp),
+        'hint', coalesce((select lab.clean_work(gi.work_hint) from lab.group_info gi where gi.course = me.course and gi.grp = me.grp), ''),
         'saved', case when p.grp is not null then lab.placement_json(p) || jsonb_build_object('mine', p.by_key = k) end)
         order by me.course desc)
       from lab.roster me left join lab.placement p on p.course = me.course and p.grp = me.grp
@@ -1522,6 +1606,7 @@ declare
   v_grp text;
   v_name text;
   v_from text;
+  v_work text;
   v_code text;
   v_lines jsonb;
   v_place text;
@@ -1561,8 +1646,10 @@ begin
   if v_code is not null then v_place := ''; end if;
 
   select * into v_now from lab.placement p where p.course = v_course and p.grp = v_grp;
-  if found then
-    if (v_now.code, v_now.lines, v_now.place, v_now.own, v_now.note) is not distinct from (v_code, v_lines, v_place, v_own, v_note) then
+  -- 沒有帶作品名稱的是改版前就打開的網頁：原本填好的名稱留著
+  v_work := case when jsonb_typeof(form -> 'work') = 'string' then lab.clean_work(form ->> 'work') else coalesce(v_now.work, '') end;
+  if v_now.grp is not null then
+    if (v_now.work, v_now.code, v_now.lines, v_now.place, v_now.own, v_now.note) is not distinct from (v_work, v_code, v_lines, v_place, v_own, v_note) then
       return lab.placement_state(v_key);
     end if;
     if lab.ms(v_now.updated_at) <> v_base then
@@ -1571,14 +1658,14 @@ begin
   end if;
 
   v_at := clock_timestamp();
-  insert into lab.placement (course, grp, code, lines, place, own, note, by_key, by_name, updated_at)
-  values (v_course, v_grp, v_code, v_lines, v_place, v_own, v_note, v_key, v_name, v_at)
+  insert into lab.placement (course, grp, work, code, lines, place, own, note, by_key, by_name, updated_at)
+  values (v_course, v_grp, v_work, v_code, v_lines, v_place, v_own, v_note, v_key, v_name, v_at)
   on conflict on constraint placement_pkey do update
-    set code = excluded.code, lines = excluded.lines, place = excluded.place, own = excluded.own, note = excluded.note,
+    set work = excluded.work, code = excluded.code, lines = excluded.lines, place = excluded.place, own = excluded.own, note = excluded.note,
         by_key = excluded.by_key, by_name = excluded.by_name, updated_at = excluded.updated_at;
   insert into lab.placement_log (at, course, grp, by_key, by_name, form)
   values (v_at, v_course, v_grp, v_key, v_name,
-          jsonb_build_object('code', v_code, 'lines', v_lines, 'place', v_place, 'own', v_own, 'note', v_note));
+          jsonb_build_object('work', v_work, 'code', v_code, 'lines', v_lines, 'place', v_place, 'own', v_own, 'note', v_note));
   perform lab.bump();
   return lab.placement_state(v_key);
 end
@@ -1590,11 +1677,12 @@ language sql stable set search_path = '' as $$
   select jsonb_build_object(
     'open', e.placement_open,
     'codes', lab.placement_codes(),
+    'works', lab.placement_works(),
     'groups', coalesce((
       select jsonb_agg(jsonb_build_object(
         'course', g.course, 'group', g.grp, 'stage', lab.stage_id(g.course, g.grp),
         'saved', case when p.grp is not null then lab.placement_json(p) end,
-        'log', coalesce((select jsonb_agg(jsonb_build_object('by', l.by_name, 'at', lab.ms(l.at)) || l.form order by l.id desc)
+        'log', coalesce((select jsonb_agg(jsonb_build_object('by', l.by_name, 'at', lab.ms(l.at), 'work', '') || l.form order by l.id desc)
                          from (select * from lab.placement_log pl where pl.course = g.course and pl.grp = g.grp order by pl.id desc limit 20) l), '[]'::jsonb))
         order by g.course desc, g.o)
       from (select c.course, u.grp, u.o from (values ('wed'), ('thu')) as c(course)
@@ -1641,7 +1729,7 @@ begin
     'lab_admin_angel_confirm(text, text, text)', 'lab_admin_angel_cancel(text, text)', 'lab_admin_scores_start(text)',
     'lab_admin_event(text, jsonb)', 'lab_tv_page(double precision)', 'lab_preview_page(double precision)', 'lab_admin_tv(text, boolean)',
     'lab_admin_music(text, jsonb)', 'lab_admin_music_report(text, text, jsonb)', 'lab_now_playing()', 'lab_admin_peer(text)', 'lab_admin_peer_raw(text, text)',
-    'lab_admin_peer_extend(text, text, text, bigint)', 'lab_admin_peer_adjust(text, text, text, numeric, text)',
+    'lab_admin_peer_extend(text, text, text, bigint)', 'lab_admin_peer_extend_rest(text, text, bigint)', 'lab_admin_peer_adjust(text, text, text, numeric, text)',
     'lab_admin_materials(text)', 'lab_admin_material_save(text, text, text, jsonb)',
     'lab_admin_grades_save(text, text, jsonb, boolean)', 'lab_admin_export(text)',
     'lab_placement(text)', 'lab_placement_save(text, text, jsonb, numeric)', 'lab_admin_placement(text)', 'lab_admin_placement_open(text, boolean)'

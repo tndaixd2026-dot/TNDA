@@ -419,7 +419,12 @@ function GroupHead({ cur, pub, event, onStage, stage, stageTodo, wasUp, title, o
           {nick && <span class="mx-no">{short}</span>}
           {nick || short}
         </h1>
-        {g?.slogan && <p class="mx-slogan">{g.slogan}</p>}
+        {g && (g.work || g.slogan) && (
+          <p class="mx-about">
+            {g.work && <strong>《{g.work}》</strong>}
+            {g.slogan && <span class="mx-slogan">{g.slogan}</span>}
+          </p>
+        )}
         <p class="mx-group-meta">
           <span>
             {courseLabel(cur.course)}

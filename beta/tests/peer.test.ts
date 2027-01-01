@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AdminMaterials, AdminPeer, AdminPeerStudent, AdminScoring, EventInfo, ExportData, JudgeGroup, PeerForm, PeerRawForm, PeerState } from '../shared/score.ts';
 import type { AdminOverview, CourseId, RosterEntry } from '../shared/types.ts';
+import { missingCount } from '../src/ui/peer/store.ts';
 import { account, call, db, invest, login, phase, PW, reset, state, useInvestServer, W, type Err } from './kit.ts';
 
 useInvestServer();
@@ -154,6 +155,66 @@ describe('填互評', () => {
     expect((await extend({ until: -5 })).error).toBe('bad_event');
     expect((await extend({ name: '辛', until })).error).toBe('not_found');
     expect((await extend({ course: 'fri', until })).error).toBe('bad_course');
+  });
+});
+
+describe('後台看得到填到哪裡，可以一次延長沒填完的人', () => {
+  const left = async (name: string, c: CourseId = 'wed') => (await student(name, c)).progress;
+  const rest = (args: Record<string, unknown> = {}) => call<AdminPeer & Err>('lab_admin_peer_extend_rest', { pw: PW, course: 'wed', until: Date.now() + 2 * HOUR, ...args });
+
+  it('沒填、填到一半、填完沒送出、送出，項數和學生看到的一樣', async () => {
+    expect(await left('甲')).toEqual({ total: 13, left: 13, people: ['甲', '丙', '乙'], ends: 2 });
+    await draft('甲', full({ scores: { 甲: [5, 5, 5], 乙: [4, null, 5] }, notes: { 乙: '　\n', 丙: '寫好了' }, thanks: ' ' }));
+    const form = courseOf(await peer('甲'), 'wed');
+    const p = await left('甲');
+    // 乙少一個分數和印象、丙少三個分數、少一題
+    expect(p).toEqual({ total: 13, left: 6, people: ['丙', '乙'], ends: 1 });
+    expect(p.left).toBe(missingCount(form.draft!, form.members));
+    await draft('甲', full());
+    expect(await left('甲')).toEqual({ total: 13, left: 0, people: [], ends: 0 });
+    expect((await student('甲')).submittedAt).toBeNull();
+    await submit('甲', full());
+    expect(await left('甲')).toMatchObject({ left: 0 });
+    // 送出後又改到一半：以送出的版本為準，不算沒填完
+    await draft('甲', full({ role: '', scores: {} }));
+    expect(await left('甲')).toMatchObject({ left: 0 });
+    // 另一堂課分開算
+    expect(await left('甲', 'thu')).toMatchObject({ total: 9, left: 9 });
+  });
+
+  it('送出後組裡多一個人：少評的那位列出來', async () => {
+    await submit('甲', full());
+    await call('lab_admin_roster', { pw: PW, entries: [...PEER_ROSTER, { course: 'wed', name: '新', group: W1 }], apply: true });
+    expect(await left('甲')).toEqual({ total: 17, left: 4, people: ['新'], ends: 0 });
+  });
+
+  it('一次延長：只動還沒填完的人，填完的、已經延長到更晚的不動', async () => {
+    await submit('甲', full());
+    const late = Date.now() + 9 * HOUR;
+    await call('lab_admin_peer_extend', { pw: PW, course: 'wed', name: '丙', until: late });
+    await period(-2, -1);
+    const until = Date.now() + 2 * HOUR;
+    const after = await rest({ until });
+    const of = (n: string) => after.courses.wed.find((x) => x.name === n)!.extendUntil;
+    expect([of('甲'), of('乙'), of('丙')]).toEqual([null, until, late]);
+    expect(after.courses.thu.every((x) => x.extendUntil === null)).toBe(true);
+    expect(courseOf(await peer('乙'), 'wed')).toMatchObject({ canEdit: true, closeAt: until });
+    expect(courseOf(await peer('甲'), 'wed').canEdit).toBe(false);
+    // 日期選錯了：取消沒填完的人的延長，再重新選
+    await call('lab_admin_peer_extend', { pw: PW, course: 'wed', name: '甲', until: late });
+    await call('lab_admin_peer_extend', { pw: PW, course: 'thu', name: '甲', until: late });
+    const undo = await rest({ until: null });
+    expect(undo.courses.wed.map((x) => [x.name, x.extendUntil])).toEqual(undo.courses.wed.map((x) => [x.name, x.name === '甲' ? late : null]));
+    expect(undo.courses.thu.find((x) => x.name === '甲')!.extendUntil).toBe(late);
+    expect((await rest({ until })).courses.wed.find((x) => x.name === '丙')!.extendUntil).toBe(until);
+  });
+
+  it('時間、場次、密碼不對就不動', async () => {
+    await period(-1, 3);
+    for (const until of [-5, Date.now() - HOUR, Date.now() + HOUR, 4102444800001]) expect((await rest({ until })).error).toBe('bad_event');
+    expect((await rest({ course: 'fri' })).error).toBe('bad_course');
+    expect((await rest({ pw: 'x' })).error).toBeTruthy();
+    expect((await adminPeer()).courses.wed.every((x) => x.extendUntil === null)).toBe(true);
   });
 });
 
