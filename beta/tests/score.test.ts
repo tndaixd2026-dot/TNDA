@@ -67,7 +67,7 @@ describe('權限', () => {
     const sample: Record<string, unknown> = {
       course: 'wed', grp: W1, name: '甲', item: 'creative', entries: [], items: [], groups: [], slides: [], courses: {}, patch: {},
       action: 'close', stage: 'demo', step: 1, on_off: true, apply: true, scene: 'live', password: 'abcd', score: 100, reason: 'x', until: 1,
-      reset_password: true, slogan: 'x', cover: null, clear_cover: true, page: 'rehearsal', html: '<html>', who: 'x', status: {},
+      reset_password: true, slogan: 'x', cover: null, clear_cover: true, page: 'rehearsal', html: '<html>', who: 'x', status: {}, award: 'angel', winners: [W1], keeper: true,
     };
     for (const { name, args } of rows) {
       for (const pw of ['x', '', null]) {
@@ -462,7 +462,9 @@ describe('天使投資獎', () => {
     await confirmAngel(W2);
     const labels = (await stage('awards')).stage.awardLabels;
     const i = labels.indexOf('VSAI（週三）：TNDA 天使投資獎');
+    // 前一步是業師拆信封：大螢幕只有封好的信封，還沒公開
     await stage('goto', i - 1);
+    expect((await state()).stage.scene).toEqual({ kind: 'envelope', course: 'wed', award: 'angel', label: labels[i - 1] });
     expect((await state()).courses.wed.angel).toBeNull();
     await stage('next');
     let s = await state();
@@ -525,6 +527,10 @@ describe('天使投資獎', () => {
     // 走到「開場」：還是沒有得獎組
     await stage('next');
     await check('頒獎開場');
+    // 業師拆信封的時候也沒有
+    await stage('next');
+    expect((await state()).stage.scene?.kind).toBe('envelope');
+    await check('拆天使投資獎的信封');
   });
 });
 

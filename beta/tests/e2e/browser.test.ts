@@ -417,17 +417,48 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     const goto = (label: string) => admin('lab_admin_stage', { action: 'goto', step: labels.indexOf(label) });
     // 第 1 名揭曉前，手機還看不到報酬
     await expect(phone.locator('.result-card').count()).resolves.toBe(0);
-    await goto('VSAI（週三）：一飛沖天獎');
-    await screen.locator('.drumroll').waitFor({ timeout: 3000 });
-    await screen.getByText('一飛沖天獎', { exact: true }).waitFor({ timeout: 6000 });
-    await screen.locator('.stage-first .showcase-slogan').waitFor();
+    // 業師拆信封：大螢幕只有封好的信封，沒有得獎組；後台的大按鈕寫著要唸的是哪一組
+    await goto('VSAI（週三）：拆信封，一飛沖天獎');
+    await screen.locator('.rv', { hasText: '一飛沖天獎' }).waitFor({ timeout: 3000 });
+    await expect(screen.locator('.rv').innerText()).resolves.not.toMatch(/第\d組|得獎的是/);
+    const publish = adminPage.locator('.main-action', { hasText: '公布' });
+    await publish.waitFor();
+    await expect(publish.innerText()).resolves.toMatch(/業師唸完再按：VSAI 第\d組/);
+    // 剛走到這一步時手滑多按一下：不會提早公布
+    await adminPage.keyboard.press('ArrowRight');
+    await adminPage.waitForTimeout(2200);
+    expect((await publicState()).stage.scene.kind).toBe('envelope');
+    await expect(phone.locator('.result-card').count()).resolves.toBe(0);
+    // 有的電腦關掉了動畫：信封一樣要打開
+    const still = await openPage({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' });
+    await still.goto(base + '/screen/?tv');
+    await still.locator('.rv').waitFor();
+    // 按「公布」連按兩下：停在剛拆開的信封，不會跳到下一個獎
+    await adminPage.keyboard.press('ArrowRight');
+    await adminPage.waitForTimeout(300);
+    await adminPage.keyboard.press('ArrowRight');
+    // 拆開信封，抽出得獎卡片，停一下再換成得獎組的作品畫面
+    await screen.locator('.rv-open .rv-head', { hasText: '得獎的是VSAI 第2組' }).waitFor({ timeout: 3000 });
+    await still.locator('.rv-open .rv-name').waitFor({ timeout: 3000 });
+    expect((await still.locator('.rv-card').boundingBox())!.width).toBeGreaterThan(500);
+    await still.context().close();
+    expect((await publicState()).stage.scene.kind).toBe('rocket');
+    await screen.locator('.stage-first .showcase-slogan').waitFor({ timeout: 10_000 });
     await screen.locator('.stage-first .member').first().waitFor();
-    // 揭曉第 1 名的同時，學生手機出現自己的報酬
-    await phone.locator('.result-card').waitFor({ timeout: 4000 });
-    await expect(phone.locator('.result-rank').innerText()).resolves.toMatch(/第 1 名 \/ 1 人/);
+    // 揭曉第 1 名的同時，學生手機出現自己的報酬；名次要等股神獎頒完
+    await phone.locator('.result-card').waitFor({ timeout: 5000 });
     await phone.getByText('45 萬沒投完').waitFor();
+    await phone.getByText('等股神獎頒完公布').waitFor();
+    await expect(phone.locator('.result-rank').count()).resolves.toBe(0);
+    // 重新整理不會再拆一次
+    await screen.reload();
+    await screen.locator('.stage-first .member').first().waitFor();
+    await expect(screen.locator('.rv').count()).resolves.toBe(0);
     await goto('VSAI（週三）：股神獎');
-    await screen.getByText('股神獎', { exact: true }).waitFor({ timeout: 3000 });
+    await screen.locator('.stage-god').getByText('股神獎', { exact: true }).waitFor({ timeout: 3000 });
+    // 手機比大螢幕晚一點
+    await phone.locator('.result-rank', { hasText: '第 1 名 / 1 人' }).waitFor({ timeout: 9000 });
+    await phone.getByText('等股神獎頒完公布').waitFor({ state: 'detached' });
 
     // 回到盤況畫面：已揭曉，顯示完整排行；排行榜只列各組金額，不列學生姓名
     await adminPage.getByRole('button', { name: '盤況畫面', exact: true }).click();
@@ -448,7 +479,7 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     await adminPage.context().close();
     await screen.context().close();
     await phone.context().close();
-  });
+  }, 60_000);
 });
 
 describe('瀏覽器實測：業師評分', () => {
@@ -841,6 +872,100 @@ describe('瀏覽器實測：道具擺位', () => {
     await page.getByRole('heading', { name: '你已經填好了' }).waitFor();
     await expect.poll(() => page.evaluate(() => document.activeElement?.textContent), { timeout: 2000 }).toBe('你已經填好了');
     await page.context().close();
+  });
+
+  it('道具擺位的截止時間：學生看得到，時間到了自動變成只能看；助教按「延長一天」就能再填', async () => {
+    await scene('peer');
+    await admin('lab_admin_page_save', { page: 'public', html: PLAN_STUB });
+    const page = await openPhone();
+    await openPlace(page, '王小明', '跨域');
+    await page.locator('.plc-due', { hasText: /^\d+\/\d+（.）12:00 截止$/ }).waitFor();
+    // 剩下幾秒：沒有人按任何東西，時間到就換成截止的樣子
+    await admin('lab_admin_placement_close', { until: Date.now() + 6000 });
+    await page.locator('.plc-due.peer-soon', { hasText: '剩 00:0' }).waitFor();
+    await page.getByText('已經截止，你們這組還沒填').waitFor();
+    await expect(page.getByRole('button', { name: '開始填' }).count()).resolves.toBe(0);
+
+    const desk = await openLaptop();
+    await loginAdmin(desk);
+    await desk.getByRole('button', { name: /道具擺位/ }).click();
+    await desk.getByText(/已在 .+ 截止，學生只能看/).waitFor();
+    await expect(desk.getByRole('button', { name: '重新開放' }).count()).resolves.toBe(0);
+    await desk.getByRole('button', { name: '改截止時間' }).click();
+    await desk.getByLabel('或選日期時間').fill('2020-01-01T12:00');
+    await desk.getByRole('button', { name: '改成這個時間' }).click();
+    await desk.getByText('要選還沒到的時間').waitFor();
+    await desk.getByRole('button', { name: '延長一天' }).click();
+    await desk.getByText(/收件中，.+ 截止/).waitFor();
+    await page.getByRole('button', { name: '開始填' }).waitFor();
+    await desk.context().close();
+    await page.context().close();
+  });
+
+  it('後台的得獎信封：看得到要放誰，放好按一下；得獎組換了會提醒重放', async () => {
+    await scene('award');
+    const desk = await openLaptop();
+    await loginAdmin(desk);
+    const panel = desk.locator('.envp');
+    await panel.getByText('VSAI 0 / 3 放好了').waitFor();
+    // 平常收起來，得獎組不會一直開在螢幕上
+    await expect(panel.locator('.envp-row').first().isVisible()).resolves.toBe(false);
+    await panel.locator('summary').click();
+    const row = panel.locator('.envp-course').first().locator('.envp-row', { hasText: '天使投資獎' });
+    await row.getByText('還沒確認得獎組').waitFor();
+    const groups: string[] = (await publicState()).courses.wed.groups.map((g: { id: string }) => g.id);
+    await admin('lab_admin_angel', { course: 'wed', groups: [groups[0]] });
+    await row.getByText('第1組').waitFor();
+    await row.getByRole('button', { name: /放好了/ }).click();
+    await panel.getByText('VSAI 1 / 3 放好了').waitFor();
+    await admin('lab_admin_angel', { course: 'wed', groups: [groups[2]] });
+    await panel.getByText('得獎組換了，要重放').waitFor();
+    await row.getByText(/信封裡放的是VSAI 第1組/).waitFor();
+    await row.getByRole('button', { name: /換好了/ }).click();
+    await panel.getByText('得獎組換了，要重放').waitFor({ state: 'detached' });
+    await desk.context().close();
+  });
+
+  it('負責放卡片的助理：投資旁邊多一頁得獎信封，封盤後看得到要放誰；沒有負責就沒有這一頁', async () => {
+    await scene('live');
+    const phone = await openPhone();
+    await login(phone, '測試助理', '3001');
+    const tab = phone.locator('.app-tab', { hasText: '得獎信封' });
+    await tab.click();
+    await phone.getByText('還沒封盤，封盤後這裡會出現得獎組').first().waitFor();
+    await admin('lab_admin_phase', { course: 'wed', action: 'close' });
+    const row = phone.locator('.envp-row', { hasText: '一飛沖天獎' });
+    await row.getByText(/^VSAI 第\d組/).waitFor();
+    await expect(phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true);
+    await row.getByRole('button', { name: /放好了/ }).click();
+    await row.getByText('✓ 放好了').waitFor();
+    // 多按一下不會把剛放好的取消掉
+    await row.getByRole('button', { name: /放好了/ }).click();
+    await phone.waitForTimeout(500);
+    expect((await rpcJson('lab_admin_overview', {})).courses.wed.envelopes[1].packed).toHaveLength(1);
+    // 別人看到名牌背面的密碼，用自己的手機登入：看不到得獎組
+    const other = await openPhone();
+    await login(other, '測試助理', '3001');
+    await other.locator('.app-tab', { hasText: '得獎信封' }).click();
+    await other.getByText('已經在另一支手機打開了').waitFor();
+    await expect(other.locator('.envp-row').count()).resolves.toBe(0);
+    await other.context().close();
+    // 助教在後台「名牌帳號」收回
+    const desk = await openLaptop();
+    await loginAdmin(desk);
+    await desk.getByRole('button', { name: /事前準備/ }).click();
+    await desk.getByRole('button', { name: '不負責得獎信封：測試助理' }).click();
+    await tab.waitFor({ state: 'detached' });
+    await phone.getByText('可用餘額').first().waitFor();
+    await desk.getByRole('button', { name: '負責得獎信封：測試助理', exact: true }).click();
+    await desk.locator('.modal').getByRole('button', { name: '好，負責信封' }).click();
+    // 重新打開：要重新登入一次
+    await phone.getByLabel('名牌上的名字').waitFor();
+    await login(phone, '測試助理', '3001');
+    await tab.click();
+    await row.getByText('✓ 放好了').waitFor();
+    await desk.context().close();
+    await phone.context().close();
   });
 
   it('填到一半助教停止收件、把人換到別組：說清楚，不會存到別組', async () => {

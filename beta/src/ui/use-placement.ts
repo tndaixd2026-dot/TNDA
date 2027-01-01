@@ -40,10 +40,10 @@ export function usePlacement(token: string, pub: PublicState, me: MeState, onLog
     }
   }, [token]);
 
-  // 有人存了、助教開關了、自己被換到別組：重新問一次。問不到就每 5 秒再試
-  const { placementAt, placementOpen } = pub.event;
+  // 有人存了、助教開關了或改了截止時間、自己被換到別組：重新問一次。問不到就每 5 秒再試
+  const { placementAt, placementOpen, placementCloseAt } = pub.event;
   const groups = COURSE_IDS.map((c) => me.courses[c]?.group ?? '').join('|');
-  useEffect(() => void refresh(), [refresh, placementAt, placementOpen, groups]);
+  useEffect(() => void refresh(), [refresh, placementAt, placementOpen, placementCloseAt, groups]);
   useEffect(() => {
     if (!failed) return;
     const again = setInterval(() => void refresh(), 5000);

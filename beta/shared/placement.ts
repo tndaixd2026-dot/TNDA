@@ -33,10 +33,14 @@ export interface PlacementCourse {
 }
 /** lab_placement、lab_placement_save */
 export interface PlacementState {
-  /** 還在收（助教沒有關掉） */
+  /** 還在收（助教沒有關掉、還沒到截止時間） */
   open: boolean;
+  /** 截止時間；沒有設定是 null */
+  closeAt: number | null;
   courses: PlacementCourse[];
 }
+/** 現在還能不能填：資料是剛剛拿的，截止時間要對現在的時鐘 */
+export const placementOpenAt = (p: { open: boolean; closeAt: number | null }, now: number): boolean => p.open && (p.closeAt === null || now < p.closeAt);
 /** 填的時候有組員先存了一份 */
 export interface PlacementConflict {
   conflict: true;
@@ -61,6 +65,9 @@ export interface AdminPlacementGroup {
 /** lab_admin_placement */
 export interface AdminPlacement {
   open: boolean;
+  closeAt: number | null;
+  /** 資料庫的時間 */
+  now: number;
   codes: PlacementCodes;
   works: PlacementWorks;
   groups: AdminPlacementGroup[];

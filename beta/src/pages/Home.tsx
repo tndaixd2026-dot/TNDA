@@ -1,13 +1,14 @@
 // 同一個網址的入口：登入 → 依身分分流。
-//   學生：投資＋道具擺位＋互評　業師：評分＋投資　老師、助理、來賓：投資　後台帳號：admin/（Login.tsx）
+//   學生：投資＋道具擺位＋互評　業師：評分＋投資　老師、助理、來賓：投資（放得獎卡片的助理多一頁得獎信封）　後台帳號：admin/（Login.tsx）
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { lacksWork } from '../../shared/placement.ts';
+import { lacksWork, placementOpenAt } from '../../shared/placement.ts';
 import { COURSE_IDS, ROLE_LABEL, courseLabel, type CourseId, type MeState, type PublicState } from '../../shared/types.ts';
 import { rpc, storageGet, storageSet, useLive, useNow, type Live } from '../api.ts';
 import { Logo, PhaseBadge } from '../ui/common.tsx';
 import { peerIdle, usePeer } from '../ui/peer/store.ts';
 import { sameGroup, usePlacement } from '../ui/use-placement.ts';
+import { StaffPages } from './Keeper.tsx';
 import { Login } from './Login.tsx';
 import { Mentor } from './Mentor.tsx';
 import { Peer } from './Peer.tsx';
@@ -94,6 +95,7 @@ function Shell({ token, onLogout }: { token: string; onLogout: (msg?: string) =>
   }
   const props: PageProps = { token, live, now, onLogout };
   if (live.me.role === 'mentor') return <Mentor {...props} />;
+  if (live.me.role === 'staff') return <StaffPages {...props} />;
   if (live.me.role !== 'student') {
     return (
       <>
@@ -141,7 +143,7 @@ function defaultTab(pub: PublicState, me: MeState, now: number): StudentTab {
   if (now >= pub.event.peerOpenAt && now < pub.event.peerCloseAt) return 'peer';
   const start = pub.event.startAt.wed ?? pub.event.startAt.thu;
   // 活動當天（開始前 12 小時起）大家是來投資的
-  return pub.event.placementOpen && (start === null || now < start - 12 * 3600_000) ? 'place' : 'invest';
+  return placementOpenAt({ open: pub.event.placementOpen, closeAt: pub.event.placementCloseAt }, now) && (start === null || now < start - 12 * 3600_000) ? 'place' : 'invest';
 }
 
 function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
@@ -193,8 +195,9 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
   // 在互評頁時開盤、揭曉：投資分頁變成橘色，不強迫切過去
   const news = tab === 'invest' ? undefined : on ? (dark ? '快封盤了' : '開盤中') : revealed && revealed !== seen ? '結果揭曉' : undefined;
   const todo = peer.changed ? '組員有變' : peer.todo > 1 ? `${peer.todo} 堂沒送` : peer.todo === 1 ? '還沒送' : peer.unsent ? '改了沒送' : undefined;
-  const empty = place.data?.open ? place.data.courses.filter((c) => !c.saved).length : 0;
-  const nameless = place.data?.open ? place.data.courses.some(lacksWork) : false;
+  const collecting = place.data !== null && placementOpenAt(place.data, now) ? place.data.courses : [];
+  const empty = collecting.filter((c) => !c.saved).length;
+  const nameless = collecting.some(lacksWork);
   const placeCur = place.data?.courses.find((c) => c.course === placeCourse) ?? place.data?.courses[0];
   const filling = tab === 'place' && placing !== null && !!placeCur && placing === sameGroup(placeCur);
   function endPlacing(text: string | null) {
@@ -220,7 +223,7 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
         {say}
       </span>
       {filling ? (
-        <PlacementEditor me={me.name} cur={placeCur!} place={place} onDone={endPlacing} />
+        <PlacementEditor me={me.name} now={now} cur={placeCur!} place={place} onDone={endPlacing} />
       ) : (
         <>
           <AppHeader live={live} now={now} onLogout={onLogout} quiet={tab !== 'invest'}>
@@ -235,6 +238,7 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
           {tab === 'place' && (
             <Placement
               me={me.name}
+              now={now}
               place={place}
               course={placeCourse}
               onCourse={(c) => {

@@ -96,6 +96,10 @@ alter table lab.account add column if not exists login_at timestamptz;
 alter table lab.account add column if not exists pin text;
 -- 每個來源 IP 各自輸錯的次數和鎖到什麼時候：{"1.2.3.4": {"n": 5, "until": "2027-…"}}。別人亂猜只會鎖住他自己那邊，本人從別的網路還能登入
 alter table lab.account add column if not exists tries jsonb not null default '{}'::jsonb;
+-- 負責把得獎卡片放進信封的助理：封盤後在自己的手機上看得到得獎組，其他後台資料都看不到（後台「名牌帳號」開關）
+alter table lab.account add column if not exists keeper boolean not null default false;
+-- 名牌背面印著密碼，別人看得到：只有第一支打開「得獎信封」的手機看得到得獎組（記那次登入的憑證雜湊）。那支手機登出就空出來
+alter table lab.account add column if not exists keeper_session text;
 -- admin＝助教後台的帳號：在同一個登入頁登入，進後台；不能投資、評分，也不印名牌。只能用 lab.set_admin_account 建立（見下面）。
 -- 舊資料庫的身分比較少
 alter table lab.account drop constraint if exists account_role_check;
@@ -164,6 +168,12 @@ alter table lab.course add column if not exists presented jsonb not null default
 -- TNDA 天使投資獎（業師評分的組別獎）：管理員選得獎組別；頒獎走到這一步才公開
 alter table lab.course add column if not exists angel jsonb not null default '[]'::jsonb;
 alter table lab.course add column if not exists angel_revealed boolean not null default false;
+-- 股神獎比一飛沖天獎晚公布：頒到那一步之前，手機和大螢幕都查不到股神是誰、自己第幾名
+alter table lab.course add column if not exists god_revealed boolean;
+update lab.course set god_revealed = revealed where god_revealed is null;
+alter table lab.course alter column god_revealed set default false, alter column god_revealed set not null;
+-- 得獎信封：助教把卡片放進去時，記下當時的得獎組（獎項 → 名單）。之後得獎組變了，後台才看得出要重放
+alter table lab.course add column if not exists envelopes jsonb not null default '{}'::jsonb;
 
 -- 發表順序（1/7 抽籤結果）：組別陣列。當天「下一組上台」照這個順序；沒設定的組依組號排在後面
 alter table lab.course add column if not exists present_order jsonb not null default '[]'::jsonb;
@@ -441,7 +451,7 @@ begin
     insert into lab.account (name_key, name, role)
     select distinct on (r.name_key) r.name_key, r.name, 'student' from lab.roster r
     on conflict (name_key) do update
-      set role = 'student', name = excluded.name, salt = null, pw_hash = null, pin = null, fails = 0, locked_until = null, tries = '{}'::jsonb, login_at = null
+      set role = 'student', name = excluded.name, keeper = false, salt = null, pw_hash = null, pin = null, fails = 0, locked_until = null, tries = '{}'::jsonb, login_at = null
       where lab.account.role <> 'student'
     returning name_key)
   select array_agg(up.name_key) into v_keys from up;
@@ -700,6 +710,12 @@ language sql immutable set search_path = '' as $$
   )
 $$;
 
+-- 現在可以公開的結果：股神獎還沒頒，就先拿掉股神
+create or replace function lab.shown_results(cs lab.course) returns jsonb
+language sql stable set search_path = '' as $$
+  select lab.public_results(cs.results) || case when cs.god_revealed then '{}'::jsonb else jsonb_build_object('stockGods', '[]'::jsonb) end
+$$;
+
 -- 記錄走勢點；一秒內的連續變動合併成一點
 create or replace function lab.record_point(c text, p_mark text) returns void
 language plpgsql volatile set search_path = '' as $$
@@ -726,6 +742,14 @@ begin
 end
 $$;
 
+-- 頒獎中途有場次封盤、取消封盤、還原，步驟會增減，記著的第幾步就對不上了：大螢幕回到盤況，頒獎重新開始。
+-- p_from：頒獎時只有已經走過這一步才要回到盤況；null＝頒獎照舊，只管總結和散場（那兩個畫面會公開所有封盤的場次）
+create or replace function lab.leave_awards(p_from int) returns void
+language sql volatile set search_path = '' as $$
+  update lab.config set stage_mode = 'market', stage_step = 0
+   where id = 1 and (stage_mode in ('summary', 'end') or (stage_mode = 'awards' and stage_step > p_from))
+$$;
+
 create or replace function lab.do_close(c text, p_at timestamptz) returns void
 language plpgsql volatile set search_path = '' as $$
 declare
@@ -739,6 +763,8 @@ begin
          phase = 'closed',
          closed_at = p_at
    where course = c;
+  -- 這一場的步驟會插在大螢幕現在的前面（或已經在總結、散場）：回到盤況，不然下一次換頁就沒拆信封直接公開這一場
+  perform lab.leave_awards(case when c = 'wed' then 0 end);
   -- 業師分數一起鎖定：上一次封盤後單獨重新開放的也收回
   update lab.judge j set reopened = false where j.course = c and j.reopened;
   perform lab.record_point(c, 'close');
@@ -828,6 +854,7 @@ begin
     'course', c,
     'phase', cs.phase,
     'revealed', shown,
+    'godRevealed', shown and cs.god_revealed,
     'openedAt', lab.ms(cs.opened_at),
     'darkAt', lab.ms(cs.dark_at),
     'darkEndsAt', lab.ms(cs.dark_ends_at),
@@ -843,7 +870,7 @@ begin
       select count(*) from lab.roster r
       where r.course = c
         and (select coalesce(sum(a.amount), 0) from lab.alloc a where a.course = c and a.name_key = r.name_key) = 1000000),
-    'results', case when shown then lab.public_results(cs.results) end
+    'results', case when shown then lab.shown_results(cs) end
   );
 end
 $$;
@@ -851,6 +878,7 @@ $$;
 -- ---------- 大螢幕舞台：頒獎與業師總結 ----------
 
 -- 頒獎的每一步（依兩場的封盤結果自動產生）：開場 → 每場（開場 → 天使投資獎 → 一飛沖天獎 → 股神獎，只頒第 1 名）→ 結束
+-- 每個獎分兩步：envelope＝大螢幕只有封好的信封，業師在台上拆開唸出來；下一步才公布
 create or replace function lab.award_steps() returns jsonb
 language plpgsql stable set search_path = '' as $$
 declare
@@ -864,10 +892,17 @@ begin
     -- 每一場只頒第 1 名：天使投資獎 → 一飛沖天獎 → 股神獎（2026-11-24 調整）
     steps := steps || jsonb_build_array(
       jsonb_build_object('kind', 'intro', 'course', c, 'label', lab.course_label(c) || '：開場'),
+      jsonb_build_object('kind', 'envelope', 'course', c, 'award', 'angel', 'label', lab.course_label(c) || '：拆信封，TNDA 天使投資獎'),
       jsonb_build_object('kind', 'angel', 'course', c, 'label', lab.course_label(c) || '：TNDA 天使投資獎'));
     if exists (select 1 from jsonb_array_elements(cs.results -> 'groups') g where (g ->> 'rank')::int = 1) then
-      steps := steps || jsonb_build_array(jsonb_build_object(
-        'kind', 'rocket', 'course', c, 'rank', 1, 'label', lab.course_label(c) || '：一飛沖天獎'));
+      steps := steps || jsonb_build_array(
+        jsonb_build_object('kind', 'envelope', 'course', c, 'award', 'rocket', 'label', lab.course_label(c) || '：拆信封，一飛沖天獎'),
+        jsonb_build_object('kind', 'rocket', 'course', c, 'rank', 1, 'label', lab.course_label(c) || '：一飛沖天獎'));
+    end if;
+    -- 沒有人投資就沒有股神，不用拆信封
+    if jsonb_array_length(cs.results -> 'stockGods') > 0 then
+      steps := steps || jsonb_build_array(
+        jsonb_build_object('kind', 'envelope', 'course', c, 'award', 'stockgod', 'label', lab.course_label(c) || '：拆信封，股神獎'));
     end if;
     steps := steps || jsonb_build_array(
       jsonb_build_object('kind', 'stockgod', 'course', c, 'label', lab.course_label(c) || '：股神獎'));
@@ -886,7 +921,8 @@ begin
   if c is not null then select * into cs from lab.course co where co.course = c; end if;
   -- 頒獎中途有場次封盤或取消封盤時，步驟會前後移動；停在還沒揭曉的那一步也不能先露出結果
   -- （管理員按下一步／上一步時 apply_reveal 才揭曉）
-  if st ->> 'kind' in ('podium', 'rocket', 'stockgod', 'ranking') and not coalesce(cs.revealed, false) then
+  if (st ->> 'kind' in ('podium', 'rocket', 'stockgod', 'ranking') and not coalesce(cs.revealed, false))
+     or (st ->> 'kind' = 'stockgod' and not coalesce(cs.god_revealed, false)) then
     return v || jsonb_build_object('hidden', true, 'groups', '[]'::jsonb, 'winners', '[]'::jsonb, 'investors', 0);
   end if;
   if st ->> 'kind' = 'angel' and not coalesce(cs.angel_revealed, false) then
@@ -915,13 +951,13 @@ begin
                        order by lab.group_num(a.grp) nulls last)
       from jsonb_array_elements_text(cs.angel) as a(grp)), '[]'::jsonb));
   elsif st ->> 'kind' = 'ranking' then
-    v := v || jsonb_build_object('results', lab.public_results(cs.results));
+    v := v || jsonb_build_object('results', lab.shown_results(cs));
   elsif st ->> 'kind' = 'finale' then
     v := v || jsonb_build_object('courses', coalesce((
       select jsonb_agg(jsonb_build_object(
                'course', co.course,
                'rocket', co.results -> 'rocket',
-               'stockGods', lab.public_results(co.results) -> 'stockGods',
+               'stockGods', lab.shown_results(co) -> 'stockGods',
                'angel', case when co.angel_revealed then co.angel else '[]'::jsonb end) order by co.course desc)
       from lab.course co where co.phase = 'closed' and co.results is not null and co.revealed), '[]'::jsonb));
   end if;
@@ -939,7 +975,7 @@ language sql stable set search_path = '' as $$
            'invested', (select coalesce(sum(a.amount), 0) from lab.alloc a where a.course = co.course),
            'investors', (select count(distinct a.name_key) from lab.alloc a where a.course = co.course),
            'rocket', case when co.revealed then co.results -> 'rocket' end,
-           'stockGods', case when co.revealed then lab.public_results(co.results) -> 'stockGods' end,
+           'stockGods', case when co.revealed and co.god_revealed then lab.public_results(co.results) -> 'stockGods' end,
            'angel', case when co.angel_revealed then co.angel end)
          order by co.course desc), '[]'::jsonb)
   from lab.course co
@@ -993,7 +1029,8 @@ language sql stable set search_path = '' as $$
                     from lab.slide sl))
 $$;
 
--- 頒獎走到某場的「第 1 名」那一步，該場結果就公開（大螢幕、學生手機同步）；業師總結、散場時全部公開
+-- 頒獎走到某場的「一飛沖天獎」那一步，該場各組的結果就公開（大螢幕、學生手機同步），走到「股神獎」才公開股神和個人名次；
+-- 拆信封的那一步什麼都不公開。業師總結、散場時全部公開
 create or replace function lab.apply_reveal() returns void
 language plpgsql volatile set search_path = '' as $$
 declare
@@ -1001,7 +1038,8 @@ declare
 begin
   select * into cfg from lab.config c where c.id = 1;
   if cfg.stage_mode in ('summary', 'end') then
-    update lab.course set revealed = true where phase = 'closed' and results is not null and not revealed;
+    update lab.course set revealed = true, god_revealed = true
+     where phase = 'closed' and results is not null and not (revealed and god_revealed);
     update lab.course set angel_revealed = true
      where phase = 'closed' and results is not null and not angel_revealed and jsonb_array_length(angel) > 0;
   elsif cfg.stage_mode = 'awards' then
@@ -1009,6 +1047,10 @@ begin
      where co.phase = 'closed' and co.results is not null and not co.revealed
        and exists (select 1 from jsonb_array_elements(lab.award_steps()) with ordinality as x(s, o)
                    where x.s ->> 'kind' = 'rocket' and x.s ->> 'course' = co.course and x.o - 1 <= cfg.stage_step);
+    update lab.course co set god_revealed = true
+     where co.phase = 'closed' and co.results is not null and co.revealed and not co.god_revealed
+       and exists (select 1 from jsonb_array_elements(lab.award_steps()) with ordinality as x(s, o)
+                   where x.s ->> 'kind' = 'stockgod' and x.s ->> 'course' = co.course and x.o - 1 <= cfg.stage_step);
     -- 天使投資獎：走到（或走過）這一場的天使投資獎那一步，且已選了得獎組別，才公開
     update lab.course co set angel_revealed = true
      where co.phase = 'closed' and co.results is not null and not co.angel_revealed and jsonb_array_length(co.angel) > 0
@@ -1071,14 +1113,14 @@ begin
             where lt.course = c and lt.name_key = k group by lt.grp) w;
     v_result := null;
     v_ded := null;
-    -- 頒獎揭曉該場第一名之後才公開
+    -- 頒獎揭曉該場第一名之後才公開；個人名次等股神獎頒完
     if cs.phase = 'closed' and cs.results is not null and cs.revealed then
       if v_role = 'student' then
         -- 用 name_key 比對：名單重新匯入改了大小寫、或帳號名與名單名寫法不同時也找得到
         select i into inv from jsonb_array_elements(cs.results -> 'investors') i where lab.name_key(i ->> 'name') = k;
         if inv is not null then
-          v_result := jsonb_build_object('payout', inv -> 'payout', 'rank', inv -> 'rank',
-                                         'of', jsonb_array_length(cs.results -> 'investors'));
+          v_result := jsonb_build_object('payout', inv -> 'payout', 'rank', case when cs.god_revealed then inv -> 'rank' end,
+                                         'of', case when cs.god_revealed then jsonb_array_length(cs.results -> 'investors') end);
         end if;
         select coalesce((
           select (d ->> 'unspent')::numeric
@@ -1112,6 +1154,54 @@ language sql stable set search_path = '' as $$
     and (h.mark is distinct from 'close' or cs.revealed)
 $$;
 
+-- 信封裡該放誰：天使投資獎、一飛沖天獎是組別，股神獎是人名
+create or replace function lab.envelope_winners(cs lab.course, award text) returns jsonb
+language sql stable set search_path = '' as $$
+  select coalesce(case award
+    when 'angel' then (select jsonb_agg(a.grp order by lab.group_num(a.grp) nulls last, a.grp collate "C") from jsonb_array_elements_text(cs.angel) as a(grp))
+    when 'rocket' then cs.results -> 'rocket'
+    when 'stockgod' then cs.results -> 'stockGods'
+  end, '[]'::jsonb)
+$$;
+
+-- 這一場的三個信封，封盤後才有。from：得獎人是哪一組（只有股神獎有）；packed：放進信封時的得獎名單，還沒放是 null
+create or replace function lab.envelope_list(cs lab.course) returns jsonb
+language sql stable set search_path = '' as $$
+  select case when cs.phase = 'closed' and cs.results is not null then (
+    select jsonb_agg(jsonb_build_object('award', w.award, 'winners', lab.envelope_winners(cs, w.award), 'packed', cs.envelopes -> w.award)
+                     || case when w.award = 'stockgod' then jsonb_build_object('from', (
+                          select coalesce(jsonb_agg(i ->> 'group' order by g.o), '[]'::jsonb)
+                          from jsonb_array_elements_text(cs.results -> 'stockGods') with ordinality as g(name, o)
+                          join jsonb_array_elements(cs.results -> 'investors') i on i ->> 'name' = g.name)) else '{}'::jsonb end
+                     order by w.o)
+    from (values (1, 'angel'), (2, 'rocket'), (3, 'stockgod')) as w(o, award)) else '[]'::jsonb end
+$$;
+
+-- 信封放好了（後台和負責放卡片的助理共用）：回傳錯誤，成功是 null。
+-- p_winners＝畫面上看到的得獎名單，和現在的不一樣就不收；null＝還沒放（按錯時收回）
+create or replace function lab.pack_envelope(p_course text, p_award text, p_winners jsonb) returns jsonb
+language plpgsql volatile set search_path = '' as $$
+declare
+  v_winners jsonb := case when jsonb_typeof(p_winners) = 'array' then p_winners end;
+  cs lab.course;
+begin
+  if p_course is null or p_course not in ('wed', 'thu') then return lab.err('bad_course', '場次錯誤'); end if;
+  if p_award is null or p_award not in ('angel', 'rocket', 'stockgod') then return lab.err('bad_award', '沒有這個獎'); end if;
+  select * into cs from lab.course co where co.course = p_course for update;
+  if v_winners is not null then
+    if cs.phase <> 'closed' or cs.results is null then return lab.err('bad_phase', '封盤之後才知道得獎組'); end if;
+    if jsonb_array_length(v_winners) = 0 then return lab.err('no_winner', '還沒有得獎組'); end if;
+    if v_winners <> lab.envelope_winners(cs, p_award) then return lab.err('winners_changed', '得獎組剛剛換了，請看一下再放'); end if;
+  end if;
+  update lab.course co
+     set envelopes = case when v_winners is null then co.envelopes - p_award else co.envelopes || jsonb_build_object(p_award, v_winners) end
+   where co.course = p_course;
+  -- 後台和助理的手機都要看到最新的
+  perform lab.bump();
+  return null;
+end
+$$;
+
 create or replace function lab.admin_course(c text) returns jsonb
 language sql stable set search_path = '' as $$
   select jsonb_build_object(
@@ -1119,6 +1209,8 @@ language sql stable set search_path = '' as $$
     'groups', to_jsonb(lab.groups(c)),
     'angel', cs.angel,
     'revealed', cs.revealed,
+    'godRevealed', cs.god_revealed,
+    'envelopes', lab.envelope_list(cs),
     'order', to_jsonb(lab.present_order(c)),
     'orderSet', exists (select 1 from jsonb_array_elements_text(cs.present_order) e(grp) where e.grp = any (lab.groups(c))),
     'students', coalesce((
@@ -1165,7 +1257,7 @@ language sql stable set search_path = '' as $$
                from lab.slide sl),
     'accounts', (select coalesce(jsonb_agg(jsonb_build_object('name', a.name, 'role', a.role,
                    'hasPassword', a.pw_hash is not null, 'locked', lab.login_locked_until(a) is not null,
-                   'pin', a.pin, 'fails', a.fails, 'loggedIn', a.login_at is not null)
+                   'pin', a.pin, 'fails', a.fails, 'loggedIn', a.login_at is not null, 'keeper', a.keeper)
                    order by array_position(array['admin', 'student', 'mentor', 'teacher', 'staff', 'guest'], a.role), a.name collate "C"), '[]'::jsonb)
                  from lab.account a
                  where a.role <> 'student' or exists (select 1 from lab.roster r where r.name_key = a.name_key))
@@ -1304,6 +1396,46 @@ begin
   perform lab.expire_due(v_active);
   perform lab.mark_present(v_active, v_key);
   return lab.me(v_key);
+end
+$$;
+
+-- 負責放卡片的助理：三個信封要放誰、放好了沒。不是負責的人回傳 {keeper: false}；
+-- 已經在另一支手機打開過（見 account.keeper_session）：envelopes 是 null
+create or replace function lab.keeper_view(k text, p_session text) returns jsonb
+language sql stable set search_path = '' as $$
+  select coalesce((
+    select jsonb_build_object('keeper', true, 'envelopes', case when a.keeper_session = p_session then
+             (select jsonb_object_agg(cs.course, lab.envelope_list(cs)) from lab.course cs) end)
+    from lab.account a where a.name_key = k and a.role = 'staff' and a.keeper), jsonb_build_object('keeper', false))
+$$;
+
+create or replace function public.lab_keeper(token text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_key text := lab.session_key(token);
+  v_session text := lab.token_hash(token);
+begin
+  if v_key is null then return lab.err('bad_session', '請重新登入'); end if;
+  -- 還沒有手機打開過，或那支手機已經登出：就是這一支
+  update lab.account a set keeper_session = v_session
+   where a.name_key = v_key and a.role = 'staff' and a.keeper and a.keeper_session is distinct from v_session
+     and not exists (select 1 from lab.session s where s.token_hash = a.keeper_session and s.name_key = v_key);
+  return lab.keeper_view(v_key, v_session);
+end
+$$;
+
+create or replace function public.lab_keeper_envelope(token text, course text, award text, winners jsonb default null) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_key text := lab.session_key(token);
+  v_session text := lab.token_hash(token);
+  v_error jsonb;
+begin
+  if v_key is null then return lab.err('bad_session', '請重新登入'); end if;
+  if lab.keeper_view(v_key, v_session) ->> 'envelopes' is null then return lab.err('forbidden', '你不能改得獎信封'); end if;
+  v_error := lab.pack_envelope(course, award, winners);
+  if v_error is not null then return v_error; end if;
+  return lab.keeper_view(v_key, v_session);
 end
 $$;
 
@@ -1458,7 +1590,7 @@ begin
          set phase = 'dark',
              dark_ends_at = now() + make_interval(secs => cs.dark_left_ms / 1000.0),
              results = null, closed_at = null, closed_from = null, dark_left_ms = null, revealed = false,
-             angel_revealed = false,
+             angel_revealed = false, god_revealed = false,
              -- 封盤期間不算報告時間：正在報告的組從取消封盤這一刻接著計時
              presenting_at = cs.presenting_at + (now() - cs.closed_at)
        where lab.course.course = v_course;
@@ -1466,10 +1598,11 @@ begin
       update lab.course
          set phase = 'open', dark_at = null, dark_ends_at = null, dark_history_id = null,
              results = null, closed_at = null, closed_from = null, dark_left_ms = null, revealed = false,
-             angel_revealed = false,
+             angel_revealed = false, god_revealed = false,
              presenting_at = cs.presenting_at + (now() - cs.closed_at)
        where lab.course.course = v_course;
     end if;
+    perform lab.leave_awards(-1);
 
   else
     return lab.err('bad_action', '未知的操作');
@@ -1563,6 +1696,36 @@ begin
 end
 $$;
 
+-- 得獎信封放好了；winners 不給＝還沒放（見 lab.pack_envelope）
+create or replace function public.lab_admin_envelope(pw text, course text, award text, winners jsonb default null) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_error jsonb;
+begin
+  if not lab.check_admin(pw) then return lab.admin_denied(); end if;
+  -- 分成兩句：同一句裡 admin_overview 看不到剛剛改的
+  v_error := lab.pack_envelope(course, award, winners);
+  if v_error is not null then return v_error; end if;
+  return lab.admin_overview();
+end
+$$;
+
+-- 哪一位助理負責放卡片：打開後，他登入會多一頁「得獎信封」。之前登入的手機都要重新登入，第一支打開的才看得到；換手機就關掉再打開一次
+create or replace function public.lab_admin_keeper(pw text, name text, keeper boolean) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_key text := lab.name_key(name);
+  v_keeper boolean := coalesce(keeper, false);
+begin
+  if not lab.check_admin(pw) then return lab.admin_denied(); end if;
+  update lab.account a set keeper = v_keeper, keeper_session = null where a.name_key = v_key and a.role = 'staff';
+  if not found then return lab.err('not_found', '找不到這位助理'); end if;
+  if v_keeper then delete from lab.session s where s.name_key = v_key; end if;
+  perform lab.bump();
+  return lab.admin_overview();
+end
+$$;
+
 -- 發表順序（1/7 抽籤）：groups 依上台先後排列；傳空陣列＝清除（依組號）
 create or replace function public.lab_admin_order(pw text, course text, groups jsonb) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
@@ -1605,8 +1768,10 @@ begin
   update lab.course
      set phase = 'pending', opened_at = null, dark_at = null, dark_ends_at = null, closed_at = null,
          dark_history_id = null, closed_from = null, dark_left_ms = null, results = null, revealed = false,
-         presenting = null, presenting_at = null, presented = '{}'::jsonb, angel = '[]'::jsonb, angel_revealed = false
+         presenting = null, presenting_at = null, presented = '{}'::jsonb, angel = '[]'::jsonb, angel_revealed = false,
+         god_revealed = false, envelopes = '{}'::jsonb
    where lab.course.course = v_course;
+  perform lab.leave_awards(-1);
   perform lab.bump();
   return lab.admin_overview();
 end
@@ -2084,7 +2249,7 @@ begin
             v_pw := lab.random_password();
             v_passwords := v_passwords || jsonb_build_array(jsonb_build_object('name', v_name, 'password', v_pw));
           end if;
-          update lab.account set role = v_role, name = v_name where name_key = v_key;
+          update lab.account a set role = v_role, name = v_name, keeper = a.keeper and v_role = 'staff' where a.name_key = v_key;
           if v_pw is not null then perform lab.set_password(v_key, v_pw); end if;
         end if;
         v_updated := v_updated + 1;
@@ -2169,7 +2334,8 @@ begin
     'lab_login(text, text)', 'lab_admin_page(text, text, double precision)', 'lab_admin_page_save(text, text, text)', 'lab_logout(text)', 'lab_group_cover(text, text)', 'lab_slide_image(bigint)',
     'lab_admin_stage(text, text, integer)', 'lab_admin_group(text, text, text, text, text, boolean)',
     'lab_admin_slides(text, jsonb)', 'lab_admin_account_save(text, jsonb, boolean)', 'lab_admin_account_delete(text, text)',
-    'lab_admin_present(text, text, text)', 'lab_admin_angel(text, text, jsonb)', 'lab_admin_order(text, text, jsonb)',
+    'lab_admin_present(text, text, text)', 'lab_admin_angel(text, text, jsonb)', 'lab_admin_envelope(text, text, text, jsonb)', 'lab_admin_keeper(text, text, boolean)',
+    'lab_keeper(text)', 'lab_keeper_envelope(text, text, text, jsonb)', 'lab_admin_order(text, text, jsonb)',
     'lab_admin_present_jump(text, text, text)'
   ] loop
     execute format('revoke all on function public.%s from public', fn);

@@ -60,9 +60,9 @@ export async function reset(opts: { darkMs?: number; roster?: RosterEntry[] } = 
       (1, 'title', '業師總結', '期末提報「這個殼以！」', ''), (2, 'recap', '數字回顧', '', ''), (3, 'text', '謝謝大家', 'TNDA · Next D', '');
     update lab.course set phase = 'pending', opened_at = null, dark_at = null, dark_ends_at = null,
       closed_at = null, dark_history_id = null, closed_from = null, dark_left_ms = null, results = null, revealed = false,
-      presenting = null, presenting_at = null, presented = '{}'::jsonb, angel = '[]'::jsonb, angel_revealed = false, angel_confirmed_at = null, present_order = '[]'::jsonb;
+      presenting = null, presenting_at = null, presented = '{}'::jsonb, angel = '[]'::jsonb, angel_revealed = false, god_revealed = false, envelopes = '{}'::jsonb, angel_confirmed_at = null, present_order = '[]'::jsonb;
     -- 活動當天才跑測試也一樣：第一組上台固定在 10 天後（未開盤時先上來填互評不算到場）
-    update lab.event set wed_start = now() + interval '10 days', thu_start = now() + interval '10 days 2 hours', official_at = null, test_mode = false, placement_open = true;
+    update lab.event set wed_start = now() + interval '10 days', thu_start = now() + interval '10 days 2 hours', official_at = null, test_mode = false, placement_open = true, placement_close_at = null;
     update lab.config set active = 'wed', stage_mode = 'market', stage_step = 0, version = version + 1;
   `);
   await db.pg.query('update lab.config set dark_ms = $1 where id = 1', [opts.darkMs ?? 60_000]);
@@ -111,7 +111,7 @@ export const me = async (name: string, at = base) => {
 };
 /** 頒獎揭曉某一場（測試結算時直接公開，頒獎流程另外測） */
 export async function reveal(course: string) {
-  await db.pg.query('update lab.course set revealed = true where course = $1', [course]);
+  await db.pg.query('update lab.course set revealed = true, god_revealed = true where course = $1', [course]);
   await db.pg.exec('update lab.config set version = version + 1 where id = 1');
 }
 export const invest = async (name: string, grp: string, amount: number, course = 'wed') => {

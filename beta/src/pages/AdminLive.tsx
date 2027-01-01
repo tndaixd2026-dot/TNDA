@@ -2,14 +2,17 @@
 // 系統依目前狀態判斷「走到哪、下一步做什麼」；流程外的操作收在「備用操作」。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { clockTime, countdown, wan } from '../../shared/format.ts';
+import { cardLines } from '../../shared/envelope.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import { PRESENT_STAGES, PRESENT_WINDOW_MS } from '../../shared/rules.ts';
 import { COURSE_IDS, COURSE_SHORT, courseLabel, type AdminOverview, type CourseId, type PublicState } from '../../shared/types.ts';
 import { scoreText, type AdminScoreCourse, type AdminScoring } from '../../shared/score.ts';
 import { PhaseBadge, pad2, seriesColor } from '../ui/common.tsx';
 import { ArmButton, type ConfirmOptions } from '../ui/confirm.tsx';
+import { OPEN_MS } from '../ui/motion.ts';
 import { presentingNow, type PresentingNow } from '../ui/Presenting.tsx';
 import type { Music } from '../ui/use-music.ts';
+import { EnvelopePanel, envelopesLeft } from './AdminEnvelopes.tsx';
 import { MusicCard } from './AdminMusic.tsx';
 import type { StageMode } from '../../shared/screens.ts';
 import { PollNote, StartCard, allClean, anyPresented, forgetConfirm, goAdminTab, lostConfirm, rehearsalCount, useScoring, type Polled } from './AdminScores.tsx';
@@ -56,6 +59,11 @@ interface MainAction {
   tone?: 'accent' | 'dark';
 }
 
+/** 走到拆信封那一步以後，多久才收「公布」：業師還沒唸完，馬上再按一下是手滑 */
+const SEALED_MS = 2000;
+/** 公布以後，多久才收「下一步」：「公布」連按兩下，不會把剛拆開的信封跳過去 */
+const SHOWN_MS = OPEN_MS + 1500;
+
 export function LiveTab({ ctx }: { ctx: AdminCtx }) {
   const { ov, pub, now, busy, act, ask } = ctx;
   const st = ov.stage;
@@ -82,9 +90,21 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
   const sending = useRef(false);
   const latest = useRef({ step: st.step, total: st.total, busy });
   latest.current = { step: st.step, total: st.total, busy };
+  const sealed = st.mode === 'awards' && st.scene.kind === 'envelope' ? st.scene : null;
+  // 剛走到這一步，先不收往前的（按鈕也會變灰）。已經公布過、按「上一步」回來的信封不用等
+  const arrived = useRef({ key: '', until: 0 });
+  const here = `${st.mode}:${st.step}`;
+  if (arrived.current.key !== here) {
+    const pc = sealed && pub.courses[sealed.course];
+    const open = pc && (sealed.award === 'angel' ? pc.angel !== null : sealed.award === 'rocket' ? pc.revealed : pc.godRevealed);
+    const shown = st.mode === 'awards' && (st.scene.kind === 'angel' || st.scene.kind === 'rocket' || st.scene.kind === 'stockgod');
+    arrived.current = { key: here, until: Date.now() + (sealed ? (open ? 0 : SEALED_MS) : shown ? SHOWN_MS : 0) };
+  }
+  const held = Date.now() < arrived.current.until;
   async function go(step: number) {
     const cur = latest.current;
     if (sending.current || cur.busy || step < 0 || step >= cur.total || step === cur.step) return;
+    if (step > cur.step && Date.now() < arrived.current.until) return;
     sending.current = true;
     try {
       await act('lab_admin_stage', { action: 'goto', step });
@@ -118,7 +138,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
   }, [st.mode]);
 
   // ---------- 下一步是什麼 ----------
-  const unrevealed = courses.filter((c) => pub.courses[c].phase === 'closed' && !ov.courses[c].revealed);
+  const unrevealed = courses.filter((c) => pub.courses[c].phase === 'closed' && !ov.courses[c].godRevealed);
   const unrevealedText = `${unrevealed.map(courseLabel).join('、')}的結果還沒在頒獎揭曉，切過去會立刻公開到所有手機（不能收回）`;
   const endAction: MainAction = {
     key: 'end',
@@ -146,7 +166,23 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
         };
 
   let main: MainAction | null = null;
-  if (st.mode === 'awards') {
+  if (sealed) {
+    const { award, course } = sealed;
+    const envelope = ov.courses[course].envelopes.find((e) => e.award === award);
+    const winners = envelope ? cardLines(course, envelope) : [];
+    main = {
+      key: 'awards',
+      label: '公布 →',
+      hint:
+        winners.length > 1
+          ? `${winners.length} ${award === 'stockgod' ? '人' : '組'}同分，全部唸完再按：${winners.join('、')}`
+          : winners.length > 0
+            ? `業師唸完再按：${winners[0]}`
+            : '還沒確認得獎組，公布會是空的',
+      tier: 1,
+      run: () => void go(st.step + 1),
+    };
+  } else if (st.mode === 'awards') {
     main =
       st.step < st.total - 1
         ? { key: 'awards', label: '下一步 →', hint: st.awardLabels[st.step + 1], tier: 1, run: () => void go(st.step + 1) }
@@ -227,7 +263,8 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
         run: () => goAdminTab('scores'),
       };
     } else {
-      main = { key: 'awards', label: '開始頒獎', hint: '大螢幕切到頒獎典禮', tier: 2, run: () => void stage('awards', '大螢幕：頒獎典禮') };
+      const envs = envelopesLeft(ov, courses);
+      main = { key: 'awards', label: '開始頒獎', hint: envs > 0 ? `還有 ${envs} 個得獎信封沒放好` : '大螢幕切到頒獎典禮', tier: 2, run: () => void stage('awards', '大螢幕：頒獎典禮') };
     }
   }
 
@@ -235,7 +272,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
     <div class="live">
       <div class="live-main">
         <NowPanel ctx={ctx} courses={courses} live={live} next={next} />
-        {main && <MainButton a={main} busy={busy} ask={ask} />}
+        {main && <MainButton a={main} busy={busy || (stepping && held)} ask={ask} />}
         {st.mode === 'market' && leftover > 0 && poll.data && <StartCard ctx={ctx} poll={poll} sc={poll.data} />}
         {stepping && (
           <div class="live-prev">
@@ -246,6 +283,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
           </div>
         )}
         {st.mode === 'market' && allClosed && <AngelPicker ctx={ctx} poll={poll} courses={courses} />}
+        {(st.mode === 'market' || st.mode === 'awards') && <EnvelopePanel ctx={ctx} courses={courses} />}
         {st.mode === 'market' && courses.includes(A) && (pcA.phase === 'pending' || pcA.phase === 'open' || pcA.phase === 'dark') && (
           <Participation ctx={ctx} c={A} remind={(pcA.phase === 'open' && !next) || pcA.phase === 'dark'} />
         )}
@@ -349,7 +387,7 @@ function NowPanel({ ctx, courses, live, next }: { ctx: AdminCtx; courses: Course
       <section class="now">
         {head}
         <div class="now-big">已封盤</div>
-        <div class="now-sub">{ov.courses[A].revealed ? '結果已在頒獎揭曉' : '結果保密，頒獎時才揭曉'}</div>
+        <div class="now-sub">{ov.courses[A].godRevealed ? '結果已在頒獎揭曉' : '結果保密，頒獎時才揭曉'}</div>
       </section>
     );
   }
@@ -604,7 +642,7 @@ function Backup({
     if (await ask(o)) await fn();
   }
   const other = courses.find((c) => c !== A);
-  const unrevealed = courses.filter((c) => pub.courses[c].phase === 'closed' && !ov.courses[c].revealed);
+  const unrevealed = courses.filter((c) => pub.courses[c].phase === 'closed' && !ov.courses[c].godRevealed);
   const notClosed = courses.filter((c) => pub.courses[c].phase !== 'closed');
   const noAngel = courses.filter((c) => pub.courses[c].phase === 'closed' && ov.courses[c].angel.length === 0);
   const awardsWarn = [
@@ -655,7 +693,7 @@ function Backup({
             class="btn"
             disabled={busy || pc.phase !== 'closed'}
             onClick={() =>
-              guarded({ title: '取消封盤？', body: `回到${reopenLabel}，大家可以繼續投，原本的投資都在`, ok: '取消封盤', cancel: '先不要' }, () => phase(A, 'reopen', `已回到${reopenLabel}`))
+              guarded({ title: '取消封盤？', body: `回到${reopenLabel}，大家可以繼續投，原本的投資都在${st.mode === 'market' ? '' : '。大螢幕會回到盤況畫面，頒獎要重新開始'}`, ok: '取消封盤', cancel: '先不要' }, () => phase(A, 'reopen', `已回到${reopenLabel}`))
             }
           >
             取消封盤
@@ -776,7 +814,7 @@ function Timeline({
     const text = on ? '進行中' : nowKey === key ? '下一步' : done ? '已完成' : '';
     return text && <span class="ads-sr">（{text}）</span>;
   };
-  const allRevealed = courses.length > 0 && courses.every((c) => ov.courses[c].revealed);
+  const allRevealed = courses.length > 0 && courses.every((c) => ov.courses[c].godRevealed);
   const allAngel = courses.every((c) => ov.courses[c].angel.length > 0);
   const sumDone = st.mode === 'end' || (st.mode === 'summary' && st.step === st.total - 1);
   const nowRef = useRef<HTMLOListElement>(null);

@@ -141,6 +141,8 @@ export interface PublicCourse {
   closedAt: number | null;
   /** 封盤後，頒獎已揭曉這一場第一名（之後各組金額、結果才公開） */
   revealed: boolean;
+  /** 股神獎也頒了（在這之前 results.stockGods 是空的、個人名次是 null） */
+  godRevealed: boolean;
   /** 正在報告的組與開始時間（時段加權用）；沒有組在報告、或已封盤時為 null */
   presenting: { group: string; startedAt: number } | null;
   /** 各組最近一次開始報告的時間（組別 → 毫秒） */
@@ -169,9 +171,33 @@ export interface PublicState {
   event: EventInfo;
 }
 
+/** 一場的三個獎，照頒獎的順序 */
+export type AwardId = 'angel' | 'rocket' | 'stockgod';
+export const AWARD_LABEL: Record<AwardId, string> = { angel: 'TNDA 天使投資獎', rocket: '一飛沖天獎', stockgod: '股神獎' };
+
+/** 得獎信封（後台）：裡面該放誰、放好了沒 */
+export interface Envelope {
+  award: AwardId;
+  /** 組別；股神獎是人名。天使投資獎還沒確認、沒有人投資時是空的 */
+  winners: string[];
+  /** 股神獎才有：每一位是哪一組，順序和 winners 一樣 */
+  from?: string[];
+  /** 放進信封時的得獎名單；還沒放是 null */
+  packed: string[] | null;
+}
+/** 負責放得獎卡片的助理看到的（lab_keeper）。封盤後那一場才有信封；null＝已經在另一支手機打開了 */
+export type KeeperView = { keeper: false } | { keeper: true; envelopes: Record<CourseId, Envelope[]> | null };
+/** none：還沒有得獎組；todo：還沒放；done：放好了；changed：放好以後得獎組換了 */
+export function envelopeState(e: Envelope): 'none' | 'todo' | 'done' | 'changed' {
+  if (e.packed) return JSON.stringify(e.packed) === JSON.stringify(e.winners) ? 'done' : 'changed';
+  return e.winners.length === 0 ? 'none' : 'todo';
+}
+
 /** 頒獎的一步（伺服器依兩場的結果產生） */
 export type AwardScene =
   | { kind: 'title'; label: string }
+  /** 業師在台上拆信封、唸出得獎組：大螢幕只有封好的信封，資料裡也沒有得獎組 */
+  | { kind: 'envelope'; label: string; course: CourseId; award: AwardId }
   | { kind: 'intro'; label: string; course: CourseId; groups: number; investors: number; students: number }
   /** hidden：這一場還沒揭曉（頒獎中途有場次封盤／取消封盤讓步驟移位時），groups 為空 */
   | { kind: 'podium' | 'rocket'; label: string; course: CourseId; rank: number; hidden?: boolean; groups: (PublicGroupResult & GroupShowcase)[] }
@@ -230,7 +256,7 @@ export interface MyCourse {
   invested: number;
   remaining: number;
   /** 封盤後：有投資才有個人名次（分母只算有投資的人） */
-  /** 業師、老師、助理、來賓：rank、of 為 null（不參加股神獎） */
+  /** 業師、老師、助理、來賓：rank、of 為 null（不參加股神獎）。學生在股神獎頒完之前也是 null */
   result: { payout: number; rank: number | null; of: number | null } | null;
   /** 封盤後：因為自己沒投完而從自己那組倒扣的金額；沒登入過的人不倒扣 */
   deducted: number | null;
@@ -265,6 +291,10 @@ export interface AdminCourse {
   angel: string[];
   /** 這一場的結果已在頒獎揭曉（公開到手機） */
   revealed: boolean;
+  /** 股神獎也揭曉了 */
+  godRevealed: boolean;
+  /** 得獎信封，封盤後才有 */
+  envelopes: Envelope[];
   /** 實際的上台順序（設定過的組照設定排，其餘依組號） */
   order: string[];
   /** 管理員設定過上台順序 */
@@ -298,6 +328,8 @@ export interface AdminAccount {
   /** 上次登入成功之後連續輸錯幾次 */
   fails: number;
   loggedIn: boolean;
+  /** 助理才會是 true：負責放得獎卡片，封盤後看得到得獎組 */
+  keeper: boolean;
 }
 
 export interface AdminSlide {

@@ -161,6 +161,8 @@ alter table lab.placement add column if not exists work text not null default ''
 alter table lab.group_info add column if not exists work_hint text not null default '';
 -- 還收不收；助教在後台關掉以後，學生只能看
 alter table lab.event add column if not exists placement_open boolean not null default true;
+-- 截止時間：到了就自動停止收件，助教可以延長。null＝沒有設定
+alter table lab.event add column if not exists placement_close_at timestamptz default '2027-01-11 12:00+08';
 
 -- 由分數確認出來的得獎組（手動選獎時是 null）
 alter table lab.course add column if not exists angel_confirmed_at timestamptz;
@@ -417,6 +419,12 @@ begin
 end
 $$;
 
+-- 道具擺位還收不收：助教沒有關掉，也還沒到截止時間
+create or replace function lab.placement_is_open() returns boolean
+language sql stable set search_path = '' as $$
+  select e.placement_open and (e.placement_close_at is null or now() < e.placement_close_at) from lab.event e where e.id = 1
+$$;
+
 -- 公開的當天時間（沒有任何分數或互評內容）
 create or replace function lab.public_event() returns jsonb
 language plpgsql stable set search_path = '' as $$
@@ -432,7 +440,8 @@ begin
       'orders', jsonb_build_object('wed', to_jsonb(lab.present_order('wed')), 'thu', to_jsonb(lab.present_order('thu'))),
       'peerOpenAt', lab.ms(e.peer_open_at),
       'peerCloseAt', lab.ms(e.peer_close_at),
-      'placementOpen', e.placement_open,
+      'placementOpen', lab.placement_is_open(),
+      'placementCloseAt', lab.ms(e.placement_close_at),
       -- 最後一次有人存擺位的時間：變了就重新問自己那一組的內容
       'placementAt', coalesce((select lab.ms(max(p.updated_at)) from lab.placement p), 0),
       'tvScene', e.tv_scene,
@@ -973,7 +982,7 @@ begin
     on conflict (name_key) do update set role = 'mentor', name = excluded.name;
   elsif acc.role <> 'mentor' then
     -- 原本是老師、助理或來賓：改成業師時一定要換密碼，原本的登入也失效
-    update lab.account set role = 'mentor', name = v_name where name_key = v_key;
+    update lab.account set role = 'mentor', name = v_name, keeper = false where name_key = v_key;
     v_new := true;
   end if;
   if v_new or coalesce(reset_password, false) or v_pw is not null then
@@ -1571,7 +1580,8 @@ $$;
 create or replace function lab.placement_state(k text) returns jsonb
 language sql stable set search_path = '' as $$
   select jsonb_build_object(
-    'open', e.placement_open,
+    'open', lab.placement_is_open(),
+    'closeAt', lab.ms(e.placement_close_at),
     'courses', coalesce((
       select jsonb_agg(jsonb_build_object(
         'course', me.course, 'group', me.grp, 'stage', lab.stage_id(me.course, me.grp),
@@ -1630,7 +1640,7 @@ begin
   end if;
   -- 同一組的兩個人同時存：排隊，後到的那個人才看得到前一個人存的
   perform 1 from lab.event e where e.id = 1 for update;
-  if not coalesce((select e.placement_open from lab.event e where e.id = 1), false) then
+  if not coalesce(lab.placement_is_open(), false) then
     return lab.err('placement_closed', '道具擺位已經截止，要改請找助教');
   end if;
   if jsonb_typeof(form -> 'code') = 'string' and form ->> 'code' ~ '^[0-3](-([0-9a-z]{5}){1,5})?$' then v_code := form ->> 'code'; end if;
@@ -1675,7 +1685,9 @@ $$;
 create or replace function lab.admin_placement() returns jsonb
 language sql stable set search_path = '' as $$
   select jsonb_build_object(
-    'open', e.placement_open,
+    'open', lab.placement_is_open(),
+    'closeAt', lab.ms(e.placement_close_at),
+    'now', lab.ms(now()),
     'codes', lab.placement_codes(),
     'works', lab.placement_works(),
     'groups', coalesce((
@@ -1699,12 +1711,27 @@ begin
 end
 $$;
 
--- 開始收、停止收
+-- 開始收、停止收。過了截止時間才重新開放：原本的截止時間不算了，收到助教再關掉為止
 create or replace function public.lab_admin_placement_open(pw text, on_off boolean) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 begin
   if not lab.check_admin(pw) then return lab.admin_denied(); end if;
-  update lab.event e set placement_open = coalesce(on_off, true) where e.id = 1;
+  update lab.event e
+     set placement_open = coalesce(on_off, true),
+         placement_close_at = case when coalesce(on_off, true) and e.placement_close_at <= now() then null else e.placement_close_at end
+   where e.id = 1;
+  perform lab.bump();
+  return lab.admin_placement();
+end
+$$;
+
+-- 改截止時間（until：毫秒）。已經截止或關掉的，會重新開始收
+create or replace function public.lab_admin_placement_close(pw text, until bigint) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if not lab.check_admin(pw) then return lab.admin_denied(); end if;
+  if until is null or until > 4102444800000 or until <= lab.ms(now()) then return lab.err('bad_time', '請選還沒到的時間'); end if;
+  update lab.event e set placement_open = true, placement_close_at = to_timestamp(until / 1000.0) where e.id = 1;
   perform lab.bump();
   return lab.admin_placement();
 end
@@ -1732,7 +1759,8 @@ begin
     'lab_admin_peer_extend(text, text, text, bigint)', 'lab_admin_peer_extend_rest(text, text, bigint)', 'lab_admin_peer_adjust(text, text, text, numeric, text)',
     'lab_admin_materials(text)', 'lab_admin_material_save(text, text, text, jsonb)',
     'lab_admin_grades_save(text, text, jsonb, boolean)', 'lab_admin_export(text)',
-    'lab_placement(text)', 'lab_placement_save(text, text, jsonb, numeric)', 'lab_admin_placement(text)', 'lab_admin_placement_open(text, boolean)'
+    'lab_placement(text)', 'lab_placement_save(text, text, jsonb, numeric)', 'lab_admin_placement(text)', 'lab_admin_placement_open(text, boolean)',
+    'lab_admin_placement_close(text, bigint)'
   ] loop
     execute format('revoke all on function public.%s from public', fn);
     if has_role then

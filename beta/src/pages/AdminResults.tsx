@@ -55,7 +55,7 @@ function CourseResults({ ctx, c }: { ctx: AdminCtx; c: CourseId }) {
           <Eyebrow>{courseLabel(c)}</Eyebrow>
         </h2>
         <PhaseBadge phase={pc.phase} />
-        {closed && <span class={ov.courses[c].revealed ? 'order-saved' : 'muted'}>{ov.courses[c].revealed ? '已在頒獎揭曉' : '尚未揭曉（頒獎時才公開）'}</span>}
+        {closed && <span class={ov.courses[c].godRevealed ? 'order-saved' : 'muted'}>{ov.courses[c].godRevealed ? '已在頒獎揭曉' : '尚未揭曉（頒獎時才公開）'}</span>}
       </div>
       {!closed && <p class="muted">封盤後才有結果</p>}
       {closed && r && (
