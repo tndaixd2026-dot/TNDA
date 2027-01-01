@@ -48,14 +48,15 @@ const stage = (action: string, step?: number) => call<AdminOverview & Err>('lab_
 const start = () => reset({ roster: SCORE_ROSTER });
 
 describe('權限', () => {
-  it('不用登入就能呼叫的只有盤況、走勢、登入、圖片、電視場景、現場模擬圖和現在播的歌；其他都要憑證或後台密碼', async () => {
+  it('不用登入就能呼叫的只有盤況、走勢、登入、圖片、電視場景、現場模擬圖、現在播的歌和已公布的股神大頭；其他都要憑證或後台密碼', async () => {
     const { rows } = await db.pg.query<{ name: string; args: string[] | null }>(
       `select p.proname as name, p.proargnames as args from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'public' and p.proname like 'lab\\_%' order by 1`);
     const open = rows.filter((r) => !r.args?.includes('token') && !r.args?.includes('pw')).map((r) => r.name);
     // lab_tv_page 是中場投到電視的場景：電視不登入，內容已經拿掉姓名（bundleTv）
     // lab_preview_page 是登入頁的模擬圖：有學生和業師的名字，主辦已決定公開；lab_now_playing 只有歌名、歌手和封面
-    expect(open).toEqual(['lab_group_cover', 'lab_history', 'lab_login', 'lab_now_playing', 'lab_preview_page', 'lab_slide_image', 'lab_state', 'lab_tv_page']);
+    // lab_god_faces 只給大螢幕上已經公布名字的股神（faces.test.ts）
+    expect(open).toEqual(['lab_god_faces', 'lab_group_cover', 'lab_history', 'lab_login', 'lab_now_playing', 'lab_preview_page', 'lab_slide_image', 'lab_state', 'lab_tv_page']);
   });
 
   it('後台的每一個函式：密碼錯、密碼空白都只拿到錯誤訊息', async () => {
@@ -65,7 +66,7 @@ describe('權限', () => {
        where n.nspname = 'public' and 'pw' = any (p.proargnames)`);
     expect(rows.length).toBeGreaterThanOrEqual(30);
     const sample: Record<string, unknown> = {
-      course: 'wed', grp: W1, name: '甲', item: 'creative', entries: [], items: [], groups: [], slides: [], courses: {}, patch: {},
+      course: 'wed', grp: W1, name: '甲', item: 'creative', entries: [], items: [], groups: [], slides: [], courses: {}, patch: {}, faces: {},
       action: 'close', stage: 'demo', step: 1, on_off: true, apply: true, scene: 'live', password: 'abcd', score: 100, reason: 'x', until: 1,
       reset_password: true, slogan: 'x', cover: null, clear_cover: true, page: 'rehearsal', html: '<html>', who: 'x', status: {}, award: 'angel', winners: [W1], keeper: true,
     };

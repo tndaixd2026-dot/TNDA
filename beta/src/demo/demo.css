@@ -40,10 +40,6 @@ html.screen-mode .demo-page {
   }
 }
 
-.demo-page .join-url {
-  overflow-wrap: anywhere;
-}
-
 /* 預覽版放在別的頁面裡，螢幕常亮一定不能用：不顯示使用者處理不了的提醒 */
 .demo-page .wake {
   display: none;

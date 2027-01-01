@@ -19,13 +19,15 @@ import {
   type PublicGroup,
   type PublicState,
 } from '../../shared/types.ts';
-import { ApiError, rpc, storageGet, storageSet, type Live } from '../api.ts';
+import { ApiError, rpc, storageGet, storageSet } from '../api.ts';
 import { GroupName, groupIndexMap, pad2, useToast } from '../ui/common.tsx';
 import { reducedMotion } from '../ui/motion.ts';
 import { PayoutTable } from '../ui/Payout.tsx';
+import { Face, type FaceSrc } from '../ui/Face.tsx';
 import { PeerIcon } from '../ui/peer/icons.tsx';
 import { nextGroup, presentingNow, StageClock, weightNow, type PresentingNow } from '../ui/Presenting.tsx';
 import { Sparkle, Wan } from '../ui/y2k.tsx';
+import type { PageProps } from './Home.tsx';
 
 const STEP_KEY = 'lab.step';
 const STEPS = [10_000, 50_000, 100_000];
@@ -37,7 +39,7 @@ export function investIdle(): Promise<void> {
 }
 
 /** 投資（學生、業師、來賓共用） */
-export function Market({ token, live, now, onLogout }: { token: string; live: Live; now: number; onLogout: (msg?: string) => void }) {
+export function Market({ token, live, now, face, onLogout }: PageProps) {
   const { pub, me, setMe } = live;
   const toast = useToast();
   const [step, setStepState] = useState(() => {
@@ -115,10 +117,11 @@ export function Market({ token, live, now, onLogout }: { token: string; live: Li
   const mine = me.courses[course];
   const student = me.role === 'student';
   const trading = !!mine && m.kind === 'on';
+  const who: Who = { name: me.name, face };
   // 封盤了、還沒揭曉：只列自己投了什麼
   const waiting = trading ? [] : COURSE_IDS.filter((c) => me.courses[c] && pub.courses[c].phase === 'closed' && !shown.includes(c));
   const allShown = COURSE_IDS.every((c) => !me.courses[c] || shown.includes(c));
-  const results = shown.map((c) => <MyResult key={c} pc={pub.courses[c]} mine={me.courses[c]!} name={me.name} student={student} both={COURSE_IDS.every((x) => me.courses[x])} ranked={pub.courses[c].godRevealed} />);
+  const results = shown.map((c) => <MyResult key={c} pc={pub.courses[c]} mine={me.courses[c]!} who={who} student={student} both={COURSE_IDS.every((x) => me.courses[x])} ranked={pub.courses[c].godRevealed} />);
 
   return (
     <main class="student">
@@ -138,6 +141,7 @@ export function Market({ token, live, now, onLogout }: { token: string; live: Li
           {trading ? (
             <Trading
               key={course}
+              who={who}
               pub={pub}
               pc={pc}
               mine={mine}
@@ -180,7 +184,7 @@ export function Market({ token, live, now, onLogout }: { token: string; live: Li
               <p>{pub.stage.mode === 'awards' ? '正在頒獎，結果會自動出現在這裡' : '頒獎時，結果會自動出現在這裡'}</p>
             </MomentCard>
           )}
-          {m.kind !== 'wait' && <Upcoming pub={pub} me={me} now={now} course={m.kind === 'before' ? m.course : m.next} />}
+          {m.kind !== 'wait' && <Upcoming who={who} pub={pub} me={me} now={now} course={m.kind === 'before' ? m.course : m.next} />}
         </>
       )}
       {waiting.map((c) => (
@@ -372,6 +376,7 @@ function MyTurn({ pub, me, now }: { pub: PublicState; me: MeState; now: number }
 // ---------- 開盤中 ----------
 
 interface TradingProps {
+  who: Who;
   pub: PublicState;
   pc: PublicCourse;
   mine: MyCourse;
@@ -455,7 +460,7 @@ function Trading(p: TradingProps) {
         {onStage ? row(onStage) : live && <OnStageGroup pc={pc} group={live.group} />}
       </StageCard>
 
-      <Wallet remaining={remaining} invested={invested}>
+      <Wallet who={p.who} remaining={remaining} invested={invested}>
         {canTrade && remaining === 0 && <p>都投完了，封盤前還能改</p>}
         {canTrade && remaining > 0 && pc.phase === 'open' && <p>{closeText(pub, pc, live, now)}</p>}
         {canTrade && remaining > 0 && mine.group && <p>沒投完的錢，會從你們組扣</p>}
@@ -512,16 +517,30 @@ function useInvestSay(alloc: Allocation, remaining: number): string {
   return say;
 }
 
-function Wallet({ remaining, invested, children }: { remaining: number; invested: number; children: ComponentChildren }) {
+/** 自己的名字和名牌上的大頭 */
+interface Who {
+  name: string;
+  face: FaceSrc;
+}
+
+function Wallet({ who, remaining, invested, children }: { who: Who; remaining: number; invested: number; children: ComponentChildren }) {
   return (
     <section class="wallet" aria-label="餘額">
-      <div class="wallet-row">
-        <span>可用餘額</span>
-        <span class="wallet-value">
-          <Wan value={remaining} ms={450} step={10_000} />
-          <small> 萬</small>
-        </span>
-        <span class="wallet-in">已投 {wan(invested)} 萬</span>
+      <div class="wallet-head">
+        <Face src={who.face} class="wallet-face" />
+        <div class="wallet-who">
+          <div class="wallet-row">
+            <strong class="wallet-name">{who.name}</strong>
+            <span class="wallet-in">已投 {wan(invested)} 萬</span>
+          </div>
+          <div class="wallet-row">
+            <span>可用餘額</span>
+            <span class="wallet-value">
+              <Wan value={remaining} ms={450} step={10_000} />
+              <small> 萬</small>
+            </span>
+          </div>
+        </div>
       </div>
       {children}
     </section>
@@ -731,14 +750,14 @@ function HowPaid({ current, open }: { current: Parameters<typeof PayoutTable>[0]
 // ---------- 還沒開盤 ----------
 
 /** 下一場：餘額、上台順序和大約時間 */
-function Upcoming({ pub, me, now, course }: { pub: PublicState; me: MeState; now: number; course: CourseId }) {
+function Upcoming({ who, pub, me, now, course }: { who: Who; pub: PublicState; me: MeState; now: number; course: CourseId }) {
   const mine = me.courses[course];
   if (!mine) return <MyTurn pub={pub} me={me} now={now} />;
   const pc = pub.courses[course];
   const idx = groupIndexMap(pc);
   return (
     <>
-      <Wallet remaining={BUDGET} invested={0}>
+      <Wallet who={who} remaining={BUDGET} invested={0}>
         <p>開盤後就能投</p>
       </Wallet>
       <h2 class="mk-title">上台順序</h2>
@@ -799,17 +818,23 @@ function wan2(amount: number): string {
 
 /** 我的報酬＋最終排名（我投的金額寫在每一組下面） */
 /** ranked：大螢幕也拆開股神獎的信封了，才出個人名次 */
-function MyResult({ pc, mine, name, student, both, ranked }: { pc: PublicCourse; mine: MyCourse; name: string; student: boolean; both: boolean; ranked: boolean }) {
+function MyResult({ pc, mine, who, student, both, ranked }: { pc: PublicCourse; mine: MyCourse; who: Who; student: boolean; both: boolean; ranked: boolean }) {
   const results = pc.results;
   if (!results) return null;
   const idx = groupIndexMap(pc);
-  const isGod = student && results.stockGods.some((g) => g.name === name);
+  const isGod = student && results.stockGods.some((g) => g.name === who.name);
   const payout = mine.result ? Math.round(mine.result.payout / 100) * 100 : 0;
   return (
     <>
       <section class="card result-card" id={`result-${pc.course}`}>
         <Sparkle class="result-spark" size={36} color="var(--tnda-orange)" />
-        <h2>{both ? `${courseLabel(pc.course)}的報酬` : '你的報酬'}</h2>
+        <div class="result-who">
+          <Face src={who.face} />
+          <h2>
+            <strong>{who.name}</strong>
+            {both ? `${courseLabel(pc.course)}的報酬` : '你的報酬'}
+          </h2>
+        </div>
         {mine.result ? (
           <>
             <p class={`result-value${wan(payout).length > 5 ? ' result-long' : ''}`}>

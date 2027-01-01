@@ -110,6 +110,13 @@ create table if not exists lab.site_page (
   html text not null,
   updated_at timestamptz not null default now()
 );
+-- 名牌上的像素大頭（52×52 的 PNG，寫成 data URL，一張 1～3 KB）：對應真人的名字，不能放進公開的 Git，所以只存在這裡。
+-- 用 scripts/upload-faces.mjs 放上來；沒有的人網頁顯示破殼小雞
+create table if not exists lab.face (
+  name_key text primary key,
+  face text not null,
+  updated_at timestamptz not null default now()
+);
 -- 登入後發給手機的憑證（存在手機的 localStorage）。資料庫只存 SHA-256：就算資料外流也不能拿來登入
 create table if not exists lab.session (
   token_hash text primary key,
@@ -206,6 +213,7 @@ alter table lab.session enable row level security;
 alter table lab.site_page drop constraint if exists site_page_id_check;
 alter table lab.site_page add constraint site_page_id_check check (id in ('rehearsal', 'tv', 'public'));
 alter table lab.site_page enable row level security;
+alter table lab.face enable row level security;
 alter table lab.group_info enable row level security;
 alter table lab.slide enable row level security;
 alter table lab.lot enable row level security;
@@ -1399,6 +1407,27 @@ begin
 end
 $$;
 
+-- 自己名牌上的大頭。登入後問一次就好，所以不放在定時查詢的 lab_me 裡；沒有就是 null
+create or replace function public.lab_face(token text) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_key text := lab.session_key(token);
+begin
+  if v_key is null then return lab.err('bad_session', '請重新登入'); end if;
+  return jsonb_build_object('face', (select f.face from lab.face f where f.name_key = v_key));
+end
+$$;
+
+-- 股神獎得主的大頭，大螢幕頒獎時用。不用登入，所以只給已經在大螢幕上公布名字的人：{名字: 大頭}
+create or replace function public.lab_god_faces() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_object_agg(g.name, f.face), '{}'::jsonb)
+    from lab.course co
+    cross join lateral jsonb_array_elements_text(co.results -> 'stockGods') as g(name)
+    join lab.face f on f.name_key = lab.name_key(g.name)
+   where co.revealed and co.god_revealed
+$$;
+
 -- 負責放卡片的助理：三個信封要放誰、放好了沒。不是負責的人回傳 {keeper: false}；
 -- 已經在另一支手機打開過（見 account.keeper_session）：envelopes 是 null
 create or replace function lab.keeper_view(k text, p_session text) returns jsonb
@@ -2167,6 +2196,33 @@ begin
 end
 $$;
 
+-- 名牌大頭整批換掉：faces = {名字: data URL}，這次沒有給的人就變回小雞。
+-- 回傳對不上帳號的名字（沒有存）和還沒有大頭的帳號
+create or replace function public.lab_admin_faces_save(pw text, faces jsonb) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if not lab.check_admin(pw) then return lab.admin_denied(); end if;
+  if faces is null or jsonb_typeof(faces) <> 'object' then return lab.err('bad_face', '大頭的格式不對'); end if;
+  if (select count(*) from jsonb_object_keys(faces)) > 300 then return lab.err('bad_face', '一次最多 300 張'); end if;
+  if exists (select 1 from jsonb_each(faces) e
+              where jsonb_typeof(e.value) <> 'string' or length(e.value #>> '{}') > 12000
+                 or (e.value #>> '{}') !~ '^data:image/png;base64,[A-Za-z0-9+/]+=*$') then
+    return lab.err('bad_face', '大頭要是 52×52 的 PNG');
+  end if;
+  delete from lab.face f where not exists (select 1 from jsonb_object_keys(faces) k where lab.name_key(k) = f.name_key);
+  insert into lab.face as f (name_key, face)
+  select a.name_key, max(e.value) from jsonb_each_text(faces) e join lab.account a on a.name_key = lab.name_key(e.key)
+   group by a.name_key
+  on conflict (name_key) do update set face = excluded.face, updated_at = now() where f.face <> excluded.face;
+  return jsonb_build_object(
+    'saved', (select count(*) from lab.face),
+    'unknown', (select coalesce(jsonb_agg(k order by k), '[]'::jsonb) from jsonb_object_keys(faces) k
+                 where not exists (select 1 from lab.account a where a.name_key = lab.name_key(k))),
+    'missing', (select coalesce(jsonb_agg(a.name order by a.name), '[]'::jsonb) from lab.account a
+                 where not exists (select 1 from lab.face f where f.name_key = a.name_key)));
+end
+$$;
+
 -- 帳號：entries = [{name, role: student|mentor|teacher|staff|guest, password?, reset?, unlock?}]
 -- student：名單上要有這個人，設定密碼（生日後四碼）；其他身分：沒有就建立，密碼沒給就產生隨機 4 碼，有給就照給的。
 -- reset：重新產生 4 碼（原本的登入會失效）；unlock：只解除「錯太多次」的鎖定，密碼和登入不變
@@ -2327,7 +2383,7 @@ declare
   has_role boolean;
 begin
   foreach fn in array array[
-    'lab_state(bigint)', 'lab_history(bigint, bigint)', 'lab_me(text)',
+    'lab_state(bigint)', 'lab_history(bigint, bigint)', 'lab_me(text)', 'lab_face(text)', 'lab_god_faces()', 'lab_admin_faces_save(text, jsonb)',
     'lab_invest(text, text, text, numeric)', 'lab_admin_check(text)', 'lab_admin_overview(text)',
     'lab_admin_set_active(text, text)', 'lab_admin_phase(text, text, text)', 'lab_admin_reset(text, text)',
     'lab_admin_roster(text, jsonb, boolean)', 'lab_admin_results(text, text)',

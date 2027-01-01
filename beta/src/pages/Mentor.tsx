@@ -19,6 +19,7 @@ import { useJudge, useLost, type Judge } from '../use-judge.ts';
 import type { PendingScore } from '../save-queue.ts';
 import { Logo, useToast } from '../ui/common.tsx';
 import { useConfirm } from '../ui/confirm.tsx';
+import { Face } from '../ui/Face.tsx';
 import { presentingNow, type PresentingNow } from '../ui/Presenting.tsx';
 import { CriterionCard } from '../ui/score/CriterionCard.tsx';
 import { GroupInfo, useJudgeGroup } from '../ui/score/GroupInfo.tsx';
@@ -237,7 +238,7 @@ export function Mentor(props: PageProps) {
             <span class="mx-short">{connected ? '已連線' : '離線'}</span>
           </span>
           <span class="mx-name">
-            <Icon name="person" size={20} />
+            <Face src={props.face} />
             <span>{me.name}</span>
           </span>
           <button type="button" class="mx-logout" onClick={() => void logout()}>

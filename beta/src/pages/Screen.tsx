@@ -21,7 +21,8 @@ import {
 import { useLive, useNow } from '../api.ts';
 import { LedShow } from '../ui/AwardShow.tsx';
 import { Chart } from '../ui/Chart.tsx';
-import { Eyebrow, GroupName, Logo, PhaseBadge, QrCode, Swatch, THEME, ThemeTag, groupIndexMap, pad2 } from '../ui/common.tsx';
+import { Eyebrow, GroupName, Logo, PhaseBadge, Swatch, THEME, ThemeTag, groupIndexMap, pad2 } from '../ui/common.tsx';
+import { Face, useGodFaces } from '../ui/Face.tsx';
 import { useFlip } from '../ui/motion.ts';
 import { PayoutTable } from '../ui/Payout.tsx';
 import { PresentingBar, presentingNow } from '../ui/Presenting.tsx';
@@ -34,13 +35,6 @@ import { TvBreak, useTvPage, type BreakInfo } from '../ui/TvBreak.tsx';
 import { useWakeLock } from '../ui/wake.ts';
 import { Count, Sparkle, Ticker, Wan, WinBar } from '../ui/y2k.tsx';
 import { ScreenConsole } from './ScreenConsole.tsx';
-
-/** 示範版建置時代入正式的分享網址（沒有就是空字串）；其他版本沒有這個值 */
-declare const __DEMO_URL__: string;
-
-/** 學生頁的網址（QR code 用）：在大螢幕頁的上一層（/…/screen/ → /…/）。示範版沒有可以分享的網址時是 null */
-const JOIN_URL: string | null =
-  import.meta.env.MODE === 'demo' ? __DEMO_URL__ || null : new URL('../', `${location.origin}${location.pathname}`).href;
 
 /** 網址決定這個視窗放什麼：?led、?tv；?course=… 固定顯示某一場的盤況；都沒有就是場控台 */
 function fromUrl(): ScreenId | 'market' | null {
@@ -328,24 +322,9 @@ function ScreenTicker({ pc }: { pc: PublicCourse }) {
   } else if (pc.phase === 'dark') {
     items = ['暗盤中', '金額隱藏', '倒數結束自動封盤', '快投完', ...PAYOUT_TICKER];
   } else {
-    items = ['PitchMarket', ...(JOIN_URL ? ['掃碼加入'] : []), '每人 100 萬', '只能投別組', '可以 all in', ...PAYOUT_TICKER, '等待開盤'];
+    items = ['PitchMarket', '帳號和密碼看名牌背面', '每人 100 萬', '只能投別組', '可以 all in', ...PAYOUT_TICKER, '等待開盤'];
   }
   return <Ticker items={items} class={`screen-ticker ticker-${pc.phase}`} />;
-}
-
-function JoinBox({ big }: { big?: boolean }) {
-  if (!JOIN_URL) return null;
-  return (
-    <div class={`join${big ? ' join-big' : ''}`}>
-      {big && <WinBar title="JOIN.EXE" />}
-      <QrCode text={JOIN_URL} label="掃碼加入" />
-      <div class="join-text">
-        <div class="join-title">手機掃碼加入</div>
-        <div class="join-url">{JOIN_URL.replace(/^https?:\/\//, '').replace(/\/$/, '')}</div>
-        <div class="join-hint">帳號和密碼看名牌背面</div>
-      </div>
-    </div>
-  );
 }
 
 function PendingView({ pub, pc, now, song }: { pub: PublicState; pc: PublicCourse; now: number; song: Song | null }) {
@@ -354,9 +333,10 @@ function PendingView({ pub, pc, now, song }: { pub: PublicState; pc: PublicCours
   const start = startsAt(pub, pc.course, now);
   // 上一場剛封盤、已經切到這一場：現在是中場休息
   const isBreak = COURSE_IDS.some((c) => c !== pc.course && pub.courses[c].phase === 'closed');
+  const order = pub.event.orders[pc.course];
   const dark = darkMs % 60_000 === 0 ? `${darkMs / 60_000} 分鐘` : `${Math.round(darkMs / 1000)} 秒`;
   return (
-    <main class={`screen-pending${JOIN_URL ? '' : ' no-join'}`}>
+    <main class="screen-pending">
       {/* 有放專輯封面時不能有東西疊在上面 */}
       {!song && <Sparkle class="deco-spark p1" size="5rem" color="#fff" />}
       <Sparkle class="deco-spark p2" size="2.4rem" color="#000" />
@@ -380,9 +360,9 @@ function PendingView({ pub, pc, now, song }: { pub: PublicState; pc: PublicCours
         <span class="pending-title-zh">用 100 萬，投你看好的組</span>
       </h1>
       <div class="pending-info">
-        <div class="pending-left">
         <ol class="pending-rules">
           {[
+            '帳號和密碼看名牌背面',
             '每人 100 萬，只能投別組',
             '沒有上限，可以 all in',
             '沒投完的錢，從自己組扣',
@@ -394,17 +374,29 @@ function PendingView({ pub, pc, now, song }: { pub: PublicState; pc: PublicCours
             </li>
           ))}
         </ol>
-        <div class="pending-groups">
-          {pc.groups.map((g) => (
-            <span class="group-chip" key={g.id}>
-              <GroupName id={g.id} index={idx.get(g.id) ?? 0} />
-            </span>
-          ))}
-        </div>
-        </div>
         <PayoutTable size="screen" />
       </div>
-      <JoinBox big />
+      <section class="pending-order">
+        <WinBar title="LINEUP.EXE" />
+        <h2 class="pending-order-title">上台順序</h2>
+        <ol>
+          {order.map((id, i) => {
+            const name = splitGroupLabel(id);
+            return (
+              <li key={id}>
+                <span class="lineup-num">{pad2(i + 1)}</span>
+                <span class="lineup-name">
+                  <span class="lineup-short">
+                    <Swatch index={idx.get(id) ?? 0} />
+                    {name.short}
+                  </span>
+                  {name.nick && <span class="lineup-nick">{name.nick}</span>}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
     </main>
   );
 }
@@ -482,7 +474,6 @@ function LiveView({
             );
           })}
         </ol>
-        <JoinBox />
       </aside>
     </main>
   );
@@ -502,7 +493,6 @@ function DarkView({ pc, now }: { pc: PublicCourse; now: number }) {
         </div>
         <div class="dark-hint">倒數結束自動封盤</div>
         {presentingNow(pc, now) ? <PresentingBar pc={pc} now={now} size="screen" /> : <PayoutTable size="screen" compact />}
-        <JoinBox />
       </div>
       <GroupCarousel pc={pc} />
     </main>
@@ -543,6 +533,7 @@ function WaitingView({ pub, pc, now }: { pub: PublicState; pc: PublicCourse; now
 export function ResultsView({ pc, points, now }: { pc: PublicCourse; points: HistoryPoint[]; now: number }) {
   const results = pc.results;
   const idx = groupIndexMap(pc);
+  const face = useGodFaces(pc);
   if (!results) return <main class="screen-loading">結算中…</main>;
   const ids = pc.groups.map((g) => g.id);
   const rocket = results.groups.filter((g) => results.rocket.includes(g.group));
@@ -580,6 +571,7 @@ export function ResultsView({ pc, points, now }: { pc: PublicCourse; points: His
           <div class="award-winners">
             {gods.slice(0, 6).map((i) => (
               <div key={i.name} class="award-winner">
+                <Face src={face(i.name)} />
                 <span class="award-name">{i.name}</span>
                 <span class="award-sub">{splitGroupLabel(i.group).short}</span>
                 <span class="award-amount">
