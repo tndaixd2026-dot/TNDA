@@ -75,7 +75,6 @@ function demoConfig(): ViteUserConfig {
   const enc = process.env.DEMO_ASSETS ?? 'wasm';
   if (enc !== 'wasm' && enc !== 'raw' && enc !== 'text') throw new Error('DEMO_ASSETS 只能是 wasm、raw、text');
   const localFonts = process.env.DEMO_FONTS === 'local';
-  const publicUrl = process.env.DEMO_URL ?? '';
   const files = demoFiles(__dirname, enc);
   const target = ['es2020', 'safari14', 'chrome87', 'firefox78', 'edge88'];
   // PGlite 裡有 Node 才會走到的程式和用不到的 eval：建置時不用一直提醒
@@ -90,7 +89,6 @@ function demoConfig(): ViteUserConfig {
     define: {
       'import.meta.env.VITE_SUPABASE_URL': '""',
       'import.meta.env.VITE_SUPABASE_ANON_KEY': '""',
-      __DEMO_URL__: JSON.stringify(publicUrl),
       __DEMO_FILES__: JSON.stringify(Object.fromEntries(files.map((f) => [f.key, f.file]))),
     },
     css: { postcss: { plugins: [demoBarCss()] } },

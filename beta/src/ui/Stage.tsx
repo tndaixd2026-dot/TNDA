@@ -7,6 +7,7 @@ import { AWARD_LABEL, courseLabel, type AwardScene, type CourseId, type PublicSt
 import { rpc } from '../api.ts';
 import { AwardArt, usePreloadAwardArt } from './AwardShow.tsx';
 import { THEME, ThemeTag, groupIndexMap, pad2 } from './common.tsx';
+import { Face, useGodFaces } from './Face.tsx';
 import { GroupShowcaseCard, usePreloadCovers } from './Showcase.tsx';
 import { Sparkle, Wan } from './y2k.tsx';
 
@@ -92,7 +93,7 @@ export function AwardsView({ scene, pub }: { scene: AwardScene; pub: PublicState
       return <PodiumView scene={scene} pub={pub} />;
     case 'stockgod':
       if (scene.hidden) return <AwaitReveal course={scene.course} title="股神獎" />;
-      return <GodView scene={scene} />;
+      return <GodView scene={scene} pub={pub} />;
     case 'angel':
       return <AngelView scene={scene} pub={pub} />;
     case 'finale':
@@ -143,7 +144,8 @@ function AwaitReveal({ course, title }: { course: CourseId; title: string }) {
   );
 }
 
-function GodView({ scene }: { scene: Extract<AwardScene, { kind: 'stockgod' }> }) {
+function GodView({ scene, pub }: { scene: Extract<AwardScene, { kind: 'stockgod' }>; pub: PublicState }) {
+  const face = useGodFaces(pub.courses[scene.course]);
   const has = scene.winners.length > 0;
   return (
     <main class="stage stage-god">
@@ -154,6 +156,7 @@ function GodView({ scene }: { scene: Extract<AwardScene, { kind: 'stockgod' }> }
         {!has && <p class="stage-lead">無人投資</p>}
         {scene.winners.slice(0, 6).map((w) => (
           <div class="god" key={w.name}>
+            <Face src={face(w.name)} />
             <span class="god-name">{w.name}</span>
             <span class="god-group">{splitGroupLabel(w.group).short}</span>
             <span class="god-payout">

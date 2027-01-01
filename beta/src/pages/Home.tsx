@@ -2,10 +2,12 @@
 //   學生：投資＋道具擺位＋互評　業師：評分＋投資　老師、助理、來賓：投資（放得獎卡片的助理多一頁得獎信封）　後台帳號：admin/（Login.tsx）
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { firstTab, type StudentTab } from '../../shared/first-tab.ts';
 import { lacksWork, placementOpenAt } from '../../shared/placement.ts';
 import { COURSE_IDS, ROLE_LABEL, courseLabel, type CourseId, type MeState, type PublicState } from '../../shared/types.ts';
 import { rpc, storageGet, storageSet, useLive, useNow, type Live } from '../api.ts';
 import { Logo, PhaseBadge } from '../ui/common.tsx';
+import { Face, useFace, type FaceSrc } from '../ui/Face.tsx';
 import { peerIdle, usePeer } from '../ui/peer/store.ts';
 import { sameGroup, usePlacement } from '../ui/use-placement.ts';
 import { StaffPages } from './Keeper.tsx';
@@ -18,8 +20,9 @@ import { investIdle, Market } from './Student.tsx';
 
 // 登入後的憑證（不是密碼）
 const TOKEN_KEY = 'lab.token';
-// 學生選的分頁：重新整理後留在同一頁；換人登入就忘掉
+// 學生選的分頁：重新整理後留在同一頁；重新登入就忘掉，放著超過半小時再回來也重新看一次該先做什麼
 const TAB_KEY = 'lab.tab';
+const TAB_KEEP_MS = 30 * 60_000;
 
 /** 登出：讓伺服器上的這個登入失效。還在送的投資和互評草稿先送完；沒有網路就算了 */
 async function endSession(token: string) {
@@ -69,12 +72,15 @@ export interface PageProps {
   token: string;
   live: Live;
   now: number;
+  /** 名牌上的大頭 */
+  face: FaceSrc;
   onLogout: (msg?: string) => void;
 }
 
 function Shell({ token, onLogout }: { token: string; onLogout: (msg?: string) => void }) {
   const live = useLive({ token });
   const now = useNow(live.offset, 250);
+  const face = useFace(token);
   // 登入失效（密碼被重設、名單更新）→ 回到登入頁
   useEffect(() => {
     if (live.meError) onLogout(live.meError.message);
@@ -93,13 +99,13 @@ function Shell({ token, onLogout }: { token: string; onLogout: (msg?: string) =>
       </div>
     );
   }
-  const props: PageProps = { token, live, now, onLogout };
+  const props: PageProps = { token, live, now, face, onLogout };
   if (live.me.role === 'mentor') return <Mentor {...props} />;
   if (live.me.role === 'staff') return <StaffPages {...props} />;
   if (live.me.role !== 'student') {
     return (
       <>
-        <AppHeader live={live} now={now} onLogout={onLogout} />
+        <AppHeader live={live} now={now} face={face} onLogout={onLogout} />
         <Market {...props} />
       </>
     );
@@ -107,11 +113,10 @@ function Shell({ token, onLogout }: { token: string; onLogout: (msg?: string) =>
   return <StudentPages {...props} pub={live.pub} me={live.me} />;
 }
 
-type StudentTab = 'invest' | 'place' | 'peer';
-
 function tabGet(): StudentTab | null {
   try {
-    const v = sessionStorage.getItem(TAB_KEY);
+    const [v, at] = (sessionStorage.getItem(TAB_KEY) ?? '').split(' ');
+    if (!(Date.now() - Number(at) < TAB_KEEP_MS)) return null;
     return v === 'invest' || v === 'place' || v === 'peer' ? v : null;
   } catch {
     return null;
@@ -119,7 +124,7 @@ function tabGet(): StudentTab | null {
 }
 function tabSet(tab: StudentTab | null) {
   try {
-    if (tab) sessionStorage.setItem(TAB_KEY, tab);
+    if (tab) sessionStorage.setItem(TAB_KEY, `${tab} ${Date.now()}`);
     else sessionStorage.removeItem(TAB_KEY);
   } catch {
     // 私密瀏覽等情況無法存，忽略
@@ -137,18 +142,9 @@ function revealedFor(pub: PublicState, me: MeState): string {
   return COURSE_IDS.filter((c) => me.courses[c] && pub.courses[c].revealed).join();
 }
 
-/** 自己的場次開盤過（開盤中、封盤、揭曉）先看投資；都還沒開盤時，互評開放中就先看互評，活動前還在收道具擺位就先看道具 */
-function defaultTab(pub: PublicState, me: MeState, now: number): StudentTab {
-  if (COURSE_IDS.some((c) => me.courses[c] && pub.courses[c].phase !== 'pending')) return 'invest';
-  if (now >= pub.event.peerOpenAt && now < pub.event.peerCloseAt) return 'peer';
-  const start = pub.event.startAt.wed ?? pub.event.startAt.thu;
-  // 活動當天（開始前 12 小時起）大家是來投資的
-  return placementOpenAt({ open: pub.event.placementOpen, closeAt: pub.event.placementCloseAt }, now) && (start === null || now < start - 12 * 3600_000) ? 'place' : 'invest';
-}
-
 function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
   const { token, live, now, pub, me } = props;
-  const [tab, setTabState] = useState<StudentTab>(() => tabGet() ?? defaultTab(pub, me, now));
+  const [tab, setTabState] = useState<StudentTab>(() => tabGet() ?? firstTab(pub, me, now, true, 0));
   // 互評的內容和自動存檔放在這裡：切到投資再回來不會掉資料，也會繼續存
   const peer = usePeer(token, live, pub, now, props.onLogout);
   const place = usePlacement(token, pub, me, props.onLogout);
@@ -167,19 +163,28 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
   const on = marketOn(pub, me);
   const dark = pub.courses[pub.active].phase === 'dark';
 
-  // 大家的互評截止了、助教替他延長：還沒開盤前，登入後也先看互評。只在第一次拿到資料時看一次，自己選過分頁就不動
+  // 登入後先看哪一頁，要等問到道具填了沒、互評送了沒才知道：問到了就換過去。自己按過分頁、已經在填，就不動
   const picked = useRef(tabGet() !== null);
+  const placeReady = place.data !== null;
   const peerReady = peer.store.data !== null;
   useEffect(() => {
-    if (!peerReady || picked.current) return;
-    picked.current = true;
-    if (peer.todo > 0 && placing === null && COURSE_IDS.every((c) => !me.courses[c] || pub.courses[c].phase === 'pending')) setTabState('peer');
-  }, [peerReady]);
+    if (picked.current || !placeReady) return;
+    if (placing !== null) {
+      picked.current = true;
+      return;
+    }
+    const left = place.data!.courses.find((c) => !c.saved);
+    setTabState(firstTab(pub, me, now, !!left, peer.todo));
+    // 兩堂都修的人，打開就是還沒填的那一組
+    if (left) setPlaceCourse(left.course);
+    if (peerReady) picked.current = true;
+  }, [placeReady, peerReady]);
 
   function setTab(t: StudentTab) {
     picked.current = true;
-    if (t === tab) return;
+    // 本來就在這一頁也要記：重新整理後才會留在這裡
     tabSet(t);
+    if (t === tab) return;
     setTabState(t);
     setWhy(null);
     window.scrollTo(0, 0);
@@ -226,7 +231,7 @@ function StudentPages(props: PageProps & { pub: PublicState; me: MeState }) {
         <PlacementEditor me={me.name} now={now} cur={placeCur!} place={place} onDone={endPlacing} />
       ) : (
         <>
-          <AppHeader live={live} now={now} onLogout={onLogout} quiet={tab !== 'invest'}>
+          <AppHeader live={live} now={now} face={props.face} onLogout={onLogout} quiet={tab !== 'invest'}>
             <TabButton on={tab === 'invest'} onClick={() => setTab('invest')} label="投資" hot={!!news} hint={news} />
             <TabButton on={tab === 'place'} onClick={() => setTab('place')} label="道具" hint={empty > 1 ? `${empty} 組沒填` : empty === 1 ? '還沒填' : nameless ? '沒寫名稱' : undefined} />
             <TabButton on={tab === 'peer'} onClick={() => setTab('peer')} label="互評" hint={todo} />
@@ -286,18 +291,20 @@ export function TabButton({
 }
 
 /**
- * 所有身分共用的頁首：標誌、姓名、分頁、盤況、登出。
+ * 所有身分共用的頁首：名牌上的大頭、姓名、分頁、盤況、登出。
  * 手機上分兩列，往下捲時只留分頁那一列；quiet：不顯示盤況（和投資無關的頁面）
  */
 export function AppHeader({
   live,
   now,
+  face,
   onLogout,
   children,
   quiet,
 }: {
   live: Live;
   now: number;
+  face: FaceSrc;
   onLogout: (msg?: string) => void;
   children?: ComponentChildren;
   quiet?: boolean;
@@ -308,7 +315,7 @@ export function AppHeader({
   return (
     <header class={`app-head${children ? ' app-head-tabs' : ''}`}>
       <div class="app-head-row">
-        <Logo tone="white" size={30} wordmark={false} />
+        <Face src={face} class="app-head-face" />
         <div class="app-head-title">
           <strong>
             <span class="app-head-name">{me.name}</span>

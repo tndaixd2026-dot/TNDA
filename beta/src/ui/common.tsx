@@ -1,7 +1,6 @@
 // 共用的小元件。
 import type { ComponentChildren } from 'preact';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { encode } from 'uqr';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import { countdown } from '../../shared/format.ts';
 import { PHASE_LABEL, type Phase, type PublicCourse } from '../../shared/types.ts';
@@ -85,25 +84,6 @@ export function PhaseBadge({ phase, remainingMs }: { phase: Phase; remainingMs?:
       {PHASE_LABEL[phase]}
       {phase === 'dark' && remainingMs !== undefined && <span class="phase-timer">{countdown(remainingMs)}</span>}
     </span>
-  );
-}
-
-export function QrCode({ text, label }: { text: string; label?: string }) {
-  const path = useMemo(() => {
-    const qr = encode(text, { ecc: 'M', border: 2 });
-    let d = '';
-    qr.data.forEach((row, y) => {
-      row.forEach((on, x) => {
-        if (on) d += `M${x} ${y}h1v1h-1z`;
-      });
-    });
-    return { d, size: qr.size };
-  }, [text]);
-  return (
-    <svg class="qr" viewBox={`0 0 ${path.size} ${path.size}`} role="img" aria-label={label ?? text} shape-rendering="crispEdges">
-      <rect width={path.size} height={path.size} fill="#fff" />
-      <path d={path.d} fill="#000" />
-    </svg>
   );
 }
 

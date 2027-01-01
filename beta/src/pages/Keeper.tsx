@@ -69,7 +69,7 @@ export function StaffPages(props: PageProps) {
   const changed = lists.some((l) => l.some((e) => envelopeState(e) === 'changed'));
   return (
     <>
-      <AppHeader live={live} now={now} onLogout={onLogout} quiet={!!on}>
+      <AppHeader live={live} now={now} face={props.face} onLogout={onLogout} quiet={!!on}>
         {keeper && (
           <>
             <TabButton on={!on} onClick={() => go('invest')} label="投資" />

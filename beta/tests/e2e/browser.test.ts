@@ -177,14 +177,17 @@ describe('npm start 啟動後三個頁面都能開', () => {
     await page.context().close();
   });
 
-  it('電視：未開盤畫面與 QR code', async () => {
+  it('電視：未開盤畫面放規則和上台順序，不放 QR code', async () => {
     const page = await openScreen();
     const res = await page.goto(base + '/screen/?tv');
     expect(res?.status()).toBe(200);
     await page.locator('.pending-kicker', { hasText: /VSAI 開始|等待開盤/ }).waitFor();
-    // QR code 指向學生頁
-    expect(await page.locator('.join-url').innerText()).toBe(base.replace(/^https?:\/\//, ''));
-    await expect(page.locator('svg.qr').count()).resolves.toBe(1);
+    await expect(page.locator('.pending-rules').innerText()).resolves.toContain('帳號和密碼看名牌背面');
+    // 上台順序照流程表，不是照組號
+    const order = (await publicState()).event.orders.wed.map((id: string) => id.split('：')[0]);
+    await expect(page.locator('.lineup-short').allInnerTexts()).resolves.toEqual(order);
+    // 網址和 QR code 印在名牌上，畫面不再放
+    await expect(page.getByText(/掃碼|QR/).count()).resolves.toBe(0);
     await page.context().close();
   });
 
@@ -650,6 +653,39 @@ describe('瀏覽器實測：道具擺位', () => {
     const pick = page.locator('.peer-course', { hasText: course });
     if (await page.locator('.peer-courses').or(page.locator('.peer-what')).first().waitFor().then(() => pick.count())) await pick.click();
   }
+
+  it('登入先看到還沒填的道具，兩組都修的人打開就是沒填的那一組；都填好了登入先看到互評', async () => {
+    await scene('peer');
+    await admin('lab_admin_page_save', { page: 'public', html: PLAN_STUB });
+    const { roster } = (await rpcJson('lab_admin_overview', {})) as { roster: { name: string; course: string; group: string }[] };
+    const { groups } = (await rpcJson('lab_admin_placement', {})) as AdminPlacement;
+    const filled = (name: string) => roster.filter((r) => r.name === name).map((r) => !!groups.find((g) => g.course === r.course && g.group === r.group)!.saved);
+    const names = [...new Set(roster.map((r) => r.name))];
+    // VSAI 填好了、跨域還沒
+    const half = names.find((n) => filled(n).length === 2 && filled(n)[0] && !filled(n)[1])!;
+    const done = names.find((n) => filled(n).every(Boolean))!;
+    const on = (page: Page) => page.locator('.app-tab[aria-current]').innerText();
+
+    const a = await openPhone();
+    await login(a, half, '0101');
+    await a.getByRole('button', { name: '開始填' }).waitFor();
+    expect(await on(a)).toContain('道具');
+    const mine = roster.find((r) => r.name === half && r.course === 'thu')!.group;
+    await expect(a.locator('.peer-what').innerText()).resolves.toContain(mine.split('：')[0]);
+    // 自己按過分頁就不會再被帶走，重新整理也留著
+    await appTab(a, '投資').click();
+    await a.reload();
+    await a.getByText('可用餘額').waitFor();
+    await a.waitForTimeout(800);
+    expect(await on(a)).toContain('投資');
+    await a.context().close();
+
+    const b = await openPhone();
+    await login(b, done, '0101');
+    await b.getByRole('heading', { name: '組員互評' }).waitFor();
+    expect(await on(b)).toContain('互評');
+    await b.context().close();
+  });
 
   it('一個人填好；組員打開會看到是誰填的，問要不要改；同時改的時候選要留哪一份', async () => {
     await scene('peer');

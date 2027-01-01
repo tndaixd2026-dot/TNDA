@@ -1,5 +1,4 @@
 // 示範版：npm run build:demo → dist-demo/（一個 index.html，整個資料庫跑在瀏覽器裡）
-//   DEMO_URL=https://…     發佈後的網址，大螢幕的 QR code 用；沒有給就不顯示 QR code（沙盒裡不知道自己的網址）
 //   DEMO_ASSETS=wasm       資料庫的檔案怎麼放（預設）：壓縮後包成合法的 .wasm。發佈的地方不收 .data，也不會幫忙壓縮
 //   DEMO_ASSETS=text       連 .wasm 都不收時：壓縮後存成 .txt（大三分之一）
 //   DEMO_ASSETS=raw        原本的 .wasm、.data（只能放在自己的網站）
@@ -30,7 +29,6 @@ const html = readFileSync(join(outDir, 'index.html'), 'utf8');
 if (/(src|href)="\//.test(html)) problems.push('index.html 裡有絕對路徑');
 
 for (const f of files.slice(0, 8)) console.log(`  ${mb(f.size).padStart(9)}  ${f.name}`);
-if (!process.env.DEMO_URL) console.log('  沒有設定 DEMO_URL：大螢幕不顯示掃碼加入');
 console.log(`${relative(process.cwd(), outDir) || outDir}：${files.length} 個檔案，共 ${mb(total)}`);
 if (problems.length) {
   console.error(problems.join('\n'));
