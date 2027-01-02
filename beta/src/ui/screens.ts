@@ -47,6 +47,9 @@ export function useShow(id: ScreenId, stage: StageMode | null): [Show, (next: Sh
   return [show, save];
 }
 
+/** 投資畫面和投資說明的主視覺風格（styles/pixel.css）先放測試版，看過再開到正式版 */
+export const BIG_STYLE = import.meta.env.MODE === 'final' ? '' : ' pixel';
+
 const GUIDE_KEY = 'lab.guide';
 /** 投資說明現在放第幾頁（0 起算，null＝沒有在放）、現在算哪一段。
  *  pick 是場控台選的，只影響這台電腦（shared/guide.ts）；undefined＝不選，照後台 */

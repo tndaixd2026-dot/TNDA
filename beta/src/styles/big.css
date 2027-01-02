@@ -136,6 +136,7 @@
   place-items: center;
   width: 5rem;
   height: 5rem;
+  background: var(--c);
   color: var(--tnda-black);
   font-size: 4.6rem;
 }
@@ -149,6 +150,10 @@
   margin-left: auto;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+.big-total i {
+  font-style: normal;
 }
 
 /* 暗盤：只剩封盤倒數 */

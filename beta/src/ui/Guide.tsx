@@ -9,11 +9,12 @@ import { BUDGET, multiplierForRank, PRESENT_STAGES } from '../../shared/rules.ts
 import chick from '../assets/chick.png';
 import { BigBoard } from './BigLive.tsx';
 import { seriesColor } from './common.tsx';
+import { BIG_STYLE } from './screens.ts';
 
 export function Guide({ page, connected }: { page: number; connected: boolean }) {
   const Page = [HowTo, HowPaid, Crowd][page];
   return (
-    <div class={`screen big guide guide-${page + 1}`}>
+    <div class={`screen big guide guide-${page + 1}${BIG_STYLE}`}>
       <header class="big-top">
         <h1>{GUIDE_PAGES[page]}</h1>
         {page === 2 && <span class="guide-demo">示範，人和金額都是假的</span>}
