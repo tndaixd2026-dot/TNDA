@@ -105,6 +105,7 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, big = 
   const { w, h } = size;
   const bigFont = rem * (tag ? 4.6 : 5.4);
   const box = rem * 5;
+  const dot = rem * (big ? 1.1 : 0.38);
   const margin = big
     ? { top: rem * 3, right: rem * 4 + (tag ? box : bigFont * 2), bottom: rem * 2.5, left: rem * 1 }
     : { top: rem * 1.2, right: rem * 14, bottom: rem * 2.4, left: rem * 5 };
@@ -241,7 +242,7 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, big = 
                   fill="none"
                 />
               )}
-              <circle cx={s.endX} cy={s.endY} r={rem * (big ? 1.1 : 0.38)} fill={seriesColor(s.i)} class="chart-dot" stroke-width={rem * 0.15} />
+              <rect x={s.endX - dot} y={s.endY - dot} width={dot * 2} height={dot * 2} rx={dot} fill={seriesColor(s.i)} class="chart-dot" stroke-width={rem * 0.15} />
               {tag && <rect x={labelX} y={s.ly - box / 2} width={box} height={box} fill={seriesColor(s.i)} />}
               <text
                 class={tag ? 'chart-tag' : 'chart-label'}

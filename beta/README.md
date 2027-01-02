@@ -115,6 +115,8 @@ npm run build:demo                    # 預覽版：一個 index.html，不用�
 
 開盤中和暗盤的畫面（`src/ui/BigLive.tsx`、`src/styles/big.css`）是同一套大字：台上那組的組名、剩多久、加權、走勢和排行，暗盤只剩封盤倒數。只寫組名，不寫第幾組；線尾方塊的顏色和名次，跟排行前面的方塊一樣。金額 1000 萬以上寫到萬、以下一位小數，排名照沒有四捨五入的金額算。
 
+主視覺風格（蛋殼、像素字）在 `src/styles/pixel.css`，投資說明和投資畫面共用，先只放測試版（`BIG_STYLE`，`src/ui/screens.ts`）。像素字 `src/assets/fonts/cubic-11-screen.woff2` 是俐方體 11 號，只留 `BigLive.tsx`、`Guide.tsx`、`shared/guide.ts`、`shared/rules.ts` 裡有的字。這四個檔加了新字要重做：`pyftsubset Cubic_11.woff2 --unicodes=U+20-7E --text-file=用到的字.txt --flavor=woff2`，沒重做的字會變成粗黑體。組名用粗黑體，不受影響
+
 ## 頒獎的信封
 
 業師在台上拆實體信封、唸出得獎的人，大螢幕和手機之後才公布。大螢幕沒有拆信封的動畫，唸完直接播得獎組的影片。

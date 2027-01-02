@@ -1,0 +1,185 @@
+/* 投資畫面和投資說明的主視覺風格：蛋殼在上面裂開，橘色撕邊的標籤，標題和數字用像素字（俐方體 11 號）。
+   組名維持粗黑體，跟名牌一樣，最後一排才看得清楚。字一個像素是 1/12 em，所以字級和圖案都用 0.5rem 的格子。
+   字型只留大螢幕用得到的字；少的字會換成粗黑體，要重做看 README */
+@font-face {
+  font-family: 'Cubic 11';
+  src: url('../assets/fonts/cubic-11-screen.woff2') format('woff2');
+  font-weight: 400 900;
+  font-display: block;
+}
+.big.pixel {
+  --tnda-black: #120b13;
+  --tnda-white: #f5efe5;
+  --tnda-orange: #e54c27;
+  --tnda-yellow: #f3c300;
+  --px: 'Cubic 11', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+  --torn: polygon(
+    100% 0, 100% 12.5%, calc(100% - 1rem) 12.5%, calc(100% - 1rem) 25%, 100% 25%, 100% 37.5%, calc(100% - 0.5rem) 37.5%, calc(100% - 0.5rem) 62.5%,
+    calc(100% - 1.5rem) 62.5%, calc(100% - 1.5rem) 75%, calc(100% - 0.5rem) 75%, calc(100% - 0.5rem) 87.5%, calc(100% - 1rem) 87.5%, calc(100% - 1rem) 100%,
+    0.5rem 100%, 0.5rem 87.5%, 0 87.5%, 0 75%, 1rem 75%, 1rem 62.5%, 0.5rem 62.5%, 0.5rem 50%, 1.5rem 50%, 1.5rem 37.5%, 0 37.5%, 0 25%, 0.5rem 25%, 0.5rem 12.5%, 1rem 12.5%, 1rem 0
+  );
+  --notch: polygon(0.5rem 0, calc(100% - 0.5rem) 0, calc(100% - 0.5rem) 0.5rem, 100% 0.5rem, 100% calc(100% - 0.5rem), calc(100% - 0.5rem) calc(100% - 0.5rem), calc(100% - 0.5rem) 100%, 0.5rem 100%, 0.5rem calc(100% - 0.5rem), 0 calc(100% - 0.5rem), 0 0.5rem, 0.5rem 0.5rem);
+  /* 蛋殼的鋸齒：一格 0.7rem */
+  --teeth: 21rem 4.9rem;
+  gap: 5rem;
+  padding-top: 0;
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+}
+/* 像素字只有細的一種，描邊加粗，邊還是方的。筆畫多的字描細一點 */
+.pixel :is(h1, .big-stage, .big-clock, .big-weight, .big-row b, .big-total, .big-left, .chart-tag, .big-top > span:not(.big-who, .screen-offline)) {
+  font-family: var(--px);
+  -webkit-text-stroke: var(--bold, 0.05em) currentColor;
+}
+.pixel .chart-tag {
+  stroke: var(--tnda-black);
+  stroke-width: 0.05em;
+}
+.pixel .chart-tag .chart-label-name {
+  font-family: inherit;
+}
+
+/* 上面的蛋殼 */
+.pixel .big-top {
+  position: relative;
+  margin: 0 -2rem;
+  padding: 1.2rem 2rem 0.4rem;
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+}
+.pixel .big-top::after {
+  content: '';
+  position: absolute;
+  inset: calc(100% - 1px) 0 auto;
+  height: 4.9rem;
+  background: url('../assets/shell-down.svg') 0 0 / var(--teeth) repeat-x;
+}
+.pixel .big-top h1 {
+  padding: 0.8rem 2.4rem;
+  clip-path: var(--torn);
+  line-height: 1;
+}
+.pixel .big-weight {
+  padding: 0.8rem 1.6rem;
+  background: var(--tnda-black);
+  color: var(--tnda-yellow);
+  clip-path: var(--notch);
+  font-size: 7.5rem;
+  line-height: 0.8;
+}
+.pixel .big-clock {
+  --bold: 0.05em;
+}
+.pixel .big-stage {
+  font-size: min(7.5rem, 17.5cqw);
+  line-height: 1;
+  --bold: 0.02em;
+}
+
+.pixel .big-who .swatch {
+  border: 0.5rem solid var(--tnda-black);
+}
+
+/* 走勢：後面是主視覺的圈圈，很淡，不跟線搶 */
+.pixel .big-board .chart {
+  background: url('../assets/rings.svg') 0 100% / 30rem 24rem;
+}
+.pixel .chart-grid {
+  display: none;
+}
+.pixel .chart-line {
+  stroke-linejoin: miter;
+  stroke-linecap: butt;
+}
+.pixel .chart-dot {
+  rx: 0;
+}
+
+/* 排行：第一名是蛋黃色 */
+.pixel .big-row.top {
+  background: var(--tnda-yellow);
+  color: var(--tnda-black);
+  clip-path: var(--notch);
+}
+.pixel .big-row.top b {
+  background: var(--tnda-black);
+  color: var(--c);
+}
+.pixel .big-total {
+  min-width: 3.4em;
+  font-size: 6.6rem;
+}
+.pixel .big-total i {
+  font-family: var(--font-cjk);
+  font-size: 5rem;
+  -webkit-text-stroke: 0;
+}
+
+/* 暗盤：上下兩半蛋殼，中間是封盤倒數，兩邊各一隻小雞 */
+.pixel .big-dark {
+  --chick: 11rem;
+  position: relative;
+  gap: 0;
+  margin: 0 -2rem -2.4rem;
+  background:
+    url('../assets/chick.png') 1.5rem calc(100% - 11.4rem) / var(--chick) no-repeat,
+    url('../assets/chick.png') calc(100% - 1.5rem) calc(100% - 11.4rem) / var(--chick) no-repeat;
+  image-rendering: pixelated;
+}
+.pixel .big-dark > p {
+  position: relative;
+  align-self: stretch;
+  margin-top: 3rem;
+  padding: 0.8rem 0 1.8rem;
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+  text-align: center;
+}
+.pixel .big-dark > p::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 calc(100% - 1px);
+  height: 4.9rem;
+  background: url('../assets/shell-up.svg') 7rem 100% / var(--teeth) repeat-x;
+}
+.pixel .big-left {
+  margin: auto;
+  font-size: 30rem;
+  line-height: 0.8;
+}
+.pixel .big-left:first-child {
+  font-size: 37.5rem;
+}
+
+/* 投資說明 */
+.pixel :is(.guide-how li > b, .guide-term b, .guide-op, .guide-eg, .guide-tap b) {
+  font-family: var(--px);
+  -webkit-text-stroke: var(--bold, 0.05em) currentColor;
+}
+.pixel .guide-term b {
+  font-size: 1.15em;
+}
+.pixel :is(.guide-term li:first-child, .guide-plus, .gt-plus, .guide-eg, .guide-eg strong, .guide-tap) {
+  clip-path: var(--notch);
+}
+
+@media (min-aspect-ratio: 19/10) {
+  .pixel .big-dark {
+    --chick: 16.5rem;
+  }
+}
+@media (max-aspect-ratio: 3/2) {
+  .big.pixel .big-top {
+    gap: 1.4rem;
+  }
+  .pixel .big-top h1 {
+    padding-inline: 1.6rem;
+  }
+  .pixel .big-weight {
+    padding-inline: 1rem;
+    font-size: 6rem;
+  }
+  .pixel .big-dark {
+    background: none;
+  }
+}

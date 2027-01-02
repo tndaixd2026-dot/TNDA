@@ -10,9 +10,15 @@ import { Chart } from './Chart.tsx';
 import { groupIndexMap, seriesColor, Swatch } from './common.tsx';
 import { useFlip, useTween } from './motion.ts';
 import { presentingNow } from './Presenting.tsx';
+import { BIG_STYLE } from './screens.ts';
 
 function Total({ value, sim }: { value: number; sim: boolean }) {
-  return <>{wanShort(useTween(value, 350, sim ? 10_000 : 1000))}萬</>;
+  return (
+    <>
+      {wanShort(useTween(value, 350, sim ? 10_000 : 1000))}
+      <i>萬</i>
+    </>
+  );
 }
 
 /** 組名最長 10 個字：超過 8 個字寬的壓扁一點，字高不變，走勢才有位置 */
@@ -56,7 +62,7 @@ export function BigBoard({ pc, points, now, offset = 0, sim = false, label, chil
       <ol ref={board} aria-label="目前排行">
         {ranked.map((g) => (
           <li key={g.id} data-key={g.id} data-group={splitGroupLabel(g.id).short} class={`big-row${started && g.rank === 1 ? ' top' : ''}`}>
-            <b style={{ background: seriesColor(idx.get(g.id) ?? 0) }}>{rank.get(g.id)}</b>
+            <b style={{ '--c': seriesColor(idx.get(g.id) ?? 0) }}>{rank.get(g.id)}</b>
             <Name group={g.id} />
             <span class="big-total">
               <Total value={g.total ?? 0} sim={sim} />
@@ -83,7 +89,7 @@ export function BigLive({ pc, points, now, offset, connected }: { pc: PublicCour
     </p>
   );
   return (
-    <div class={`screen big screen-phase-${pc.phase}`}>
+    <div class={`screen big screen-phase-${pc.phase}${BIG_STYLE}`}>
       <header class="big-top">
         <h1>{p ? '台上' : dark ? '暗盤中' : '開盤中'}</h1>
         {p ? (
