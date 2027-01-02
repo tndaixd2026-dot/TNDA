@@ -51,9 +51,6 @@ const GUIDE_KEY = 'lab.guide';
 /** 開盤後的大字版（BigLive.tsx）先放測試版，看過再開到正式版 */
 export const BIG_ON = import.meta.env.MODE !== 'final';
 
-/** 投資說明先放測試版，排版看過再開到正式版 */
-export const GUIDE_ON = import.meta.env.MODE !== 'final';
-
 /** 投資說明現在放第幾頁（0 起算，null＝沒有在放）、現在算哪一段。
  *  pick 是場控台選的，只影響這台電腦（shared/guide.ts）；undefined＝不選，照後台 */
 export function useGuide(pub: PublicState | null): { page: number | null; mode: StageMode | null; pick: (page: number | null | undefined) => void } {
