@@ -14,7 +14,7 @@ import { useLed } from '../ui/led.ts';
 import { GuidePicker } from '../ui/GuidePicker.tsx';
 import { LedCues } from '../ui/LedCues.tsx';
 import { presentingNow, type PresentingNow } from '../ui/Presenting.tsx';
-import { GUIDE_ON, useGuide } from '../ui/screens.ts';
+import { useGuide } from '../ui/screens.ts';
 import { useStepKeys } from '../ui/step-keys.ts';
 import type { Music } from '../ui/use-music.ts';
 import { EnvelopePanel, envelopesLeft } from './AdminEnvelopes.tsx';
@@ -293,7 +293,7 @@ export function LiveTab({ ctx }: { ctx: AdminCtx }) {
       <div class="live-main">
         <NowPanel ctx={ctx} courses={courses} live={live} next={next} guide={guide.page} />
         {main && <MainButton a={main} busy={busy || (stepping && held)} ask={ask} />}
-        {GUIDE_ON && courses.includes(A) && canGuide(pub) && (
+        {courses.includes(A) && canGuide(pub) && (
           <section class="card guide-card" aria-labelledby="guide-title">
             <h2 id="guide-title" class="live-h">投資說明</h2>
             <p class="muted">LED 牆和電視一起換頁，簡報筆、鍵盤 ← → 也可以。講完按「開盤」</p>

@@ -11,7 +11,7 @@ import { ConnectionDot, Logo, PhaseBadge, useToast } from '../ui/common.tsx';
 import { GuidePicker } from '../ui/GuidePicker.tsx';
 import { useLed } from '../ui/led.ts';
 import { LedCues } from '../ui/LedCues.tsx';
-import { GUIDE_ON, openScreens, useGuide, useOpenScreens, useShow } from '../ui/screens.ts';
+import { openScreens, useGuide, useOpenScreens, useShow } from '../ui/screens.ts';
 import { breakInfo } from './Screen.tsx';
 import { FilmsCard } from './ScreenFilms.tsx';
 
@@ -78,7 +78,7 @@ export function ScreenConsole({ onPick }: { onPick: (id: ScreenId) => void }) {
             {id === 'led' && live.pub && <LedCues stage={live.pub.stage} led={led} ask={ask} btn="console-go quiet" />}
           </ScreenCard>
         ))}
-        {GUIDE_ON && live.pub && canGuide(live.pub) && (
+        {live.pub && canGuide(live.pub) && (
           <section class="console-card console-films" aria-labelledby="console-guide">
             <div class="console-title">
               <h2 id="console-guide">投資說明</h2>
