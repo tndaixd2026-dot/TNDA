@@ -119,6 +119,13 @@ function live(p, intervalMs) {
     if (p.history) {
       const h = await call(p.ip, 'lab_history', { after_wed: changed ? 0 : hist.wed, after_thu: changed ? 0 : hist.thu }, 5000);
       hist = { wed: h.wed.at(-1)?.id ?? hist.wed, thu: h.thu.at(-1)?.id ?? hist.thu };
+      // 下面那排小人物（src/ui/Crowd.tsx）
+      if (['open', 'dark'].includes(s.courses[s.active].phase)) {
+        const { people } = await call(p.ip, 'lab_crowd', { course: s.active, seen: p.seen ?? 0 }, 5000);
+        p.seen = Math.max(0, ...people.map((x) => x.n));
+        p.crowd = Math.max(p.crowd ?? 0, people.length);
+        if (people.some((x) => 'name' in x || (s.courses[s.active].phase === 'dark' && 'group' in x))) p.problems.push('小人物帶了不該有的資料');
+      }
     }
     version = s.version;
   });
@@ -321,7 +328,9 @@ await chunk(people, 10, async (p) => {
 const students = people.filter((p) => p.role === 'student');
 const judges = people.filter((p) => p.role === 'mentor');
 const investors = people.filter((p) => p.groups.length > 0);
-console.log(`學生 ${students.length}、業師 ${judges.length}、來賓 ${nGuests}、後台 1、大螢幕 1；都登入了`);
+// LED 牆和兩台電視
+const screens = [1, 2, 3].map((n) => ({ ...person(`screen${n}`, `大螢幕 ${n}`, ''), history: true }));
+console.log(`學生 ${students.length}、業師 ${judges.length}、來賓 ${nGuests}、後台 1、大螢幕 ${screens.length}；都登入了`);
 stats.clear();
 
 const t0 = Date.now();
@@ -341,10 +350,9 @@ for (const p of people) {
     if (p.peer.length && Math.random() < 0.34) loops.push(every(() => between(2000, 5000), () => draftOnce(p)));
   }
 }
-const screen = { ...person('screen', '大螢幕', ''), history: true };
 const admin = person('admin', '後台', '');
 loops.push(
-  live(screen, 700),
+  ...screens.map((p) => live(p, 700)),
   live(admin, 2000),
   every(3000, () => call(admin.ip, 'lab_admin_overview', { pw: ADMIN_PW })),
   every(3000, () => call(admin.ip, 'lab_admin_scoring', { pw: ADMIN_PW })),
@@ -397,13 +405,15 @@ await background;
 
 // ---------- 核對 ----------
 
-const problems = people.flatMap((p) => p.problems.map((x) => `${p.name}：${x}`));
+const problems = [...people, ...screens].flatMap((p) => p.problems.map((x) => `${p.name}：${x}`));
 const checks = [];
 const check = (name, bad) => {
   checks.push(`${bad.length ? '✗' : '✓'} ${name}${bad.length ? `：${bad.length} 個不對` : ''}`);
   problems.push(...bad.slice(0, 20));
 };
 stage = 'verify';
+const onScreen = investors.filter((p) => p.course === 'wed').length;
+check(`這一場的 ${onScreen} 位投資人都站在大螢幕下面`, screens.filter((p) => (p.crowd ?? 0) < onScreen).map((p) => `${p.name} 只有 ${p.crowd ?? 0} 位`));
 const after = await must('lab_admin_scoring', { pw: ADMIN_PW });
 check('封盤後沒有任何分數被改', JSON.stringify(after.courses.wed.groups) === JSON.stringify(atClose.courses.wed.groups) ? [] : ['封盤前後的分數不同']);
 check(

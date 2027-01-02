@@ -59,13 +59,15 @@ create table if not exists lab.alloc (
   primary key (course, name_key, grp)
 );
 
--- 這一場有登入過的人（沒登入過的缺席者封盤時不倒扣）
+-- 這一場有登入過的人，業師、老師、助理、來賓也記（沒登入過的學生封盤時不倒扣）
 create table if not exists lab.presence (
   course text not null,
   name_key text not null,
   at timestamptz not null default now(),
   primary key (course, name_key)
 );
+-- 大螢幕下面那排小人物的號碼：先登入的在前面。大螢幕只拿得到號碼和大頭，拿不到名字（見 lab_crowd）
+alter table lab.presence add column if not exists seat bigserial;
 
 create table if not exists lab.history (
   id bigserial primary key,
@@ -598,7 +600,10 @@ $$;
 create or replace function lab.mark_present(c text, k text) returns void
 language plpgsql volatile set search_path = '' as $$
 begin
-  if not exists (select 1 from lab.roster r where r.course = c and r.name_key = k) then return; end if;
+  if exists (select 1 from lab.presence p where p.course = c and p.name_key = k) then return; end if;
+  -- 學生只算有修的那一場；業師、老師、助理、來賓兩場都算；後台帳號不能投資，不算
+  if not exists (select 1 from lab.roster r where r.course = c and r.name_key = k)
+     and not exists (select 1 from lab.account a where a.name_key = k and a.role not in ('student', 'admin')) then return; end if;
   -- 還沒開盤、離第一組上台還有 3 小時以上：只是先上來填互評，不算到場（不然當天沒來也會被倒扣）
   if exists (select 1 from lab.course co where co.course = c and co.phase = 'pending')
      and exists (select 1 from lab.event e where e.id = 1
@@ -1431,6 +1436,27 @@ language sql stable security definer set search_path = '' as $$
    where co.revealed and co.god_revealed
 $$;
 
+-- 大螢幕下面那排小人物：這一場登入過的人一人一個。只在開盤中和暗盤給，只給號碼、大頭和最近投的那一筆，沒有名字。
+-- seen＝大螢幕已經有大頭的最大號碼，之後的才送大頭（一張幾百個字，不用每次都送）
+-- 暗盤只說「有投」（bet 變大），不說投哪一組、多少錢；也只看暗盤開始以後的，不然撤回原本那一筆會看得出來
+create or replace function public.lab_crowd(course text, seen bigint default 0) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('people', coalesce((
+    select jsonb_agg(jsonb_build_object('n', p.seat)
+                     || case when p.seat > coalesce(seen, 0) then jsonb_build_object('face', f.face) else '{}'::jsonb end
+                     || case when b.id is null then '{}'::jsonb
+                             when co.phase = 'open' then jsonb_build_object('bet', b.id, 'group', b.grp, 'amount', b.amount)
+                             else jsonb_build_object('bet', b.id) end
+                     order by p.seat)
+      from lab.presence p
+      left join lab.face f on f.name_key = p.name_key
+      left join lateral (select lt.id, lt.grp, lt.amount from lab.lot lt
+                          where lt.course = co.course and lt.name_key = p.name_key and (co.phase = 'open' or lt.at > co.dark_at)
+                          order by lt.id desc limit 1) b on true
+     where p.course = co.course and co.phase in ('open', 'dark')), '[]'::jsonb))
+    from lab.course co where co.course = lab_crowd.course
+$$;
+
 -- 負責放卡片的助理：三個信封要放誰、放好了沒。不是負責的人回傳 {keeper: false}；
 -- 已經在另一支手機打開過（見 account.keeper_session）：envelopes 是 null
 create or replace function lab.keeper_view(k text, p_session text) returns jsonb
@@ -1528,9 +1554,7 @@ begin
       insert into lab.alloc (course, name_key, grp, amount) values (v_course, v_key, v_grp, v_amount::bigint)
       on conflict on constraint alloc_pkey do update set amount = excluded.amount;
     end if;
-    if v_role = 'student' then
-      insert into lab.presence (course, name_key) values (v_course, v_key) on conflict do nothing;
-    end if;
+    insert into lab.presence (course, name_key) values (v_course, v_key) on conflict do nothing;
     perform lab.record_point(v_course, null);
     perform lab.bump();
   end if;
@@ -1998,6 +2022,7 @@ begin
       v_changed := found or c = any (v_courses);
       delete from lab.presence p
        where p.course = c
+         and lab.role_of(p.name_key) = 'student'
          and not exists (select 1 from lab.roster ro where ro.course = c and ro.name_key = p.name_key);
       -- 台上的組、手動選的得獎組不在新名單裡（也沒有對應的新組名）：拿掉
       update lab.course co
@@ -2363,6 +2388,7 @@ begin
   delete from lab.session s where s.name_key = v_key;
   delete from lab.score sc where sc.name_key = v_key;
   delete from lab.judge j where j.name_key = v_key;
+  delete from lab.presence p where p.name_key = v_key;
   delete from lab.account a where a.name_key = v_key;
   foreach c in array array['wed', 'thu'] loop
     if exists (select 1 from lab.course co where co.course = c and co.phase in ('open', 'dark')) then
@@ -2394,7 +2420,7 @@ declare
   has_role boolean;
 begin
   foreach fn in array array[
-    'lab_state(bigint)', 'lab_history(bigint, bigint)', 'lab_me(text)', 'lab_face(text)', 'lab_god_faces()', 'lab_admin_faces_save(text, jsonb)',
+    'lab_state(bigint)', 'lab_history(bigint, bigint)', 'lab_me(text)', 'lab_face(text)', 'lab_god_faces()', 'lab_crowd(text, bigint)', 'lab_admin_faces_save(text, jsonb)',
     'lab_invest(text, text, text, numeric)', 'lab_admin_check(text)', 'lab_admin_overview(text)',
     'lab_admin_set_active(text, text)', 'lab_admin_phase(text, text, text)', 'lab_admin_reset(text, text)',
     'lab_admin_roster(text, jsonb, boolean)', 'lab_admin_results(text, text)',

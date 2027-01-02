@@ -97,7 +97,7 @@ npm run build:demo                    # 預覽版：一個 index.html，不用�
 
 ## 名牌上的大頭
 
-登入後頁首、投資頁最上面、自己的結果，還有大螢幕公布股神獎時，名字旁邊放名牌上的像素大頭；沒有大頭的人放破殼小雞（`src/assets/chick.png`）。**只有本人看得到自己的**，投了誰不會跟著大頭公開。
+登入後頁首、投資頁最上面、自己的結果，還有大螢幕公布股神獎時，名字旁邊放名牌上的像素大頭；沒有大頭的人放破殼小雞（`src/assets/chick.png`）。自己的頁面**只有本人看得到**。投資畫面下面那排小人物用的是同一張大頭，只有大頭、沒有名字（見下面）。
 
 - 大頭對應真人的名字，**不能放進這個 repo**，存在資料庫的 `lab.face`。一人一個 PNG，檔名是名牌上的名字，整個資料夾一起換：
   `BASE=https://….supabase.co API_KEY=<publishable key> ADMIN_PW=<後台密碼> node scripts/upload-faces.mjs <資料夾>`（正式版前面加 `FINAL=1`）
@@ -114,6 +114,12 @@ npm run build:demo                    # 預覽版：一個 index.html，不用�
 - 示範動畫的人、組別、金額都是在瀏覽器裡算的假資料，加快 20 倍，不會寫進資料庫
 
 開盤中和暗盤的畫面（`src/ui/BigLive.tsx`、`src/styles/big.css`）是同一套大字：台上那組的組名、剩多久、加權、走勢和排行，暗盤只剩封盤倒數。只寫組名，不寫第幾組；線尾方塊的顏色和名次，跟排行前面的方塊一樣。金額 1000 萬以上寫到萬、以下一位小數，排名照沒有四捨五入的金額算。
+
+最下面那排小人物（`src/ui/Crowd.tsx`、`shared/crowd.ts`、`src/styles/crowd.css`）是這一場登入過、可以投資的人，一人一個名牌大頭，沒有大頭的是小雞，不寫名字。投一次就跳一下，底色是投給哪一組、旁邊跳出這次多投多少；撤回不會跳。
+
+- 一排 24 個，先登入的在前排，站滿了才有後排；超過 48 個還是兩排，擠一點。泡泡跳在另一排上面，不會擋到走勢和排行，旁邊已經有泡泡時只跳人
+- 資料是 `lab_crowd`：大螢幕不用登入，所以只給號碼、大頭、最近投的那一筆，**沒有名字**，而且只在開盤中和暗盤給。暗盤只跳出「？」，資料裡也沒有組別和金額
+- 先只放測試版（`CROWD`，`src/ui/screens.ts`）。要放正式版，先把 `lab_crowd`、`presence.seat` 和記到場的改動套到 `expo`
 
 主視覺風格（蛋殼、像素字）在 `src/styles/pixel.css`，投資說明和投資畫面共用，先只放測試版（`BIG_STYLE`，`src/ui/screens.ts`）。像素字 `src/assets/fonts/cubic-11-screen.woff2` 是俐方體 11 號，只留 `BigLive.tsx`、`Guide.tsx`、`shared/guide.ts`、`shared/rules.ts` 裡有的字。這四個檔加了新字要重做：`pyftsubset Cubic_11.woff2 --unicodes=U+20-7E --text-file=用到的字.txt --flavor=woff2`，沒重做的字會變成粗黑體。組名用粗黑體，不受影響
 

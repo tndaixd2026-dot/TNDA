@@ -49,6 +49,8 @@ export function useShow(id: ScreenId, stage: StageMode | null): [Show, (next: Sh
 
 /** 投資畫面和投資說明的主視覺風格（styles/pixel.css）先放測試版，看過再開到正式版 */
 export const BIG_STYLE = import.meta.env.MODE === 'final' ? '' : ' pixel';
+/** 投資畫面下面那排小人物（Crowd.tsx）：也先放測試版。正式版要先有 lab_crowd */
+export const CROWD = import.meta.env.MODE !== 'final';
 
 const GUIDE_KEY = 'lab.guide';
 /** 投資說明現在放第幾頁（0 起算，null＝沒有在放）、現在算哪一段。

@@ -211,7 +211,7 @@ function MainScreen({ live, course, now, song, marketOnly }: { live: ReturnType<
     );
   }
 
-  if (pc.phase === 'open' || pc.phase === 'dark') return <BigLive pc={pc} points={points} now={now} offset={live.offset} connected={live.connected} />;
+  if (pc.phase === 'open' || pc.phase === 'dark') return <BigLive pc={pc} points={points} now={now} offset={live.offset} connected={live.connected} version={live.pub.version} />;
 
   // 未開盤的歌放在標題右邊的空位；封盤後沒有跑馬燈，放在最下面
   const waitingSong = pc.phase === 'closed' ? song : null;

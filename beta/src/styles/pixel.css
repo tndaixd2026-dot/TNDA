@@ -107,7 +107,8 @@
 }
 .pixel .big-total {
   min-width: 3.4em;
-  font-size: 6.6rem;
+  font-size: min(6.6rem, 42rem / var(--rows));
+  line-height: 0.9;
 }
 .pixel .big-total i {
   font-family: var(--font-cjk);
@@ -149,6 +150,27 @@
 }
 .pixel .big-left:first-child {
   font-size: 37.5rem;
+}
+
+/* 下面有人時，倒數小一點 */
+.pixel .big-dark:has(+ .crowd) .big-left {
+  font-size: 21rem;
+}
+.pixel .big-dark:has(+ .crowd) .big-left:first-child {
+  font-size: 30rem;
+}
+
+/* 下面那排人站在另一半蛋殼上，上緣是小小的裂口 */
+.pixel .crowd {
+  position: relative;
+  margin-top: -3.4rem;
+}
+.pixel .crowd::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 calc(100% - 1px);
+  height: 1.4rem;
+  background: url('../assets/shell-edge.svg') 0 100% / 21rem 1.4rem repeat-x;
 }
 
 /* 投資說明 */
