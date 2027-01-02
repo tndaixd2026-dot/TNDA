@@ -1,0 +1,127 @@
+/* 投資畫面下面那排小人物（src/ui/Crowd.tsx）：一排最多 24 個，最多兩排，都站在蛋殼色的地板上，深色頭髮才看得到。
+   泡泡不另外佔位置：前排的往上跳、蓋住後排，後排的往下跳、蓋住前排，走勢和排行都不會被擋到 */
+.crowd {
+  --size: min(4.6rem, (100vw - 4rem) / var(--cols));
+  display: grid;
+  gap: 0.3rem;
+  isolation: isolate;
+  margin: 0 -2rem -2.4rem;
+  padding: 0.6rem 2rem 0;
+  background: var(--tnda-white);
+  color: var(--tnda-black);
+}
+.crowd > div {
+  display: flex;
+  justify-content: center;
+  min-height: var(--size);
+}
+.crowd span {
+  position: relative;
+  display: grid;
+  flex: 0 0 calc(100% / var(--cols));
+  justify-items: center;
+  animation: crowd-in 500ms steps(5) backwards;
+}
+.crowd img {
+  width: var(--size);
+  height: var(--size);
+  image-rendering: pixelated;
+}
+/* 正在投的人：底色是投給哪一組。暗盤沒有顏色 */
+.crowd .hop {
+  position: relative;
+  z-index: 1;
+  animation: crowd-hop 1600ms both;
+}
+.crowd i {
+  position: absolute;
+  bottom: calc(100% + 0.3rem);
+  left: 50%;
+  z-index: 2;
+  height: var(--size);
+  padding: 0 0.9rem;
+  background: var(--bet);
+  font-size: calc(var(--size) * 0.9);
+  font-style: normal;
+  line-height: calc(var(--size) * 0.9);
+  white-space: nowrap;
+  translate: -50% 0;
+  animation: crowd-pop 1600ms both;
+}
+.crowd > :first-child i {
+  top: calc(100% + 0.3rem);
+  bottom: auto;
+}
+.crowd .hid {
+  background: var(--tnda-black);
+  color: var(--tnda-white);
+}
+/* 最旁邊的人，泡泡往裡面靠 */
+.crowd span:first-child i {
+  left: 0;
+  translate: 0 0;
+}
+.crowd span:last-child i {
+  right: 0;
+  left: auto;
+  translate: 0 0;
+}
+@keyframes crowd-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes crowd-hop {
+  0%,
+  26%,
+  52% {
+    transform: none;
+  }
+  12% {
+    transform: translateY(-1.4rem);
+  }
+  38% {
+    transform: translateY(-0.7rem);
+  }
+  0%,
+  90% {
+    background: var(--bet, transparent);
+  }
+  100% {
+    background: transparent;
+  }
+}
+@keyframes crowd-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  8%,
+  92% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+/* 電腦關掉動畫時不跳，但底色和泡泡一樣時間到就收起來 */
+@keyframes crowd-tint {
+  0%,
+  90% {
+    background: var(--bet, transparent);
+  }
+}
+@keyframes crowd-show {
+  to {
+    visibility: hidden;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .crowd .hop {
+    animation: crowd-tint 1600ms !important;
+  }
+  .crowd i {
+    animation: crowd-show 1600ms steps(1) forwards !important;
+  }
+}

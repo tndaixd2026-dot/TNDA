@@ -8,9 +8,10 @@ import { splitGroupLabel } from '../../shared/roster.ts';
 import type { HistoryPoint, PublicCourse } from '../../shared/types.ts';
 import { Chart } from './Chart.tsx';
 import { groupIndexMap, seriesColor, Swatch } from './common.tsx';
+import { Crowd } from './Crowd.tsx';
 import { useFlip, useTween } from './motion.ts';
 import { presentingNow } from './Presenting.tsx';
-import { BIG_STYLE } from './screens.ts';
+import { BIG_STYLE, CROWD } from './screens.ts';
 
 function Total({ value, sim }: { value: number; sim: boolean }) {
   return (
@@ -59,7 +60,7 @@ export function BigBoard({ pc, points, now, offset = 0, sim = false, label, chil
         {children}
         <Chart groups={pc.groups.map((g) => g.id)} points={points} now={now} offset={offset} live big tag={sim ? undefined : (g) => rank.get(g) ?? ''} sim={sim} label={label} />
       </section>
-      <ol ref={board} aria-label="目前排行">
+      <ol ref={board} aria-label="目前排行" style={{ '--rows': ranked.length }}>
         {ranked.map((g) => (
           <li key={g.id} data-key={g.id} data-group={splitGroupLabel(g.id).short} class={`big-row${started && g.rank === 1 ? ' top' : ''}`}>
             <b style={{ '--c': seriesColor(idx.get(g.id) ?? 0) }}>{rank.get(g.id)}</b>
@@ -74,8 +75,18 @@ export function BigBoard({ pc, points, now, offset = 0, sim = false, label, chil
   );
 }
 
-/** 開盤中和暗盤：上面一條是台上那組和現在投的加權；下面是這一段剩多久、走勢和排行，暗盤改成封盤倒數 */
-export function BigLive({ pc, points, now, offset, connected }: { pc: PublicCourse; points: HistoryPoint[]; now: number; offset: number; connected: boolean }) {
+interface LiveProps {
+  pc: PublicCourse;
+  points: HistoryPoint[];
+  now: number;
+  offset: number;
+  connected: boolean;
+  /** 盤況的版本：有人登入、投資就會變 */
+  version: number;
+}
+
+/** 開盤中和暗盤：上面一條是台上那組和現在投的加權；中間是這一段剩多久、走勢和排行，暗盤改成封盤倒數；最下面是登入的人 */
+export function BigLive({ pc, points, now, offset, connected, version }: LiveProps) {
   const dark = pc.phase === 'dark';
   const on = presentingNow(pc, now);
   // 最後一組講完才進暗盤：只倒數封盤
@@ -127,6 +138,7 @@ export function BigLive({ pc, points, now, offset, connected }: { pc: PublicCour
           </BigBoard>
         </main>
       )}
+      {CROWD && <Crowd pc={pc} version={version} />}
     </div>
   );
 }

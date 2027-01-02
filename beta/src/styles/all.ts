@@ -10,4 +10,5 @@ import './admin-extra.css';
 import './console.css';
 import './big.css';
 import './guide.css';
+import './crowd.css';
 import './pixel.css';

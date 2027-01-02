@@ -103,8 +103,9 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, big = 
   }
 
   const { w, h } = size;
-  const bigFont = rem * (tag ? 4.6 : 5.4);
-  const box = rem * 5;
+  // 方塊全部疊在一起也要放得下
+  const box = Math.min(rem * 5, h / (groups.length * 1.04));
+  const bigFont = tag ? box * 0.92 : rem * 5.4;
   const dot = rem * (big ? 1.1 : 0.38);
   const margin = big
     ? { top: rem * 3, right: rem * 4 + (tag ? box : bigFont * 2), bottom: rem * 2.5, left: rem * 1 }

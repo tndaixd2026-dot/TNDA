@@ -142,6 +142,7 @@ begin
     insert into lab.history (course, t, totals) values (c, v_now - make_interval(secs => (steps - s) * 100), lab.totals(c));
   end loop;
   insert into lab.presence (course, name_key) select c, r.name_key from lab.roster r where r.course = c and random() < 0.9 on conflict do nothing;
+  insert into lab.presence (course, name_key) select c, a.name_key from lab.account a where a.role not in ('student', 'admin') on conflict do nothing;
 end
 $$;
 
