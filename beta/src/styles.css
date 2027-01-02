@@ -976,26 +976,11 @@ html.screen-mode body {
 }
 
 /* 開盤中 */
-.screen-live {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 32rem;
-  gap: 1.4rem;
-  min-height: 0;
-}
-.screen-chart-panel,
-.screen-board,
 .final-table-panel,
 .final-chart-panel {
   background: var(--ink-800);
   border: var(--border-thin) solid var(--ink-700);
   min-height: 0;
-}
-.screen-chart-panel {
-  --pad-x: 0.5rem;
-  --pad-y: 1rem;
-  padding: 1rem 0.5rem 0.5rem;
-  display: flex;
-  flex-direction: column;
 }
 .chart {
   flex: 1;
@@ -1059,17 +1044,6 @@ html.screen-mode body {
   font-weight: 800;
   letter-spacing: 0.12em;
 }
-.screen-board {
-  --pad-x: 1.4rem;
-  --pad-y: 1.2rem;
-  display: flex;
-  flex-direction: column;
-  padding: 1.2rem 1.4rem;
-  gap: 0.6rem;
-}
-.board-title {
-  margin: 0;
-}
 .board {
   list-style: none;
   margin: 0;
@@ -1079,114 +1053,6 @@ html.screen-mode body {
   display: grid;
   /* 每列等高、平均排滿整個欄位 */
   grid-auto-rows: minmax(0, 1fr);
-}
-/* 名次｜組別｜金額 三欄，表頭與每列共用同一組欄寬 */
-.board-head,
-.board-row {
-  display: grid;
-  grid-template-columns: 5rem minmax(0, 1fr) auto;
-  column-gap: 1rem;
-}
-.board-head {
-  padding: 0 0 0.5rem;
-  border-bottom: var(--border-thin) solid rgba(255, 255, 255, 0.35);
-  font-size: 1.25rem;
-  font-weight: 700;
-  color: rgba(255, 255, 255, 0.72);
-}
-.board-head span:last-child {
-  text-align: right;
-}
-.board-row {
-  position: relative;
-  grid-template-rows: auto auto;
-  align-content: center;
-  align-items: baseline;
-  row-gap: 0.35rem;
-  margin: 0 -0.8rem;
-  padding: 0 0.8rem;
-  border-bottom: var(--border-hair) solid rgba(255, 255, 255, 0.16);
-  background: var(--ink-800);
-}
-.board-top {
-  background: rgba(255, 79, 44, 0.14);
-}
-.board-row:last-child {
-  border-bottom: none;
-}
-.board-rank,
-.board-total {
-  font-family: var(--font-display);
-  font-size: 2.6rem;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-.board-rank {
-  color: var(--tnda-orange);
-}
-.board-name {
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  min-width: 0;
-  font-family: var(--font-cjk);
-  font-size: 2rem;
-  font-weight: 700;
-  line-height: 1;
-  white-space: nowrap;
-}
-.board-total {
-  text-align: right;
-}
-.board-total-long {
-  font-size: 1.9rem;
-}
-.board-name > * {
-  flex-shrink: 0;
-}
-.board-name {
-  overflow: hidden;
-}
-/* 位數多時先縮「台上」標籤，組名一定要看得到 */
-.board-name .board-live {
-  flex-shrink: 1;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.board-total small {
-  font-family: var(--font-cjk);
-  font-size: 0.55em;
-  font-weight: 700;
-  margin-left: 0.2rem;
-}
-/* 第二行：倍率、小組暱稱、近 1 分鐘變化，字級一致 */
-.board-mult,
-.board-nick,
-.board-delta {
-  font-size: 1.6rem;
-  line-height: 1.2;
-  color: rgba(255, 255, 255, 0.78);
-  font-variant-numeric: tabular-nums;
-}
-.board-mult {
-  font-family: var(--font-display);
-}
-.board-top .board-mult {
-  color: var(--tnda-orange);
-}
-.board-nick {
-  /* 跟組名文字對齊（扣掉色塊與間距） */
-  padding-left: 1.7rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.board-delta {
-  text-align: right;
-}
-.board-delta.up {
-  color: var(--tnda-white);
 }
 
 /* 未開盤：整頁橘色海報 */
@@ -1453,23 +1319,6 @@ html.screen-mode body {
   align-items: center;
   text-align: center;
   gap: 1rem;
-}
-.dark-kicker {
-  font-family: var(--font-cjk);
-  font-size: 2.2rem;
-  font-weight: 700;
-  display: flex;
-  align-items: baseline;
-  gap: 1.2rem;
-}
-.dark-countdown {
-  font-family: var(--font-display);
-  font-synthesis: none;
-  font-size: 11rem;
-  line-height: 1;
-  color: var(--tnda-orange);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: var(--tracking-display);
 }
 .dark-hint {
   font-size: 1.8rem;
@@ -1799,9 +1648,6 @@ html.screen-mode body {
   padding: 0.4rem 0.8rem;
   margin-bottom: 0.8rem;
 }
-.screen-board .win-bar {
-  margin-bottom: 0.4rem;
-}
 
 /* 閃爍游標 */
 .cursor {
@@ -2058,10 +1904,6 @@ html.screen-mode body {
 }
 .screen-pending .pending-rules li:nth-child(5) {
   animation-delay: 320ms;
-}
-.dark-countdown .tick {
-  display: inline-block;
-  animation: tick 420ms var(--ease-out);
 }
 .dark-final {
   color: var(--tnda-white);
@@ -3188,15 +3030,6 @@ html.screen-mode body {
   margin-top: 1rem;
   font-size: 1.35rem;
 }
-.screen-dark .payout-screen {
-  width: 100%;
-  margin: 0 0 0.6rem;
-  border-color: rgba(255, 255, 255, 0.35);
-  box-shadow: none;
-}
-.screen-dark .payout-screen .payout-head {
-  justify-content: center;
-}
 
 .payout-phone .payout-mult {
   font-size: clamp(1.05rem, 5.4vw, 1.35rem);
@@ -3252,212 +3085,6 @@ html.screen-mode body {
   color: var(--tnda-black);
   --track-bg: rgba(0, 0, 0, 0.18);
 }
-.presenting-who {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.presenting-kicker {
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
-  opacity: 0.8;
-}
-.presenting-group {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-  font-family: var(--font-cjk);
-  font-weight: 800;
-  font-size: 1.25rem;
-  white-space: nowrap;
-}
-.presenting-group .swatch {
-  align-self: center;
-  flex: none;
-}
-.presenting-group small {
-  font-size: 0.8rem;
-  font-weight: 600;
-  opacity: 0.8;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.presenting-stage {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  text-align: right;
-  gap: 2px;
-}
-.presenting-stage-name {
-  font-weight: 800;
-  font-size: 0.95rem;
-}
-.presenting-weight {
-  font-size: 0.85rem;
-  white-space: nowrap;
-}
-.presenting-weight strong {
-  font-family: var(--font-display);
-  font-weight: 400;
-  font-size: 1.6rem;
-  line-height: 1;
-  margin-left: 4px;
-}
-.presenting:not(.stage-pitch) .presenting-weight strong {
-  color: var(--tnda-orange);
-}
-.presenting-left {
-  font-size: 0.78rem;
-  opacity: 0.85;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.presenting-clock {
-  font-family: var(--font-display);
-}
-.presenting-track {
-  grid-column: 1 / -1;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  gap: 3px;
-}
-.presenting-track li {
-  position: relative;
-  flex-basis: 0;
-  min-width: 0;
-  height: 18px;
-  background: var(--track-bg);
-  overflow: hidden;
-}
-.presenting-fill {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  background: currentColor;
-  opacity: 0.35;
-}
-.presenting-track li.on .presenting-fill {
-  opacity: 0.6;
-}
-.presenting-seg {
-  position: relative;
-  display: block;
-  padding: 0 6px;
-  font-size: 0.66rem;
-  font-weight: 700;
-  line-height: 18px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 大螢幕版 */
-.presenting-screen {
-  gap: 0.6rem 1.6rem;
-  margin: 0 0.6rem 0.8rem;
-  padding: 0.9rem 1.2rem;
-  border-width: var(--border-thin);
-}
-.presenting-screen:not(.stage-pitch) {
-  background: var(--ink-700);
-  border-color: var(--ink-700);
-}
-.presenting-screen .presenting-kicker {
-  font-size: 1.2rem;
-}
-.presenting-screen .presenting-group {
-  font-size: 2.2rem;
-  gap: 0.8rem;
-}
-/* 橘色的組在橘底上也看得到色塊 */
-.presenting-screen.stage-pitch .swatch {
-  outline: 0.15rem solid var(--tnda-black);
-}
-.presenting-screen .presenting-group small {
-  font-size: 1.5rem;
-  opacity: 1;
-}
-.presenting-screen .presenting-stage {
-  flex-direction: row;
-  align-items: baseline;
-  gap: 1.4rem;
-}
-/* 現在是哪個時段、剩多久最大，倍率小一級 */
-.presenting-screen .presenting-stage-name {
-  font-size: 3rem;
-  line-height: 1.1;
-}
-.presenting-screen .presenting-weight {
-  font-size: 1.4rem;
-}
-.presenting-screen .presenting-weight strong {
-  font-size: 1.7rem;
-  margin-left: 0.2rem;
-}
-.presenting-screen .presenting-left {
-  font-size: 1.5rem;
-  opacity: 1;
-}
-.presenting-screen .presenting-clock {
-  font-size: 3.2rem;
-  line-height: 1.1;
-}
-.presenting-screen .presenting-track {
-  gap: 0.4rem;
-}
-/* 進度條在下緣，字在上面：字不會壓在一半一半的底色上 */
-.presenting-screen .presenting-track li {
-  height: auto;
-  padding-bottom: 0.7rem;
-  background: none;
-}
-.presenting-screen .presenting-track li::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 0.6rem;
-  background: var(--track-bg);
-}
-.presenting-screen .presenting-fill,
-.presenting-screen .presenting-track li.on .presenting-fill {
-  top: auto;
-  height: 0.6rem;
-  z-index: 1;
-  opacity: 1;
-}
-.presenting-screen .presenting-seg {
-  font-size: 1.4rem;
-  line-height: 1.9rem;
-  padding: 0;
-}
-.presenting-screen .presenting-track li:not(.on) .presenting-seg {
-  font-weight: 600;
-}
-.screen-dark .presenting-screen {
-  width: 100%;
-  margin: 0 0 0.6rem;
-}
-
-/* 大螢幕排行：報告中的組 */
-.board-live {
-  flex: none;
-  padding: 0.15rem 0.5rem;
-  background: var(--tnda-orange);
-  color: var(--tnda-black);
-  font-size: 1.3rem;
-  font-weight: 800;
-  line-height: 1.2;
-}
 
 /* 管理員：報告順序 */
 .btn-sm {
@@ -3509,40 +3136,6 @@ html.screen-mode body {
     grid-column: 3;
   }
 }
-.presenting-track li {
-  min-width: 4.6em;
-}
-.presenting-screen .presenting-track li {
-  min-width: 8rem;
-}
-/* 暗盤大螢幕：倒數越大越好，不超過左欄 */
-.screen-dark .dark-countdown {
-  font-size: min(11rem, 9vw);
-}
-.screen-dark .payout-screen {
-  padding: 1rem 1.2rem;
-}
-.screen-dark .payout-screen .payout-head {
-  margin-bottom: 0.5rem;
-}
-.screen-dark .payout-screen .payout-head-2 {
-  margin-top: 0.7rem;
-}
-.screen-dark .payout-screen .payout-title {
-  font-size: 1.8rem;
-}
-.screen-dark .payout-screen .payout-sub {
-  display: none;
-}
-.screen-dark .payout-screen .payout-tier {
-  padding: 0.6rem 0.3rem;
-}
-.screen-dark .payout-screen .payout-rank {
-  font-size: 1.35rem;
-}
-.screen-dark .payout-screen .payout-mult {
-  font-size: 2.6rem;
-}
 
 /* 管理員：TNDA 天使投資獎 */
 .angel-course {
@@ -3584,25 +3177,6 @@ html.screen-mode body {
 .screen-dark .carousel {
   width: min(100%, calc((100vh - 27rem) * 16 / 9));
   justify-self: center;
-}
-/* 「NOW · 報告中」在窄欄位也不要直排 */
-.screen .presenting-kicker {
-  white-space: nowrap;
-}
-/* 暗盤左欄比較窄：「現在台上」的組別與時段分成上下兩行，作品名才看得到 */
-.screen-dark .presenting-screen {
-  grid-template-columns: minmax(0, 1fr);
-  text-align: left;
-}
-.screen-dark .presenting-screen .presenting-stage {
-  flex-wrap: wrap;
-  gap: 0.2rem 1.4rem;
-  justify-content: flex-start;
-  align-items: baseline;
-  text-align: left;
-}
-.presenting-screen .presenting-stage-name {
-  white-space: nowrap;
 }
 
 /* =====================================================================

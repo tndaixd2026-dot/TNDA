@@ -3,7 +3,7 @@
 // 什麼都不加是場控台（ScreenConsole.tsx），選哪個螢幕放什麼。加 ?course=wed 或 ?course=thu 固定顯示某一場。
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
-import { clockTime, countdown, wan } from '../../shared/format.ts';
+import { clockTime, wan } from '../../shared/format.ts';
 import { longCountdown, taipeiDateTime } from '../../shared/score.ts';
 import { splitGroupLabel } from '../../shared/roster.ts';
 import { multiplierForRank, PRESENT_STAGES } from '../../shared/rules.ts';
@@ -24,15 +24,13 @@ import { Chart } from '../ui/Chart.tsx';
 import { GroupName, Logo, PhaseBadge, Swatch, THEME, ThemeTag, groupIndexMap, pad2 } from '../ui/common.tsx';
 import { Face, useGodFaces } from '../ui/Face.tsx';
 import { PayoutTable } from '../ui/Payout.tsx';
-import { PresentingBar, presentingNow } from '../ui/Presenting.tsx';
 import { GroupCarousel } from '../ui/Showcase.tsx';
 import { AwardsView, SlideView } from '../ui/Stage.tsx';
 import { Guide } from '../ui/Guide.tsx';
 import { KeyVisual } from '../ui/KeyVisual.tsx';
 import { BigLive } from '../ui/BigLive.tsx';
-import { LiveView } from '../ui/LiveView.tsx';
 import { SongCard, useNowPlaying } from '../ui/NowPlaying.tsx';
-import { BIG_ON, useGuide, useOpenMark, useShow } from '../ui/screens.ts';
+import { useGuide, useOpenMark, useShow } from '../ui/screens.ts';
 import { TvBreak, useTvPage, type BreakInfo } from '../ui/TvBreak.tsx';
 import { useWakeLock } from '../ui/wake.ts';
 import { Count, Sparkle, Ticker, Wan, WinBar } from '../ui/y2k.tsx';
@@ -213,7 +211,7 @@ function MainScreen({ live, course, now, song, marketOnly }: { live: ReturnType<
     );
   }
 
-  if (BIG_ON && (pc.phase === 'open' || pc.phase === 'dark')) return <BigLive pc={pc} points={points} now={now} offset={live.offset} connected={live.connected} />;
+  if (pc.phase === 'open' || pc.phase === 'dark') return <BigLive pc={pc} points={points} now={now} offset={live.offset} connected={live.connected} />;
 
   // 未開盤的歌放在標題右邊的空位；封盤後沒有跑馬燈，放在最下面
   const waitingSong = pc.phase === 'closed' ? song : null;
@@ -234,7 +232,7 @@ function MainScreen({ live, course, now, song, marketOnly }: { live: ReturnType<
             )}
           </span>
         </div>
-        <PhaseBadge phase={pc.phase} remainingMs={pc.darkEndsAt ? pc.darkEndsAt - now : undefined} />
+        <PhaseBadge phase={pc.phase} />
         <div class="screen-stats">
           <span>
             已登入{' '}
@@ -256,8 +254,6 @@ function MainScreen({ live, course, now, song, marketOnly }: { live: ReturnType<
       </header>
 
       {pc.phase === 'pending' && <PendingView pub={live.pub} pc={pc} now={now} song={song ?? null} />}
-      {pc.phase === 'open' && <LiveView pc={pc} points={points} now={now} offset={live.offset} />}
-      {pc.phase === 'dark' && <DarkView pc={pc} now={now} />}
       {pc.phase === 'closed' && pc.revealed && <ResultsView pc={pc} points={points} now={now} />}
       {pc.phase === 'closed' && !pc.revealed && <WaitingView pub={live.pub} pc={pc} now={now} />}
       {waitingSong ? (
@@ -265,15 +261,22 @@ function MainScreen({ live, course, now, song, marketOnly }: { live: ReturnType<
           <SongCard song={waitingSong} />
         </div>
       ) : (
-        pc.phase !== 'closed' && <ScreenTicker pc={pc} />
+        pc.phase === 'pending' && <Ticker items={PENDING_TICKER} class="screen-ticker ticker-pending" />
       )}
     </div>
   );
 }
 
-const PAYOUT_TICKER = [
+/** 未開盤的跑馬燈 */
+const PENDING_TICKER = [
+  'PitchMarket',
+  '帳號和密碼看名牌背面',
+  '每人 100 萬',
+  '只能投別組',
+  '可以 all in',
   ...PRESENT_STAGES.map((s) => `${s.label} ×${s.weight}`),
   ...[1, 2, 3].map((r) => `第 ${r} 名 ×${multiplierForRank(r)}`),
+  '等待開盤',
 ];
 
 /** 某一場預定幾點開始：「15:00」；不是今天就連日期一起寫。沒有設定時間、或已經到了回傳 null */
@@ -311,26 +314,6 @@ export function breakInfo(pub: PublicState, course: CourseId, now: number): Brea
     leftMs: start && start.leftMs < 12 * 3600_000 ? start.leftMs : null,
     first: name ? name.nick || name.short : '',
   };
-}
-
-/** 底部跑馬燈：未開盤跑規則、開盤中跑各組金額、暗盤只跑提示（不含任何金額） */
-function ScreenTicker({ pc }: { pc: PublicCourse }) {
-  let items: ComponentChildren[];
-  if (pc.phase === 'open') {
-    const ranked = [...pc.groups].sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
-    items = ranked.map((g) => (
-      <span>
-        <span class="tk-rank">No.{pad2(g.rank ?? 0)}</span> {splitGroupLabel(g.id).short}{' '}
-        <span class="tk-value">{wan(g.total ?? 0)} 萬</span>
-      </span>
-    ));
-    items.push(...PAYOUT_TICKER);
-  } else if (pc.phase === 'dark') {
-    items = ['暗盤中', '金額隱藏', '倒數結束自動封盤', '快投完', ...PAYOUT_TICKER];
-  } else {
-    items = ['PitchMarket', '帳號和密碼看名牌背面', '每人 100 萬', '只能投別組', '可以 all in', ...PAYOUT_TICKER, '等待開盤'];
-  }
-  return <Ticker items={items} class={`screen-ticker ticker-${pc.phase}`} />;
 }
 
 function PendingView({ pub, pc, now, song }: { pub: PublicState; pc: PublicCourse; now: number; song: Song | null }) {
@@ -403,26 +386,6 @@ function PendingView({ pub, pc, now, song }: { pub: PublicState; pc: PublicCours
           })}
         </ol>
       </section>
-    </main>
-  );
-}
-
-function DarkView({ pc, now }: { pc: PublicCourse; now: number }) {
-  const left = pc.darkEndsAt ? pc.darkEndsAt - now : 0;
-  return (
-    <main class="screen-dark">
-      <div class="dark-main">
-        <Sparkle class="dark-spark" size="3rem" color="var(--tnda-orange)" />
-        <div class="dark-kicker">暗盤中 · 金額隱藏</div>
-        <div class={`dark-countdown${left <= 10_000 ? ' dark-final' : ''}`} role="timer" aria-live="off">
-          <span key={Math.ceil(left / 1000)} class="tick">
-            {countdown(left)}
-          </span>
-        </div>
-        <div class="dark-hint">倒數結束自動封盤</div>
-        {presentingNow(pc, now) ? <PresentingBar pc={pc} now={now} size="screen" /> : <PayoutTable size="screen" compact />}
-      </div>
-      <GroupCarousel pc={pc} />
     </main>
   );
 }

@@ -151,7 +151,7 @@ async function loginAdmin(page: Page) {
 function boardTotal(page: Page, group: string) {
   return page.evaluate((g) => {
     for (const row of document.querySelectorAll('.big-row')) {
-      if (row.querySelector('.group-short')?.textContent === g) return row.querySelector('.big-total')?.textContent ?? null;
+      if ((row as HTMLElement).dataset.group === g) return row.querySelector('.big-total')?.textContent ?? null;
     }
     return null;
   }, group);
@@ -354,7 +354,7 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
       await screen.waitForFunction(
         (want) => {
           for (const r of document.querySelectorAll('.big-row')) {
-            if (r.querySelector('.group-short')?.textContent === '第2組') return r.querySelector('.big-total')?.textContent === want;
+            if ((r as HTMLElement).dataset.group === '第2組') return r.querySelector('.big-total')?.textContent === want;
           }
           return false;
         },
@@ -366,7 +366,9 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
     console.log(`瀏覽器實測：手機按下「＋」到大螢幕顯示新金額（毫秒）：${latencies.join(', ')}`);
     expect(Math.max(...latencies)).toBeLessThan(2000);
     await expect(boardTotal(screen, '第2組')).resolves.toBe('30萬');
-    await expect(screen.locator('.big-row.top').allInnerTexts()).resolves.toEqual([expect.stringContaining('第2組')]);
+    await expect(screen.locator('.big-row.top').allInnerTexts()).resolves.toEqual([expect.stringContaining('光的翻譯機')]);
+    // 大螢幕只寫組名，不寫第幾組
+    expect(await screen.locator('.big').innerText()).not.toMatch(/第\s*\d+\s*組/);
     await expect(row.locator('.hold-amount').innerText()).resolves.toContain('30');
     // 餘額數字會滑動到新值，等它停下來
     await expect.poll(() => phone.locator('.wallet-value').innerText(), { timeout: 2000 }).toContain('70');
@@ -385,7 +387,7 @@ describe('瀏覽器實測：學生下單 → 大螢幕', () => {
 
     // 第3組上台報告：大螢幕與手機都顯示「報告中 ×1.4」，投給第3組的錢加權 ×1.4
     await admin('lab_admin_present', { course: 'wed', grp: '第3組：慢慢郵局' });
-    await screen.locator('.big-who').getByText('第3組').waitFor({ timeout: 2000 });
+    await screen.locator('.big-who').getByText('慢慢郵局').waitFor({ timeout: 2000 });
     await phone.locator('.stock-boost-tag').getByText('現在投', { exact: false }).waitFor({ timeout: 4000 });
 
     // 進入暗盤：大螢幕只剩倒數，沒有任何金額；學生端隱藏各組金額但看得到自己的

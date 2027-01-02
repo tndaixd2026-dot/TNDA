@@ -14,8 +14,10 @@ interface ChartProps {
   offset?: number;
   /** 開盤中：線延伸到現在 */
   live: boolean;
-  /** 給最後一排看的：只留粗線和組名，不寫刻度和金額 */
+  /** 給最後一排看的：只留粗線，不寫刻度和金額 */
   big?: boolean;
+  /** big 的線尾寫什麼：不給就寫組別；給的話寫在那一組顏色的方塊裡（名次），空字串不寫 */
+  tag?: (group: string) => string;
   /** 投資說明的示範動畫：時鐘比真的快很多，照外面給的 now 走 */
   sim?: boolean;
   /** 標出暗盤期間 */
@@ -62,7 +64,7 @@ function useSize<T extends HTMLElement>() {
   return { ref, size };
 }
 
-export function Chart({ groups, points, now: coarseNow, offset = 0, live, big = false, sim = false, shadeFrom, shadeTo, label }: ChartProps) {
+export function Chart({ groups, points, now: coarseNow, offset = 0, live, big = false, tag, sim = false, shadeFrom, shadeTo, label }: ChartProps) {
   const { ref, size } = useSize<HTMLDivElement>();
   const rem = useRem();
   // 線往右移 1 像素需要的時間：開盤 2 小時、圖寬 1500px 時約 5 秒才需要重畫一次
@@ -101,11 +103,10 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, big = 
   }
 
   const { w, h } = size;
-  // 大字的組名：「A組」放得下 5.4rem，「第四組」小一點，才不會佔掉走勢的寬度
-  const chars = Math.max(...groups.map((g) => splitGroupLabel(g).short.length));
-  const bigFont = rem * (chars > 2 ? 4.8 : 5.4);
+  const bigFont = rem * (tag ? 4.6 : 5.4);
+  const box = rem * 5;
   const margin = big
-    ? { top: rem * 3, right: rem * 4 + bigFont * chars, bottom: rem * 2.5, left: rem * 1 }
+    ? { top: rem * 3, right: rem * 4 + (tag ? box : bigFont * 2), bottom: rem * 2.5, left: rem * 1 }
     : { top: rem * 1.2, right: rem * 14, bottom: rem * 2.4, left: rem * 5 };
   const iw = Math.max(10, w - margin.left - margin.right);
   const ih = Math.max(10, h - margin.top - margin.bottom);
@@ -176,8 +177,8 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, big = 
 
   // 線尾標籤：依高度排序後保持最小間距，必要時往上推；偏離線尾就畫引線
   const fontPx = big ? bigFont : rem * 1.25;
-  const gap = fontPx * (big ? 1.05 : 1.3);
-  const labels = [...series].sort((a, b) => a.endY - b.endY).map((s) => ({ ...s, ly: s.endY }));
+  const gap = tag ? box * 1.04 : fontPx * (big ? 1.05 : 1.3);
+  const labels = series.filter((s) => tag?.(s.g) !== '').sort((a, b) => a.endY - b.endY).map((s) => ({ ...s, ly: s.endY }));
   for (let k = 1; k < labels.length; k++) labels[k].ly = Math.max(labels[k].ly, labels[k - 1].ly + gap);
   const bottom = margin.top + ih;
   if (labels.length && labels[labels.length - 1].ly > bottom) {
@@ -241,8 +242,16 @@ export function Chart({ groups, points, now: coarseNow, offset = 0, live, big = 
                 />
               )}
               <circle cx={s.endX} cy={s.endY} r={rem * (big ? 1.1 : 0.38)} fill={seriesColor(s.i)} class="chart-dot" stroke-width={rem * 0.15} />
-              <text class="chart-label" x={labelX} y={s.ly} dominant-baseline="middle" style={{ fontSize: `${fontPx}px` }}>
-                <tspan class="chart-label-name">{splitGroupLabel(s.g).short}</tspan>
+              {tag && <rect x={labelX} y={s.ly - box / 2} width={box} height={box} fill={seriesColor(s.i)} />}
+              <text
+                class={tag ? 'chart-tag' : 'chart-label'}
+                x={tag ? labelX + box / 2 : labelX}
+                y={s.ly}
+                text-anchor={tag && 'middle'}
+                dominant-baseline={tag ? 'central' : 'middle'}
+                style={{ fontSize: `${fontPx}px` }}
+              >
+                <tspan class="chart-label-name">{tag ? tag(s.g) : splitGroupLabel(s.g).short}</tspan>
                 {!big && (
                   <tspan class="chart-label-value" dx={rem * 0.5}>
                     {wan(s.endValue)}萬
